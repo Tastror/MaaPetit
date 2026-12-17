@@ -173,6 +173,7 @@ class Preview:
 
 def run(stream: BinaryIO, folder: Path) -> None:
     preview = Preview()
+    preview_id = None
     db = None
     try:
         while header := stream.readline(1024):
@@ -192,7 +193,13 @@ def run(stream: BinaryIO, folder: Path) -> None:
             except NavigationError:
                 continue
             if settings["preview"]:
-                preview.show(image)
+                if preview_id != data.get("previewId", 0):
+                    preview_id = data.get("previewId", 0)
+                    preview.dismissed = False
+                if not preview.dismissed:
+                    preview.show(image)
+                    if preview.dismissed:
+                        print(f"preview-closed:{preview_id}", flush=True)
             elif preview.visible or preview.dismissed:
                 preview.close()
                 preview.dismissed = False

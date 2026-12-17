@@ -5,16 +5,20 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     env, fs,
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct VideoSettings {
+    // Keep late window-close events from switching off a newly opened preview.
+    #[serde(skip)]
+    preview_id: u64,
     preview: bool,
     record: bool,
     clips: u32,
@@ -24,6 +28,7 @@ pub struct VideoSettings {
 impl Default for VideoSettings {
     fn default() -> Self {
         Self {
+            preview_id: 0,
             preview: false,
             record: false,
             clips: 5,
@@ -43,6 +48,7 @@ pub struct VideoChange {
 impl VideoSettings {
     fn update(self, change: VideoChange) -> Self {
         Self {
+            preview_id: self.preview_id + u64::from(!self.preview && change.preview == Some(true)),
             preview: change.preview.unwrap_or(self.preview),
             record: change.record.unwrap_or(self.record),
             clips: change.clips.unwrap_or(self.clips).clamp(1, 20),
@@ -95,6 +101,17 @@ impl Sessions {
         true
     }
 
+    fn close_preview(&mut self, id: u64) -> bool {
+        if !self.settings.preview || self.settings.preview_id != id {
+            return false;
+        }
+        self.broadcast(VideoSettings {
+            preview: false,
+            ..self.settings
+        });
+        true
+    }
+
     fn apply(&mut self, change: Option<VideoChange>) -> Result<VideoSettings, String> {
         // Ignore delayed UI writes from controls unmounted on leaving developer mode.
         if let Some(change) = change.filter(|_| self.dev_mode) {
@@ -134,7 +151,13 @@ impl VideoHub {
         }
     }
 
-    pub(crate) fn on_state(&self, maa: &Arc<MaaState>, instance: &str, kind: &str) {
+    pub(crate) fn on_state(
+        &self,
+        app: &AppHandle,
+        maa: &Arc<MaaState>,
+        instance: &str,
+        kind: &str,
+    ) {
         if !cfg!(windows) || !matches!(kind, "task-started" | "tasks-completed" | "run-finished") {
             return;
         }
@@ -148,12 +171,13 @@ impl VideoHub {
         let (tx, rx) = mpsc::channel();
         let id = instance.to_owned();
         let state = Arc::downgrade(maa);
+        let handle = app.clone();
         let initial = sessions.settings;
         // A disabled session sleeps on the channel until explicitly enabled or stopped.
         let worker = thread::Builder::new()
             .name("task-video".into())
             .spawn(move || {
-                if let Err(err) = record(&state, &id, rx, initial) {
+                if let Err(err) = record(&handle, &state, &id, rx, initial) {
                     log::warn!("Task video stopped: {err}");
                 }
             });
@@ -203,7 +227,24 @@ pub fn task_recordings(clear: Option<Vec<String>>) -> Result<RecordingUsage, Str
     })
 }
 
-fn spawn_encoder(app: &Path, instance: &str) -> io::Result<Child> {
+fn preview_closed(handle: &AppHandle, id: u64) {
+    let Some(hub) = handle.try_state::<VideoHub>() else {
+        return;
+    };
+    let Ok(mut sessions) = hub.inner().0.lock() else {
+        return;
+    };
+    if !sessions.close_preview(id) {
+        return;
+    }
+    if let Err(err) = save_settings(sessions.settings) {
+        log::warn!("Could not save preview state: {err}");
+    }
+    drop(sessions);
+    let _ = handle.emit("task-video-preview-closed", ());
+}
+
+fn spawn_encoder(handle: &AppHandle, app: &Path, instance: &str) -> io::Result<Child> {
     super::recording_files::ensure_directory(app)?;
     let mut command = Command::new(app.join("python/python.exe"));
     #[cfg(windows)]
@@ -211,19 +252,35 @@ fn spawn_encoder(app: &Path, instance: &str) -> io::Result<Child> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    command
+    let mut child = command
         .args(["-m", "maapetit.agent.task_video"])
         .current_dir(app)
         .env("MAAPETIT_ROOT", app)
         .env("PYTHONUTF8", "1")
         .env("MAAPETIT_VIDEO_CHANNEL", MaaState::video_channel(instance))
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn()?;
+    let output = child.stdout.take().expect("piped stdout");
+    let handle = handle.clone();
+    thread::Builder::new()
+        .name("preview-events".into())
+        .spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if let Some(id) = line
+                    .strip_prefix("preview-closed:")
+                    .and_then(|s| s.parse().ok())
+                {
+                    preview_closed(&handle, id);
+                }
+            }
+        })?;
+    Ok(child)
 }
 
 fn record(
+    handle: &AppHandle,
     state: &std::sync::Weak<MaaState>,
     id: &str,
     rx: mpsc::Receiver<VideoSettings>,
@@ -236,7 +293,7 @@ fn record(
             opts = next;
             continue;
         }
-        let mut child = spawn_encoder(&app, id)?;
+        let mut child = spawn_encoder(handle, &app, id)?;
         let mut child_recorded = false;
         let result = stream(
             state,
@@ -279,6 +336,7 @@ fn stream(
             let header = serde_json::json!({
                 "width":width,"height":height,"step":index+1,
                 "elapsed":now.duration_since(start).as_secs_f64(),"settings":opts,
+                "previewId":opts.preview_id,
             });
             writeln!(pipe, "{header}")?;
             pipe.write_all(&bgr)?;
@@ -315,6 +373,7 @@ mod tests {
         assert!(!sessions.sync_dev_mode(true));
         assert_eq!(sessions.settings, VideoSettings::default());
         let active = VideoSettings {
+            preview_id: 1,
             preview: true,
             record: true,
             clips: 3,
@@ -351,6 +410,22 @@ mod tests {
     }
 
     #[test]
+    fn closing_preview_preserves_recording_and_ignores_stale_close_events() {
+        let mut sessions = Sessions::default();
+        let enabled = || serde_json::from_str(r#"{"preview":true,"record":true}"#).unwrap();
+        let initial = sessions.settings.update(enabled());
+        sessions.broadcast(initial);
+        let (tx, rx) = mpsc::channel();
+        sessions.senders.insert("test".into(), tx);
+        assert!(sessions.close_preview(initial.preview_id));
+        let current = rx.try_recv().unwrap();
+        assert!(!current.preview && current.record);
+        sessions.broadcast(current.update(enabled()));
+        assert!(!sessions.close_preview(initial.preview_id));
+        assert!(sessions.settings.preview && sessions.settings.record);
+    }
+
+    #[test]
     fn independent_video_switches_and_limits() {
         let defaults = VideoSettings::default();
         assert!(!defaults.preview && !defaults.record);
@@ -362,6 +437,7 @@ mod tests {
         assert_eq!(
             next.update(serde_json::from_str(r#"{"preview":true}"#).unwrap()),
             VideoSettings {
+                preview_id: 1,
                 preview: true,
                 ..next
             }

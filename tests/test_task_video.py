@@ -27,6 +27,19 @@ def test_preview_without_recording_has_no_output(tmp_path, monkeypatch):
     assert np.all(shown[0][-4:, -42:] == (31, 22, 10))
 
 
+def test_window_close_notifies_once_keeps_recording_and_allows_reopen(tmp_path, monkeypatch, capsys):
+    def dismiss(preview, image):
+        preview.dismissed = True
+
+    monkeypatch.setattr(video.Preview, "show", dismiss)
+    first = packet(0, preview=True) + packet(0.2, preview=True)
+    reopened = packet(0.4, preview=True).replace(b'{"width"', b'{"previewId":1,"width"', 1)
+    video.run(BytesIO(first + reopened), tmp_path)
+    assert capsys.readouterr().out.splitlines() == ["preview-closed:0", "preview-closed:1"]
+    notes, = tmp_path.glob("*.jsonl")
+    assert len(notes.read_text().splitlines()) == 3
+
+
 def test_eof_finalizes_decodable_tail_with_aligned_metadata(tmp_path):
     # A partial last frame must not lose the rest on cancellation.
     source = packet(0) + packet(60, step=2) + packet(60.5, step=3) + packet(61)[:-1]

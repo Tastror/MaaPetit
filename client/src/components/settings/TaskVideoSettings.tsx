@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -121,10 +122,21 @@ function VideoControls() {
   useEffect(() => {
     mounted.current = true;
     let disposed = false;
-    invoke<VideoSettings>('task_video_settings', { devMode: true })
-      .then((value) => { if (!disposed) setSettings(value); })
-      .catch((error) => { if (!disposed) toast.error(String(error)); });
+    const read = (initial = false) => {
+      pending.current = pending.current.then(async () => {
+        if (disposed) return;
+        try {
+          const value = await invoke<VideoSettings>('task_video_settings', initial ? { devMode: true } : {});
+          if (!disposed) setSettings(value);
+        } catch (error) {
+          if (!disposed) toast.error(String(error));
+        }
+      });
+    };
+    const unlisten = listen('task-video-preview-closed', () => read());
+    void unlisten.catch((error) => { if (!disposed) toast.error(String(error)); }).then(() => read(true));
     return () => {
+      void unlisten.then((off) => off()).catch(() => {});
       mounted.current = false;
       disposed = true;
     };

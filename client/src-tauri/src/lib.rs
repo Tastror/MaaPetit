@@ -19,7 +19,7 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 self.0.try_state::<commands::task_video::VideoHub>(),
                 self.0.try_state::<Arc<MaaState>>(),
             ) {
-                video.on_state(maa.inner(), instance_id, kind);
+                video.on_state(&self.0, maa.inner(), instance_id, kind);
             }
         }
         if let maapetit_maa::CoreEvent::ConfigChanged { .. } = event {
