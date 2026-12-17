@@ -778,6 +778,9 @@ async fn start_single_agent(
         #[cfg(not(windows))]
         let mut cmd = Command::new(&exec_path);
 
+        #[cfg(windows)]
+        cmd.env("MAAPETIT_VIDEO_CHANNEL", crate::MaaState::video_channel(&instance_id));
+
         cmd.args(&args)
             .current_dir(&cwd)
             .env("PYTHONIOENCODING", "utf-8")
