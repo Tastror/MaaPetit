@@ -22,6 +22,14 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 video.on_state(maa.inner(), instance_id, kind);
             }
         }
+        if let maapetit_maa::CoreEvent::ConfigChanged { .. } = event {
+            if let (Some(video), Some(config)) = (
+                self.0.try_state::<commands::task_video::VideoHub>(),
+                self.0.try_state::<Arc<AppConfigState>>(),
+            ) {
+                video.sync_dev_mode(config.snapshot().value["settings"]["devMode"] == true);
+            }
+        }
         let (event_name, result) = match event {
             maapetit_maa::CoreEvent::MaaCallback(event) => {
                 ("maa-callback", self.0.emit("maa-callback", event))
@@ -263,7 +271,9 @@ pub fn run() {
             maapetit_telemetry::init_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
-            app.manage(commands::task_video::VideoHub::load());
+            app.manage(commands::task_video::VideoHub::load(
+                app_config.snapshot().value["settings"]["devMode"] == true,
+            ));
             app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(

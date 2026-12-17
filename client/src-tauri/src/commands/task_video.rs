@@ -51,6 +51,15 @@ impl VideoSettings {
     }
 }
 
+fn save_settings(settings: VideoSettings) -> Result<(), String> {
+    let dir = super::recording_files::ensure_directory(&root()?).map_err(|err| err.to_string())?;
+    let path = dir.join("settings.json");
+    let tmp = path.with_extension("json.tmp");
+    let data = serde_json::to_vec(&settings).map_err(|err| err.to_string())?;
+    fs::write(&tmp, data).map_err(|err| err.to_string())?;
+    fs::rename(tmp, path).map_err(|err| err.to_string())
+}
+
 fn root() -> Result<PathBuf, String> {
     let exe = env::current_exe().map_err(|err| err.to_string())?;
     exe.parent()
@@ -59,16 +68,49 @@ fn root() -> Result<PathBuf, String> {
 }
 
 #[derive(Default)]
-pub(crate) struct Sessions {
+struct Sessions {
+    dev_mode: bool,
     settings: VideoSettings,
     senders: HashMap<String, mpsc::Sender<VideoSettings>>,
+}
+
+impl Sessions {
+    fn broadcast(&mut self, settings: VideoSettings) {
+        self.settings = settings;
+        self.senders.retain(|_, tx| tx.send(settings).is_ok());
+    }
+
+    // The host configuration is authoritative, including at startup and after
+    // external writes. Reset live workers before attempting any disk write.
+    fn sync_dev_mode(&mut self, enabled: bool) -> bool {
+        self.dev_mode = enabled;
+        if self.dev_mode || !(self.settings.preview || self.settings.record) {
+            return false;
+        }
+        self.broadcast(VideoSettings {
+            preview: false,
+            record: false,
+            ..self.settings
+        });
+        true
+    }
+
+    fn apply(&mut self, change: Option<VideoChange>) -> Result<VideoSettings, String> {
+        // Ignore delayed UI writes from controls unmounted on leaving developer mode.
+        if let Some(change) = change.filter(|_| self.dev_mode) {
+            let next = self.settings.update(change);
+            save_settings(next)?;
+            self.broadcast(next);
+        }
+        Ok(self.settings)
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct VideoHub(Mutex<Sessions>);
 
 impl VideoHub {
-    pub(crate) fn load() -> Self {
+    pub(crate) fn load(dev_mode: bool) -> Self {
         let mut state = Sessions::default();
         if let Ok(app) = root() {
             let path = app.join("recordings/task-video/settings.json");
@@ -76,7 +118,20 @@ impl VideoHub {
                 state.settings = serde_json::from_slice(&bytes).unwrap_or_default();
             }
         }
-        Self(Mutex::new(state))
+        let hub = Self(Mutex::new(state));
+        hub.sync_dev_mode(dev_mode);
+        hub
+    }
+
+    pub(crate) fn sync_dev_mode(&self, enabled: bool) {
+        let Ok(mut sessions) = self.0.lock() else {
+            return;
+        };
+        if sessions.sync_dev_mode(enabled) {
+            if let Err(err) = save_settings(sessions.settings) {
+                log::warn!("Could not save disabled video switches: {err}");
+            }
+        }
     }
 
     pub(crate) fn on_state(&self, maa: &Arc<MaaState>, instance: &str, kind: &str) {
@@ -112,22 +167,16 @@ impl VideoHub {
 pub fn task_video_settings(
     hub: tauri::State<'_, VideoHub>,
     change: Option<VideoChange>,
+    dev_mode: Option<bool>,
 ) -> Result<VideoSettings, String> {
-    let mut sessions = hub.inner().0.lock().map_err(|err| err.to_string())?;
-    let Some(change) = change else {
-        return Ok(sessions.settings);
-    };
-    let next = sessions.settings.update(change);
-    let app = root()?;
-    super::recording_files::ensure_directory(&app).map_err(|err| err.to_string())?;
-    let path = app.join("recordings/task-video/settings.json");
-    let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_vec(&next).map_err(|err| err.to_string())?;
-    fs::write(&tmp, data).map_err(|err| err.to_string())?;
-    fs::rename(tmp, path).map_err(|err| err.to_string())?;
-    sessions.settings = next;
-    sessions.senders.retain(|_, tx| tx.send(next).is_ok());
-    Ok(next)
+    if let Some(enabled) = dev_mode {
+        hub.sync_dev_mode(enabled);
+    }
+    hub.inner()
+        .0
+        .lock()
+        .map_err(|err| err.to_string())?
+        .apply(change)
 }
 
 #[derive(Serialize)]
@@ -254,6 +303,53 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_developer_mode_stops_all_workers_without_resetting_limits() {
+        let mut sessions = Sessions::default();
+        let (first, rx1) = mpsc::channel();
+        let (second, rx2) = mpsc::channel();
+        sessions.senders.insert("a".into(), first);
+        sessions.senders.insert("b".into(), second);
+
+        assert!(!sessions.sync_dev_mode(true));
+        assert_eq!(sessions.settings, VideoSettings::default());
+        let active = VideoSettings {
+            preview: true,
+            record: true,
+            clips: 3,
+            minutes: 8,
+        };
+        sessions.broadcast(active);
+        // An unrelated settings save must not revoke a manual opt-in.
+        assert!(!sessions.sync_dev_mode(true));
+        assert_eq!(sessions.settings, active);
+        assert!(sessions.sync_dev_mode(false));
+        let off = VideoSettings {
+            preview: false,
+            record: false,
+            ..active
+        };
+        let late = serde_json::from_str(r#"{"preview":true,"record":true}"#).unwrap();
+        assert_eq!(sessions.apply(Some(late)).unwrap(), off);
+        assert!(!sessions.sync_dev_mode(true));
+        assert_eq!(sessions.settings, off);
+        for rx in [rx1, rx2] {
+            assert_eq!(rx.try_iter().collect::<Vec<_>>(), [active, off]);
+        }
+    }
+
+    #[test]
+    fn startup_outside_developer_mode_disables_previously_saved_switches() {
+        let mut sessions = Sessions::default();
+        sessions.settings.preview = true;
+        sessions.settings.record = true;
+        assert!(sessions.sync_dev_mode(false));
+        assert_eq!(sessions.settings, VideoSettings::default());
+        assert!(!sessions.sync_dev_mode(true));
+        assert_eq!(sessions.settings, VideoSettings::default());
+    }
+
     #[test]
     fn independent_video_switches_and_limits() {
         let defaults = VideoSettings::default();

@@ -722,7 +722,7 @@ export function DebugSection() {
             <SwitchButton value={tcpCompatMode} onChange={(v) => setTcpCompatMode(v)} />
           </div>
         </div>
-        <TaskVideoSettings />
+        <TaskVideoSettings devMode={devMode} />
       </div>
 
       <ConfirmDialog

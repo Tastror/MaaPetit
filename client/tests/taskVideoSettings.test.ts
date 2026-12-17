@@ -20,10 +20,23 @@ vi.mock('@/components/ui/HelpTip', () => ({ HelpTip: () => null }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true, detectPlatform: () => 'windows' }));
 
 describe('task video controls', () => {
+  it('hides all video controls and existing recordings outside developer mode', () => {
+    initial.preview = true;
+    initial.record = true;
+    expect(renderToStaticMarkup(createElement(TaskVideoSettings, { devMode: false }))).toBe('');
+  });
+
+  it('shows two unchecked switches on entering developer mode', () => {
+    initial.preview = initial.record = false;
+    const html = renderToStaticMarkup(createElement(TaskVideoSettings, { devMode: true }));
+    expect(html.match(/aria-checked="false"/g)).toHaveLength(2);
+    expect(html).not.toContain('type="number"');
+  });
+
   it('shows the two switches in order and hides limits while recording is off', () => {
     initial.preview = true;
     initial.record = false;
-    const html = renderToStaticMarkup(createElement(TaskVideoSettings));
+    const html = renderToStaticMarkup(createElement(TaskVideoSettings, { devMode: true }));
     expect(html).toContain('实时视频悬浮窗');
     expect(html.indexOf('保存最近调试视频')).toBeGreaterThan(html.indexOf('实时视频悬浮窗'));
     expect(html).not.toContain('type="number"');
@@ -36,7 +49,7 @@ describe('task video controls', () => {
     initial.record = true;
     initial.clips = 3;
     initial.minutes = 8;
-    const html = renderToStaticMarkup(createElement(TaskVideoSettings));
+    const html = renderToStaticMarkup(createElement(TaskVideoSettings, { devMode: true }));
     expect(html).toContain('保留数量');
     expect(html).toContain('每份时长');
     expect(html).toContain('value="3"');

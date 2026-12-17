@@ -58,10 +58,20 @@ function VideoLimit({ label, unit, value, max, onSave }: {
   );
 }
 
-export function TaskVideoSettings() {
+export function TaskVideoSettings({ devMode }: { devMode: boolean }) {
+  const desktop = isTauri() && detectPlatform() === 'windows';
+  useEffect(() => {
+    if (desktop && !devMode) {
+      void invoke('task_video_settings', { devMode: false }).catch((error) => toast.error(String(error)));
+    }
+  }, [desktop, devMode]);
+  return desktop && devMode ? <VideoControls /> : null;
+}
+
+function VideoControls() {
   const { t } = useTranslation();
   const [settings, setSettings] = useState<VideoSettings>();
-  const desktop = isTauri() && detectPlatform() === 'windows';
+  const mounted = useRef(false);
   const pending = useRef(Promise.resolve());
   const [usage, setUsage] = useState<RecordingUsage>();
   const [confirm, setConfirm] = useState<RecordingUsage | null>(null);
@@ -79,7 +89,7 @@ export function TaskVideoSettings() {
   }, []);
 
   useEffect(() => {
-    if (!desktop || clearing) return;
+    if (clearing) return;
     const onVisible = () => { if (!document.hidden) void refresh(); };
     void refresh();
     const timer = window.setInterval(onVisible, 10000);
@@ -91,7 +101,7 @@ export function TaskVideoSettings() {
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [desktop, clearing, refresh]);
+  }, [clearing, refresh]);
 
   async function clearFiles() {
     if (!confirm || clearing) return;
@@ -109,21 +119,26 @@ export function TaskVideoSettings() {
   }
 
   useEffect(() => {
-    if (!desktop) return;
+    mounted.current = true;
     let disposed = false;
-    invoke<VideoSettings>('task_video_settings')
+    invoke<VideoSettings>('task_video_settings', { devMode: true })
       .then((value) => { if (!disposed) setSettings(value); })
       .catch((error) => { if (!disposed) toast.error(String(error)); });
-    return () => { disposed = true; };
-  }, [desktop]);
+    return () => {
+      mounted.current = false;
+      disposed = true;
+    };
+  }, []);
 
-  if (!desktop || !settings) return null;
+  if (!settings) return null;
   function save(change: Partial<VideoSettings>) {
     // A field blur can be followed immediately by another switch or field edit.
     pending.current = pending.current.then(async () => {
+      if (!mounted.current) return;
       try {
         setSettings(await invoke<VideoSettings>('task_video_settings', { change }));
       } catch (error) {
+        if (!mounted.current) return;
         toast.error(String(error));
         setSettings(await invoke<VideoSettings>('task_video_settings').catch(() => settings));
       }
