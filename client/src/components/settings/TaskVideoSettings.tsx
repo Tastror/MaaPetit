@@ -157,6 +157,29 @@ function VideoControls() {
     });
   }
 
+  const videoActions = (
+    <>
+      <button
+        type="button"
+        disabled={!usage}
+        className="mp-btn mp-btn-sm disabled:opacity-45 disabled:cursor-not-allowed"
+        onClick={() => {
+          if (usage) void openDirectory(usage.directory).catch((error) => toast.error(String(error)));
+        }}
+      >
+        {t('debug.openVideos')}
+      </button>
+      <button
+        type="button"
+        disabled={clearing || !usage?.movies.length}
+        className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error disabled:opacity-45"
+        onClick={() => { if (usage) setConfirm(usage); }}
+      >
+        {t('debug.clearVideos')}
+      </button>
+    </>
+  );
+
   function toggle(key: 'preview' | 'record', value: boolean, label: string, hint: string) {
     return (
       <div className="mp-set-row">
@@ -174,6 +197,7 @@ function VideoControls() {
           </div>
         </div>
         <div className="mp-set-row-right">
+          {key === 'record' && !value && videoActions}
           <SwitchButton ariaLabel={label} value={value} onChange={(v) => save({ [key]: v })} />
         </div>
       </div>
@@ -184,36 +208,15 @@ function VideoControls() {
     <>
       {toggle('preview', settings.preview, t('debug.videoPreview'), t('debug.videoPreviewHint'))}
       {toggle('record', settings.record, t('debug.saveReplay'), t('debug.saveReplayHint'))}
-      {(settings.record || !!usage?.movies.length) && (
+      {settings.record && (
         <div className="mp-set-row flex-wrap">
-          {settings.record && (
-            <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-              <VideoLimit label={t('debug.clipCount')} unit={t('debug.clipUnit')}
-                value={settings.clips} max={20} onSave={(clips) => save({ clips })} />
-              <VideoLimit label={t('debug.clipLength')} unit={t('debug.minuteUnit')}
-                value={settings.minutes} max={30} onSave={(minutes) => save({ minutes })} />
-            </div>
-          )}
-          <div className="mp-set-row-right ml-auto">
-            <button
-              type="button"
-              disabled={!usage}
-              className="mp-btn mp-btn-sm disabled:opacity-45 disabled:cursor-not-allowed"
-              onClick={() => {
-                if (usage) void openDirectory(usage.directory).catch((error) => toast.error(String(error)));
-              }}
-            >
-              {t('debug.openVideos')}
-            </button>
-            <button
-              type="button"
-              disabled={clearing || !usage?.movies.length}
-              className="mp-btn mp-btn-sm mp-btn-ghost text-error hover:text-error disabled:opacity-45"
-              onClick={() => { if (usage) setConfirm(usage); }}
-            >
-              {t('debug.clearVideos')}
-            </button>
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+            <VideoLimit label={t('debug.clipCount')} unit={t('debug.clipUnit')}
+              value={settings.clips} max={20} onSave={(clips) => save({ clips })} />
+            <VideoLimit label={t('debug.clipLength')} unit={t('debug.minuteUnit')}
+              value={settings.minutes} max={30} onSave={(minutes) => save({ minutes })} />
           </div>
+          <div className="mp-set-row-right ml-auto">{videoActions}</div>
         </div>
       )}
       <ConfirmDialog

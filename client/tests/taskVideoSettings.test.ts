@@ -33,15 +33,15 @@ describe('task video controls', () => {
     expect(html).not.toContain('type="number"');
   });
 
-  it('shows the two switches in order and hides limits while recording is off', () => {
+  it('moves file actions before the recording switch and hides the limits row when off', () => {
     initial.preview = true;
     initial.record = false;
     const html = renderToStaticMarkup(createElement(TaskVideoSettings, { devMode: true }));
     expect(html).toContain('实时视频悬浮窗');
     expect(html.indexOf('保存最近调试视频')).toBeGreaterThan(html.indexOf('实时视频悬浮窗'));
     expect(html).not.toContain('type="number"');
-    expect(html).toContain('打开文件夹');
-    expect(html).toContain('清理视频文件');
+    expect(html.match(/class="mp-set-row[ "]/g)).toHaveLength(2);
+    expect(html).toMatch(/保存最近调试视频.*打开文件夹.*清理视频文件.*aria-label="保存最近调试视频"/);
   });
 
   it('shows both saved limits independently of the preview', () => {
@@ -56,8 +56,7 @@ describe('task video controls', () => {
     expect(html).toContain('value="8"');
     expect(html).toContain('12.1 MB');
     expect(html).toContain('mp-pill mp-pill-neutral');
-    expect(html).toContain('打开文件夹');
-    expect(html).toContain('清理视频文件');
+    expect(html).toMatch(/aria-label="保存最近调试视频".*每份时长.*打开文件夹.*清理视频文件/);
     expect(html).toContain('mp-btn-ghost text-error');
   });
 });
