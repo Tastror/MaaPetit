@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import math
 import os
@@ -35,6 +35,7 @@ import numpy.typing as npt
 from maa.custom_action import CustomAction
 
 from maapetit.agent import debug_hud
+from maapetit.agent.adaptive_flick import bank_offset, raw_size, scene_sample
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     HudFootprintsClaimState,
@@ -919,10 +920,11 @@ def _select_ready_inland_fishes(
     seg_res: InlandSegResult | None,
     water_mask: Frame | None,
     approach_shore: bool,
+    bank_aware: bool = False,
     plan_frame: Callable[[Frame, InlandSegResult | None], LineContour2DPlan],
 ) -> tuple[list[FishShadow], LineContour2DPlan | None]:
     """Select cast-ready fish, rescuing adjacent-pond fish before an outside corner turns away."""
-    ready = [f for f in castable if is_ready_to_cast_inland(f, water_mask=water_mask)]
+    ready = [f for f in castable if is_ready_to_cast_inland(f, water_mask=water_mask, bank_aware=bank_aware)]
     if ready or not approach_shore or water_mask is None:
         return (ready, None)
     plan = plan_frame(frame, seg_res)
@@ -935,6 +937,7 @@ def _select_ready_inland_fishes(
         if is_ready_to_cast_inland(
             f,
             water_mask=water_mask,
+            bank_aware=bank_aware,
             corner_turn_deg=upcoming_turn_deg,
             approach_shore=True,
         )
@@ -1994,6 +1997,42 @@ def _confirm_inland_fish(
     return (matched, frame2)
 
 
+def _make_pond_aim_scan(
+    segment: Callable[[Frame], InlandSegResult | None],
+    detect: Callable[[Frame, Frame | None], list[FishShadow]],
+    *, motion_lead: bool = False,
+) -> FishDetectorFn:
+    """Reuse only the water mask within one cast. Always run fish detection on the current frame."""
+    mask: Frame | None = None
+    reference: Frame | None = None
+    uses = 0
+
+    def scan(img: Frame) -> list[FishShadow]:
+        nonlocal reference, mask, uses
+        view = img[80:640:8, 96:1184:8]
+        if (mask is None or reference is None or uses >= 3
+                or np.count_nonzero(cv2.absdiff(view, reference) > 16) > view.size * 0.08):
+            result = segment(img)
+            mask = result.water_mask.copy() if result is not None and result.water_px >= 2500 else None
+            reference = view.copy()
+            uses = 0
+        uses += 1
+        found = detect(img, mask)
+        if not found or mask is None:
+            return found
+        # A pan of a few pixels can change which side of a sloping bank is safe.
+        # Refresh only when a detection is near a bank, not in open water.
+        if uses > 1 and any(bank_offset(mask, f.cx, f.cy) is not None for f in found):
+            result = segment(img)
+            mask = result.water_mask.copy() if result is not None and result.water_px >= 2500 else None
+            reference = view.copy()
+            uses = 1
+        return [replace(f, bank_offset=bank_offset(mask, f.cx, f.cy),
+                        lead_water=mask if motion_lead else None) for f in found]
+
+    return scan
+
+
 def _make_inland_escape_checker(
     detect_fish: FishDetectorFn,
     drop_xy: tuple[int, int] | None,
@@ -2004,6 +2043,11 @@ def _make_inland_escape_checker(
     runtime: Runtime | None = None,
     flick: bool = False,
     gold_target: bool = False,
+    on_landing: Callable[[Frame, tuple[int, int]], None] | None = None,
+    on_detected_escape: (
+        Callable[[tuple[float, float], tuple[int, int], float, float, float], None]
+        | None
+    ) = None,
 ) -> tuple[Callable[[Frame, float, float], bool], Callable[[], None]]:
     """Build `(check_escape, reset_escape)` for `finish_cast_and_reel` on an inland lake.
 
@@ -2028,20 +2072,47 @@ def _make_inland_escape_checker(
     previous_water_view: Frame | None = None
     pending_escape = False
     empty_streak = 0
+    pending_escape_fish_xy: tuple[float, float] | None = None
+    pending_escape_ref_xy: tuple[int, int] | None = None
+    pending_escape_limit_px: float | None = None
+    pending_escape_distance_px: float | None = None
+    pending_escape_elapsed_s: float | None = None
 
     def _reset() -> None:
         nonlocal no_fish_streak, prev_nearest_dist, previous_water_view, pending_escape, empty_streak
         nonlocal pending_bobber_xy, recent_water
+        nonlocal pending_escape_fish_xy, pending_escape_ref_xy
+        nonlocal pending_escape_limit_px, pending_escape_distance_px, pending_escape_elapsed_s
         recent_water = None
         no_fish_streak = empty_streak = 0
         prev_nearest_dist = previous_water_view = pending_bobber_xy = None
         pending_escape = False
+        pending_escape_fish_xy = None
+        pending_escape_ref_xy = None
+        pending_escape_limit_px = None
+        pending_escape_distance_px = None
+        pending_escape_elapsed_s = None
 
-    def _decision(ready: bool) -> bool:
+    def _decision(
+        ready: bool,
+        *,
+        fish_xy: tuple[float, float] | None = None,
+        ref_xy: tuple[int, int] | None = None,
+        limit_px: float | None = None,
+        distance_px: float | None = None,
+        elapsed_s: float | None = None,
+    ) -> bool:
         nonlocal pending_escape
+        nonlocal pending_escape_fish_xy, pending_escape_ref_xy
+        nonlocal pending_escape_limit_px, pending_escape_distance_px, pending_escape_elapsed_s
         # Defer to the normal bite loop instead of running a second capture loop.
         # Its next frame checks the hook, dialogue, stop and popup before this callback.
         pending_escape = ready
+        pending_escape_fish_xy = fish_xy if ready else None
+        pending_escape_ref_xy = ref_xy if ready else None
+        pending_escape_limit_px = limit_px if ready else None
+        pending_escape_distance_px = distance_px if ready else None
+        pending_escape_elapsed_s = elapsed_s if ready else None
         return False
 
     def _contact(frame: Frame, water: Frame, elapsed: float) -> bool:
@@ -2070,6 +2141,8 @@ def _make_inland_escape_checker(
         nonlocal no_fish_streak, last_check_at, prev_nearest_dist, anchored_bobber_xy, pending_bobber_xy
         nonlocal ripple_seen, next_ripple_at, recent_water, water_at, remote_logged
         nonlocal previous_water_view, pending_escape, empty_streak
+        nonlocal pending_escape_fish_xy, pending_escape_ref_xy
+        nonlocal pending_escape_limit_px, pending_escape_distance_px, pending_escape_elapsed_s
         if ripple_seen or (drop_xy is None and segment_frame is None):
             return False
         elapsed = now_b - bite_start
@@ -2120,6 +2193,8 @@ def _make_inland_escape_checker(
                         )
                         if confirmed_static:
                             anchored_bobber_xy = cand
+                            if on_landing is not None and near_drop:
+                                on_landing(frame, cand)
                             no_fish_streak = empty_streak = 0
                             confirming = False
                             prev_nearest_dist = None
@@ -2180,6 +2255,23 @@ def _make_inland_escape_checker(
                 return False
             empty_streak += 1
             if confirming and empty_streak > ESCAPE_EMPTY_MISS_STREAK:
+                # The confirmation frame had no fish, but an earlier positive
+                # detection already scheduled this retraction.
+                if (
+                    on_detected_escape is not None
+                    and pending_escape_fish_xy is not None
+                    and pending_escape_ref_xy is not None
+                    and pending_escape_limit_px is not None
+                    and pending_escape_distance_px is not None
+                    and pending_escape_elapsed_s is not None
+                ):
+                    on_detected_escape(
+                        pending_escape_fish_xy,
+                        pending_escape_ref_xy,
+                        pending_escape_limit_px,
+                        pending_escape_distance_px,
+                        pending_escape_elapsed_s,
+                    )
                 return True
             return _decision(empty_streak >= ESCAPE_EMPTY_MISS_STREAK)
 
@@ -2212,8 +2304,32 @@ def _make_inland_escape_checker(
         no_fish_streak += 1
         required = ESCAPE_MISS_STREAK + int(gold_target)
         if confirming and no_fish_streak > required:
+            nearest_fish = min(
+                detected,
+                key=lambda fish: math.hypot(fish.cx - dx0, fish.cy - dy0),
+            )
+            if on_detected_escape is not None:
+                on_detected_escape(
+                    (nearest_fish.cx, nearest_fish.cy),
+                    (dx0, dy0),
+                    eff_radius,
+                    nearest_dist,
+                    elapsed,
+                )
             return True
-        return _decision(no_fish_streak >= required)
+        ready = no_fish_streak >= required
+        nearest_fish = min(
+            detected,
+            key=lambda fish: math.hypot(fish.cx - dx0, fish.cy - dy0),
+        )
+        return _decision(
+            ready,
+            fish_xy=(nearest_fish.cx, nearest_fish.cy) if ready else None,
+            ref_xy=(dx0, dy0) if ready else None,
+            limit_px=eff_radius if ready else None,
+            distance_px=nearest_dist if ready else None,
+            elapsed_s=elapsed if ready else None,
+        )
 
     return (_check, _reset)
 
@@ -2235,6 +2351,7 @@ def _fish_confirmed_target(
     *,
     target: FishShadow,
     target_frame: Frame,
+    aim_scan_factory: Callable[[], FishDetectorFn] | None = None,
     detect_fish: FishDetectorFn,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
@@ -2242,6 +2359,7 @@ def _fish_confirmed_target(
     target_quality: str,
     verify_fish_before_release: bool,
     predictive_lead: bool,
+    motion_lead: bool = False,
     direct_first_move: bool = False,
     bite_timeout: float,
     reel_timeout: float,
@@ -2253,8 +2371,10 @@ def _fish_confirmed_target(
     footprints_state: HudFootprintsClaimState,
     sampler: CoastalSampleCollector | None = None,
     cast_strategy_key: str = "",
+    independent_tracker: CoastalAdaptiveTracker | None = None,
     recast_used: bool = False,
     knock_gate: KnockGate | None = None,
+    adaptive_predict: bool = False,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
     exhausted_recoveries = 0
@@ -2278,37 +2398,85 @@ def _fish_confirmed_target(
         detail=True,
     )
 
+    def _note_detected_escape(
+        fish_xy: tuple[float, float],
+        ref_xy: tuple[int, int],
+        limit_px: float,
+        distance_px: float,
+        elapsed_s: float,
+    ) -> None:
+        if independent_tracker is None:
+            return
+        change = independent_tracker.confirm_cast_miss()
+        if change is not None and change[2]:
+            runtime.log(
+                "移动抛竿速度档自学习：确认已检测到的鱼影离开落点范围，"
+                f"直接档 {change[0]:.0f}→{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
+                f"预判档 {change[1]:.0f}→{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
+                detail=True,
+            )
+
     while True:
         if _timed_stop_pending():
             counters.stop_reason = _timed_stop_label(stop_ctrl)
             return _FishAttemptOutcome("stop")
 
-        if direct_first_move:
+        aim_engine = resolve_coastal_cast_strategy(cast_strategy_key).aim_engine
+        if direct_first_move and aim_engine != "independent" and cast_strategy_key != "adaptive_flick":
             adaptive_tracker.begin_flick(runtime, "pond")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
         aim_start = task_time.monotonic()
         with timed("aim"):
-            aim_res: AimResult = aim_and_cast_reticle(
-                runtime,
-                adapter,
-                coastal_vision,
-                fishing_vision,
-                mode="strict",
-                timeout_s=counters.flick_window.timeout(cur_target),
-                initial_target=cur_target,
-                ocean_side=ocean_side,
-                cancel_direction=cancel_dir,
-                target_quality=target_quality,
-                fish_detector=detect_fish,
-                tracker=adaptive_tracker,
-                abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
-                verify_fish_before_release=verify_fish_before_release,
-                predictive_lead=predictive_lead,
-                direct_first_move=direct_first_move,
-                unhide_upward_on_miss=True,
-            )
+            if aim_engine == "independent":
+                from maapetit.agent.cast_aim_entry import aim_and_cast_reticle_v2
+
+                aim_res: AimResult = aim_and_cast_reticle_v2(
+                    runtime,
+                    adapter,
+                    coastal_vision,
+                    fishing_vision,
+                    mode="strict",
+                    timeout_s=counters.flick_window.timeout(cur_target),
+                    initial_target=cur_target,
+                    ocean_side=ocean_side,
+                    cancel_direction=cancel_dir,
+                    target_quality=target_quality,
+                    fish_detector=detect_fish,
+                    abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                    verify_fish_before_release=verify_fish_before_release,
+                    predictive_lead=predictive_lead,
+                    direct_first_move=direct_first_move,
+                    unhide_upward_on_miss=True,
+                    calibration_mode="pond",
+                    session_tracker=independent_tracker,
+                    adaptive_predict=adaptive_predict,
+                )
+            else:
+                aim_res = aim_and_cast_reticle(
+                    runtime,
+                    adapter,
+                    coastal_vision,
+                    fishing_vision,
+                    mode="strict",
+                    timeout_s=counters.flick_window.timeout(cur_target),
+                    initial_target=cur_target,
+                    ocean_side=ocean_side,
+                    cancel_direction=cancel_dir,
+                    target_quality=target_quality,
+                    fish_detector=aim_scan_factory() if aim_scan_factory is not None else detect_fish,
+                    tracker=adaptive_tracker,
+                    abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                    verify_fish_before_release=verify_fish_before_release,
+                    predictive_lead=predictive_lead,
+                    motion_lead=motion_lead,
+                    adaptive_mode="pond" if cast_strategy_key == "adaptive_flick" else None,
+                    direct_first_move=direct_first_move,
+                    unhide_upward_on_miss=True,
+                )
+        # The independent engine has the same dynamic timeout contract as the
+        # legacy path; both contribute observations to the shared window.
         counters.flick_window.observe(cur_target, aim_res, task_time.monotonic() - aim_start)
-        if direct_first_move:
+        if direct_first_move and aim_engine != "independent" and cast_strategy_key != "adaptive_flick":
             adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
@@ -2344,6 +2512,17 @@ def _fish_confirmed_target(
         if aim_res.status == "stamina":
             loop_outcome = CastStamina(frame=aim_res.frame)
         else:
+            on_landing = None
+            profile = adaptive_tracker.adaptive_profile if cast_strategy_key == "adaptive_flick" else None
+            if (profile is not None and aim_res.status == "hit_cast" and aim_res.drop_xy is not None
+                    and aim_res.aim_frame is not None and profile.size == raw_size(runtime)):
+                drop = aim_res.drop_xy
+                before = scene_sample(aim_res.aim_frame)
+
+                def on_landing(frame: Frame, bobber: tuple[int, int]) -> None:
+                    if profile is not None and profile.size == raw_size(runtime):
+                        profile.record_landing(before, frame, drop, bobber)
+
             if knock_gate is not None:
                 knock_gate.arm(aim_res.released_at)
             check_escape, reset_escape = _make_inland_escape_checker(
@@ -2355,6 +2534,8 @@ def _fish_confirmed_target(
                 runtime=runtime,
                 flick=direct_first_move,
                 gold_target=cur_target.is_gold or target_quality == "gold_only",
+                on_landing=on_landing,
+                on_detected_escape=_note_detected_escape,
             )
             loop_outcome = finish_cast_and_reel(
                 runtime,
@@ -2427,6 +2608,15 @@ def _fish_confirmed_target(
         if isinstance(loop_outcome, CastCaught):
             counters.catches += 1
             stop_ctrl.note_catch()
+            if independent_tracker is not None:
+                promoted = independent_tracker.confirm_cast_caught()
+                if promoted is not None:
+                    runtime.log(
+                        "移动抛竿速度档自学习：实际钓获，"
+                        f"直接档≤{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
+                        f"预判档≤{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
+                        detail=True,
+                    )
             if sampler is not None:
                 submit_aim_samples(
                     sampler,
@@ -3049,6 +3239,7 @@ def _run_confirmed_school_session(
     approach_shore: bool,
     segment_frame: Callable[[Frame], InlandSegResult | None],
     plan_frame: Callable[[Frame], LineContour2DPlan],
+    aim_scan_factory: Callable[[], FishDetectorFn] | None = None,
     plan_frame_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
     detect_fish: FishDetectorFn,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]],
@@ -3068,6 +3259,7 @@ def _run_confirmed_school_session(
     target_quality: str,
     verify_fish_before_release: bool,
     predictive_lead: bool,
+    motion_lead: bool = False,
     direct_first_move: bool = False,
     bite_timeout: float,
     reel_timeout: float,
@@ -3080,6 +3272,8 @@ def _run_confirmed_school_session(
     sampler: CoastalSampleCollector | None = None,
     cast_strategy_key: str = "",
     knock_gate: KnockGate | None = None,
+    independent_tracker: CoastalAdaptiveTracker | None = None,
+    adaptive_predict: bool = False,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then resume patrol when the route permits."""
     retrying_range = counters.range_retry is not None
@@ -3088,6 +3282,13 @@ def _run_confirmed_school_session(
     approach_res: _ShoreApproachResult | None = None
     next_skip_until = 0.0
 
+    bank_aware = cast_strategy_key == "adaptive_flick"
+    if (approach_shore and bank_aware and initial_target.dist_to_player <= SHORE_APPROACH_CLOSE_FISH_PX
+            and bank_offset(water_mask, initial_target.cx, initial_target.cy) is not None
+            and is_ready_to_cast_inland(initial_target, water_mask=water_mask, bank_aware=True)):
+        # Stepping right up to this fish can hide it behind the player mask.
+        runtime.log("近岸鱼影已在短抛范围，保留当前站位。", detail=True)
+        approach_shore = False
     if approach_shore:
         with timed("approach"):
             approach_res = _approach_shore_airwall(
@@ -3108,7 +3309,9 @@ def _run_confirmed_school_session(
             counters.stop_reason = "手动停止"
             return ("stopped", next_skip_until)
         post_water = approach_res.water_mask
-        if approach_res.target is None or is_fish_separated_by_land_barrier(approach_res.target, post_water):
+        if approach_res.target is None or is_fish_separated_by_land_barrier(
+                approach_res.target, post_water, bank_aware=bank_aware,
+        ):
             with timed("approach"):
                 _return_to_white_line(runtime, adapter, approach_res, plan_line_fn=plan_frame, skip_zones=skip_zones)
             return ("continue", task_time.monotonic() + 1.2)
@@ -3133,6 +3336,8 @@ def _run_confirmed_school_session(
             skip_zones,
             target=cur_target,
             target_frame=cur_frame,
+            motion_lead=motion_lead,
+            aim_scan_factory=aim_scan_factory,
             detect_fish=detect_fish,
             segment_frame=segment_frame,
             detect_fish_with_water=detect_fish_with_water,
@@ -3151,6 +3356,8 @@ def _run_confirmed_school_session(
             footprints_state=footprints_state,
             sampler=sampler,
             cast_strategy_key=cast_strategy_key,
+            independent_tracker=independent_tracker,
+            adaptive_predict=adaptive_predict,
             recast_used=retrying_range,
             knock_gate=knock_gate,
         )
@@ -3196,7 +3403,7 @@ def _run_confirmed_school_session(
                             skip_zones=skip_zones,
                             now=task_time.monotonic(),
                         )
-                        if is_ready_to_cast_inland(f, water_mask=alt_water)
+                        if is_ready_to_cast_inland(f, water_mask=alt_water, bank_aware=bank_aware)
                     ]
                     if alt_ready:
                         alt_confirmed = _confirm_inland_fish(
@@ -3238,7 +3445,7 @@ def _run_confirmed_school_session(
                 skip_zones=skip_zones,
                 now=task_time.monotonic(),
             )
-            if is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now)
+            if is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
         ]
         if not nearby_ready:
             break
@@ -3624,6 +3831,7 @@ def run_inland_lake_fishing(
             active_line_model=active_line_model, seg_backend=seg_backend,
             seg_label=_format_inland_seg_label(active_line_model, inland_seg),
             segment_frame=_segment_frame, segment_water_only=_segment_water_only, plan_frame=_plan_frame,
+            use_pond_aim_scan=fish_detector_fn is None and inland_seg is not None,
             detect_fish=detect_fish, detect_patrol_fish=lambda img, wm: _detect_fish_with_water(img, wm),
             detect_escape_fish=lambda img, wm: _detect_fish_with_water(img, wm, for_escape=True),
             detect_weak_fish=detect_weak_fish,
@@ -3806,6 +4014,7 @@ def _run_inland_session(
     detect_patrol_fish: Callable[[Frame, Frame | None], list[FishShadow]],
     detect_escape_fish: Callable[[Frame, Frame | None], list[FishShadow]],
     detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None,
+    use_pond_aim_scan: bool = False,
 ) -> InlandLakeFishingResult:
     """Run the patrol and fishing lifecycle with the selected vision backends."""
     adaptive_tracker = CoastalAdaptiveTracker()
@@ -3834,6 +4043,11 @@ def _run_inland_session(
     approach_shore = bank is None and bool(params.get("approach_shore", True))
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
     cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
+    motion_lead = cast_strategy.key == "adaptive_flick" and params.get("motion_lead") is True
+    independent_tracker = (
+        CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
+    )
+    adaptive_predict = bool(params.get("cast_aim_adaptive_predict", False))
     max_grid_steps = max(0, int(params.get("max_grid_steps", 0)))
     footprints_vision = CollectionAssistVision() if bool(params.get("auto_claim_footprints", False)) else None
     footprints_state = HudFootprintsClaimState.from_params(params)
@@ -3940,6 +4154,19 @@ def _run_inland_session(
                 "route_end_mode": route_end_mode,
             },
         )
+
+        if independent_tracker is not None:
+            from maapetit.agent.action.cast_aim_mapping import ensure_cast_aim_ready
+
+            ensure_cast_aim_ready(
+                runtime,
+                adapter,
+                f_vision,
+                c_vision,
+                mode="pond",
+                tracker=independent_tracker,
+                auto_calibrate=bool(params.get("cast_aim_auto_calibrate", True)),
+            )
 
         stop_ctrl.start(maa_task_id)
         tracker.try_detect_account(runtime, frame=start_frame)
@@ -4084,6 +4311,7 @@ def _run_inland_session(
                     seg_res=seg_res,
                     water_mask=water_mask,
                     approach_shore=approach_shore,
+                    bank_aware=cast_strategy.key == "adaptive_flick",
                     plan_frame=plan_frame,
                 )
                 if ready_fishes:
@@ -4126,6 +4354,10 @@ def _run_inland_session(
                             segment_frame=segment_water_only,
                             plan_frame=lambda img: plan_frame(img, None),
                             plan_frame_with_seg=plan_frame,
+                            aim_scan_factory=(
+                                (lambda: _make_pond_aim_scan(segment_water_only, detect_patrol_fish, motion_lead=motion_lead))
+                                if cast_strategy.key == "adaptive_flick" and use_pond_aim_scan else None
+                            ),
                             detect_fish=detect_fish,
                             detect_fish_with_water=detect_escape_fish,
                             detect_patrol_fish_with_water=detect_patrol_fish,
@@ -4144,6 +4376,7 @@ def _run_inland_session(
                             target_quality=target_quality,
                             verify_fish_before_release=cast_strategy.verify_fish_before_release,
                             predictive_lead=cast_strategy.predictive_lead,
+                            motion_lead=motion_lead,
                             direct_first_move=cast_strategy.direct_first_move,
                             bite_timeout=bite_timeout,
                             reel_timeout=reel_timeout,
@@ -4156,6 +4389,8 @@ def _run_inland_session(
                             sampler=sampler,
                             cast_strategy_key=cast_strategy.key,
                             knock_gate=knock_gate,
+                            independent_tracker=independent_tracker,
+                            adaptive_predict=adaptive_predict,
                         )
                         if new_skip_until > skip_fish_until:
                             skip_fish_until = new_skip_until
