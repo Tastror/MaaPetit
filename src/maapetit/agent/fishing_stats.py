@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_day_start, server_now
+from maapetit.agent.daily_quota import current_app_version
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS, resolve_fish_rarity
 from maapetit.agent.img_types import Frame
@@ -520,6 +521,43 @@ def _merge_rare_fish_map(
     return rarity_map, purple_named, gold_named
 
 
+_APP_VERSION_MAX_LEN = 32
+_INTERFACE_VERSION_CACHE: dict[Path, str] = {}
+
+
+def _sanitize_app_version(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if len(cleaned) >= 2 and cleaned[0] in ("v", "V") and cleaned[1].isdigit():
+        cleaned = cleaned[1:]
+    cleaned = cleaned[:_APP_VERSION_MAX_LEN].strip()
+    return cleaned or None
+
+
+def _interface_json_version() -> str | None:
+    root = ROOT
+    cached = _INTERFACE_VERSION_CACHE.get(root)
+    if cached is not None:
+        return cached
+    doc = read_json(root / "interface.json", default=None)
+    if not isinstance(doc, dict):
+        return None
+    cleaned = _sanitize_app_version(doc.get("version"))
+    if cleaned is not None:
+        _INTERFACE_VERSION_CACHE[root] = cleaned
+    return cleaned
+
+
+def resolve_session_app_version(explicit: str | None = None) -> str | None:
+    """Resolve the normalized app version attached to a fishing session."""
+    for candidate in (explicit, current_app_version(max_len=_APP_VERSION_MAX_LEN), _interface_json_version()):
+        cleaned = _sanitize_app_version(candidate)
+        if cleaned is not None:
+            return cleaned
+    return None
+
+
 def _sanitize_meta(meta: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(meta, Mapping):
         return {}
@@ -673,6 +711,12 @@ def _recompute_day(day_doc: dict[str, Any]) -> dict[str, Any]:
                 latest_catch = entry_last_catch
         else:
             entry.pop("last_catch", None)
+
+        clean_app_version = _sanitize_app_version(entry.get("app_version"))
+        if clean_app_version is not None:
+            entry["app_version"] = clean_app_version
+        else:
+            entry.pop("app_version", None)
 
         for fname, qty in fish_map.items():
             merged_fish[fname] = merged_fish.get(fname, 0) + qty
@@ -1459,6 +1503,7 @@ def upsert_fishing_session(
     hourly: dict[str, dict[str, int]] | None = None,
     last_catch: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
+    app_version: str | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
@@ -1512,6 +1557,9 @@ def upsert_fishing_session(
     clean_meta = _sanitize_meta(meta)
     if clean_meta:
         entry["meta"] = clean_meta
+    clean_app_version = _sanitize_app_version(app_version)
+    if clean_app_version is not None:
+        entry["app_version"] = clean_app_version
 
     with _stats_lock(root):
         if normalized_account_key.startswith("CN:"):
@@ -1534,6 +1582,10 @@ def upsert_fishing_session(
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
+                if "app_version" not in entry:
+                    existing_ver = _sanitize_app_version(existing.get("app_version"))
+                    if existing_ver is not None:
+                        entry["app_version"] = existing_ver
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -1586,6 +1638,7 @@ class FishingSessionTracker:
         *,
         record_harvest: bool = True,
         meta: Mapping[str, Any] | None = None,
+        app_version: str | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
         clock: Callable[[], float] | None = None,
@@ -1594,6 +1647,7 @@ class FishingSessionTracker:
         self.mode = mode if mode in VALID_MODES else "spot"
         self.record_harvest = bool(record_harvest)
         self.meta: dict[str, Any] = dict(meta or {})
+        self.app_version: str | None = resolve_session_app_version(app_version)
         native_id = self.meta.pop("maa_task_id", None)
         self._native_id = native_id if type(native_id) is int and native_id > 0 else None
         self._run_id = _run_plan_id() if self._native_id is not None else None
@@ -1619,6 +1673,9 @@ class FishingSessionTracker:
         self._last_hourly_dt = now_dt
         self._last_flush_mono = 0.0
         self._flushed_once = False
+        # Set when the cross-day close could not be written, so flush() leaves the
+        # old slice alone and the next call retries instead of writing 06:00+ into it.
+        self._rollover_blocked = False
         self._finished = False
 
         self.casts = 0
@@ -1698,6 +1755,7 @@ class FishingSessionTracker:
         cur_dt = server_now(now_dt if now_dt is not None else self._now_dt())
         cur_day = server_day_key(cur_dt)
         if cur_day <= self.day_key:
+            self._rollover_blocked = False
             return cur_dt
 
         cur_clock = self._clock()
@@ -1719,13 +1777,14 @@ class FishingSessionTracker:
             pre_active = 0.0
             post_active = delta_active
 
+        prev_hourly_secs = dict(self._hourly_active_secs)
         if pre_active > 0.0:
             self._add_hourly_active_span(self._hourly_active_secs, prev_dt, prev_day_end, pre_active)
 
         prev_end_clock = self._last_hourly_clock + pre_active
         prev_duration_secs = max(1, int(round(prev_end_clock - self._start_clock)))
         if self.casts > 0 or self.catches > 0 or self._flushed_once:
-            self._flush_current(
+            closed = self._flush_current(
                 force=True,
                 status="completed",
                 stop_reason="跨日切换",
@@ -1733,6 +1792,14 @@ class FishingSessionTracker:
                 duration_secs=prev_duration_secs,
                 advance_hourly=False,
             )
+            if not closed:
+                # The old day is still unwritten: restore hourly buckets and keep its
+                # slice, clock, and counts so the next call retries without double-counting
+                # pre_active or writing 06:00+ into the old day.
+                self._hourly_active_secs = prev_hourly_secs
+                self._rollover_blocked = True
+                return prev_dt
+        self._rollover_blocked = False
 
         self._offset_casts += self.casts
         self._offset_catches += self.catches
@@ -1779,6 +1846,8 @@ class FishingSessionTracker:
 
     def _advance_hourly_time(self, now_dt: datetime | None = None) -> datetime:
         cur_dt = server_now(now_dt if now_dt is not None else self._now_dt())
+        if self._rollover_blocked:
+            return cur_dt
         cur_clock = self._clock()
         delta_active = max(0.0, cur_clock - self._last_hourly_clock)
         prev_dt = self._last_hourly_dt
@@ -2109,6 +2178,7 @@ class FishingSessionTracker:
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
             meta=self._ledger_meta(),
+            app_version=self.app_version,
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,
@@ -2121,6 +2191,8 @@ class FishingSessionTracker:
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
         if status == "running":
             self._rollover_if_needed()
+            if self._rollover_blocked:
+                return False
         return self._flush_current(
             force=force,
             status=status,
@@ -2158,6 +2230,8 @@ class FishingSessionTracker:
         )
         if cur_day > self.day_key and stop_reason != "跨日切换" and has_new:
             now_dt = self._rollover_if_needed(now_dt)
+            if self._rollover_blocked:
+                return False
             cur_day = self.day_key
 
         if cur_day > self.day_key:

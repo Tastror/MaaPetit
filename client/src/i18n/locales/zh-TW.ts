@@ -5,6 +5,9 @@ export default {
     plusSuffix: "（進階）",
     locateOnIslet: "點亮",
     coinsAmount: "{{price}} 碎錢",
+    creatureAlbum: "遊戲圖鑑",
+    creatureAlbumHint: "依遊戲預設順序分組，篩選後保留原格號。進度以整組計算。",
+    otherCreatures: "其他生物",
     creatureSearchPlaceholder: "搜尋生物名稱、套裝或拼音",
     creatureColPrice: "售價",
     backTo: "返回 {{label}}",
@@ -326,6 +329,11 @@ export default {
   },
   aggregator: {
     retrySync: "重試同步",
+    viewSellers: "查看星空碼",
+    publishExternalHint: "將在瀏覽器中開啟 gameta.gg 發佈頁面",
+    moreTabs: "更多頻道",
+    catalogPlanets: "在售星球",
+    catalogSelectHint: "點擊下方「查看星空碼」查看賣家星球",
     catalogCategory: {
       furniture: "家具",
       clothing: "服飾",
@@ -448,7 +456,7 @@ export default {
     "openSite": "開啟原站",
     "subscriptions": {
         "title": "購物提醒",
-        "hint": "提醒會在用戶端執行時檢查，並透過設定中啟用的 QQ 機器人或 Webhook 傳送。預設時間為明天 09:00。",
+        "hint": "提醒會在用戶端執行時檢查，並透過設定中啟用的微信、QQ 機器人或 Webhook 傳送。預設時間為明天 09:00。",
         "itemName": "物品名稱",
         "itemPlaceholder": "輸入或搜尋物品名稱",
         "remindAt": "提醒時間",
@@ -473,18 +481,18 @@ export default {
         "notificationNoListings": "目前沒有找到在售紀錄。",
         "notificationNoStarCodes": "找到在售紀錄，但沒有可用的星空碼。",
         "notificationStarCodes": "星空碼",
-        "notificationSetupNotice": "請在通知設定中啟用外部通知，並設定 QQ 機器人或 Webhook，提醒才會傳送。",
+        "notificationSetupNotice": "請在通知設定中啟用外部通知，並設定 微信、QQ 機器人或 Webhook，提醒才會傳送。",
         "openNotificationSettings": "前往通知設定"
     },
     "priceSubscriptions": {
         "tabTitle": "菜價訂閱",
         "title": "最高菜價提醒",
-        "description": "當訂閱作物或全品類在目前菜價時段出現新高時，透過已設定的 QQ 機器人或 Webhook 通知。",
+        "description": "當訂閱作物或全品類在目前菜價時段出現新高時，透過已設定的 微信、QQ 機器人或 Webhook 通知。",
         "cropLabel": "選擇作物",
         "addCrop": "訂閱此作物最高價",
         "addAll": "訂閱全品類最高價",
         "refreshHint": "菜價資料通常在 12:00 和 20:00 更新；用戶端執行且通知管道可用時會定期檢查。",
-        "notificationSetupHint": "請先在通知設定中啟用 QQ 機器人或 Webhook，才能收到菜價提醒。",
+        "notificationSetupHint": "請先在通知設定中啟用 微信、QQ 機器人或 Webhook，才能收到菜價提醒。",
         "openNotificationSettings": "前往通知設定",
         "allCrops": "全品類",
         "cropScope": "目前菜價時段內此作物出現新高時提醒",
@@ -715,6 +723,9 @@ export default {
 },
   // 通用
   common: {
+    retry: "重試",
+    more: "更多",
+    backToTasks: "返回任務列表",
     workbenchSaveFailed: '收藏進度儲存失敗。本次變更可能在關閉用戶端後遺失。',
     confirm: '確定',
     cancel: '取消',
@@ -753,7 +764,7 @@ export default {
     closeMultiTabConfirmMessage: '確定要關閉 {{count}} 個配置嗎？',
   },
 
-  // 視窗控制按钮
+  // 視窗控制按鈕
   windowControls: {
     minimize: '最小化',
     maximize: '最大化',
@@ -779,12 +790,53 @@ export default {
 
   // 設定
   settings: {
+    hotkeyStartDesc: "點擊右側按鍵框後直接按下目標按鍵或組合鍵完成錄製",
+    hotkeyStopDesc: "立即停止目前正在執行的自動流任務（不應與開始任務快捷鍵相同）",
+    hotkeyToggleDesc: "支援鍵盤按鍵、組合鍵以及滑鼠側鍵 1 / 側鍵 2 / 中鍵",
+    pressEscCancel: "按 Esc 取消",
     title: '設定',
     autoSaveHint: '所有變更自動儲存',
     appearance: '外觀',
     aiAssistant: 'AI 助手',
     hotkeys: '快捷鍵',
     general: '一般',
+    aggregatorSource: {
+      navLabel: '社群市場來源',
+      title: '社群市場資料來源',
+      subtitle: '選擇社群市場（聚合站）的資料來源與對應伺服器，切換後會自動拉取該伺服器的即時資料。',
+      serverLabel: '選擇市場伺服器',
+      switchTooltip: '切換社群市場伺服器資料來源',
+      publishHint: '選擇「中國服」時可直接在應用程式內發佈；選擇 gameta.gg（亞洲 / 美洲 / 歐洲 / 港澳台）時，點擊「發佈」會自動開啟 gameta.gg 對應頁面。',
+      short: {
+        cn: '中國服',
+        gameta_asia: '亞洲服',
+        gameta_us: '美洲服',
+        gameta_eu: '歐洲服',
+        gameta_cht: '港澳台服',
+      },
+      options: {
+        cn: {
+          name: '中國服（預設）',
+          desc: '星布谷地聚合站（xbgd.sanha2333.cn），支援在應用程式內直接發佈與互動。',
+        },
+        gameta_asia: {
+          name: '亞洲服（Asia）',
+          desc: 'gameta.gg 亞洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
+        },
+        gameta_us: {
+          name: '美洲服（America）',
+          desc: 'gameta.gg 美洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
+        },
+        gameta_eu: {
+          name: '歐洲服（Europe）',
+          desc: 'gameta.gg 歐洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
+        },
+        gameta_cht: {
+          name: '港澳台服（TW / HK / MO）',
+          desc: 'gameta.gg 港澳台伺服器即時今日菜價、格連商店、寄售與求購資料。',
+        },
+      },
+    },
     groups: {
       gameEnv: '遊戲環境',
       behavior: '任務行為',
@@ -927,6 +979,17 @@ export default {
     fishingOverlayPosBottomCenter: '底部置中',
     fishingOverlayPosBottomRight: '右下',
     fishingOverlayPosCustom: '自訂拖曳位置（相對遊戲視窗 {{x}}, {{y}}）',
+    fishingOverlayDesktopOnlyHint:
+      '桌面放置模式下：常駐顯示時即使未啟動遊戲或遊戲最小化也保持桌面顯示；僅釣魚時顯示則在自動釣魚期間顯示',
+    fishingOverlayPlacementMode: '放置區域',
+    fishingOverlayPlacementModeHint:
+      '選擇「電腦桌面」後，靈動島不再附著在遊戲畫面內，可自由拖曳到電腦桌面任意位置或副螢幕並自動記憶；若目前位置被前景遊戲畫面覆蓋則自動避讓隱藏',
+    fishingOverlayPlacementGame: '跟隨遊戲畫面',
+    fishingOverlayPlacementDesktop: '電腦桌面（不遮擋遊戲）',
+    fishingOverlayDesktopDragTip:
+      '支援跨多螢幕自由拖曳：開啟預覽或顯示狀態下按住靈動島即可拖放到桌面任意位置並自動儲存座標',
+    fishingOverlayDesktopPosition: '桌面預設位置（也可直接拖曳自訂）',
+    fishingOverlayPosDesktopCustom: '桌面自訂位置（螢幕座標 {{x}}, {{y}}）',
     fishingOverlayResetPos: '重設位置',
     fishingOverlayDefaultState: '預設展開形態',
     fishingOverlayExpanded: '展開完整日報',
@@ -1053,7 +1116,7 @@ export default {
     checkboxMaximumExceeded:
       '{{scope}}的選項「{{option}}」最多只能選擇 {{max}} 項，目前選擇了 {{count}} 項',
     inputValidationFailed: '{{scope}}的選項「{{option}}」設定無效：{{reason}}',
-    // 自動連接相关
+    // 自動連接相關
     autoConnect: {
       searching: '搜尋裝置...',
       searchingWindow: '搜尋視窗...',
@@ -1089,8 +1152,23 @@ export default {
     noCompatibleTasks: '沒有相容於目前控制器和資源的任務',
   },
 
-  // 任務项
+  // 任務項目
   taskItem: {
+    crownCompleted: "已完成",
+    crownClaimable: "待領獎",
+    crownPending: "將挑戰",
+    crownDisabled: "未勾選",
+    crownSummary: "本期 {{stars}}/{{total}} 星 · {{status}}",
+    accountStateFailed: "帳號狀態讀取失敗：{{error}}",
+    accountStateFailedShort: "狀態讀取失敗",
+    accountSkipHint: "保留勾選，目前週期自動跳過；下個週期自動恢復。",
+    accountRecheckHint: "執行前會再次讀取帳號狀態。",
+    readonlyWhileRunning: "執行期間參數唯讀，停止後可修改",
+    currentStep: "目前環節",
+    queueProgress: "佇列進度",
+    queueProgressValue: "第 {{current}} / {{total}} 項",
+    elapsedDuration: "已執行時長",
+    noExtraParams: "{{name}} · 無額外參數",
     usageGuide: '使用說明',
     options: '設定選項',
     noOptions: '無可設定選項',
@@ -1110,8 +1188,8 @@ export default {
     cannotEditRunningTask: '已執行或正在執行的任務無法編輯選項',
     // 描述內容載入
     loadingDescription: '載入描述中...',
-    loadedFromFile: '內容来自本機檔案',
-    loadedFromUrl: '內容来自網路',
+    loadedFromFile: '內容來自本機檔案',
+    loadedFromUrl: '內容來自網路',
     loadDescriptionFailed: '載入失敗',
     // 任務執行狀態
     status: {
@@ -1199,7 +1277,7 @@ export default {
     remove: '刪除',
     seconds: '秒',
     direction: '方向',
-    empty: '尚無步驟，回家後會停在落地點。',
+    empty: '尚無步驟，點擊「新增步驟」新增一行。',
     clear: '清除無效路線',
   },
   optionEditor: {
@@ -1213,8 +1291,8 @@ export default {
     flickResetEmpty: '目前模式沒有校準紀錄。',
     flickResetFailed: '重設失敗，請確認任務已停止且資料目錄可寫入。',
     loadingDescription: '載入描述中...',
-    loadedFromFile: '內容来自本機檔案',
-    loadedFromUrl: '內容来自網路',
+    loadedFromFile: '內容來自本機檔案',
+    loadedFromUrl: '內容來自網路',
     loadDescriptionFailed: '載入失敗',
     searchPlaceholder: '搜尋選項...',
     noMatchingOptions: '無匹配選項',
@@ -1239,6 +1317,14 @@ export default {
 
   // 預設設定
   preset: {
+    fromPreset: "從內建預設新建",
+    taskItemCount: "{{count}} 項",
+    importToCreate: "匯入設定新建",
+    presetHint: "新建後可隨時增刪任務與修改參數",
+    emptyFlowsTitle: "還沒有自動流",
+    emptyFlowsDesc: "新建一個空白自動流自由編排任務，或從下方內建預設一鍵開始",
+    resizeQueueHint: "拖曳調整佇列寬度，雙擊復位",
+    closeMultipleFlowsConfirm: "確定要關閉選取的 {{count}} 個自動流嗎？關閉後可在「最近關閉」中恢復。",
     title: '選擇預設方案',
     hint: '一鍵套用預定義的任務設定，快速開始',
     emptyTitle: '目前實例還沒有任務',
@@ -1365,6 +1451,7 @@ export default {
     skipped: '已略過',
   },
   logs: {
+    resizeHeightHint: "拖曳調整日誌高度，雙擊復位",
     title: '執行日誌',
     clear: '清空',
     autoscroll: '自動捲動',
@@ -1455,6 +1542,12 @@ export default {
 
   // 除錯
   debug: {
+    appVersion: "{{name}} 版本",
+    runtimeEnv: "執行環境",
+    cwdLabel: "目前工作目錄",
+    exeDirLabel: "程式所在目錄",
+    webview2DirLabel: "WebView2 目錄",
+    cleanupHint: "清理孤立舊安裝包與暫存快取，不影響設定、工作台進度與登入狀態",
     logRetention: '日誌檔案保留時間',
     logRetentionHint: '每日空閒時自動檢查，同時預設啟用容量上限保護以防止日誌或除錯截圖佔滿磁碟',
     keepAllLogs: '保留全部',
@@ -1510,7 +1603,7 @@ export default {
     openLogDir: '開啟日誌目錄',
     exportLogs: '匯出日誌',
     exportLogsHint:
-      '打包為一個不超過 24.5 MB 的壓縮檔，可直接上傳到 Issue；優先保留最新執行的日誌與失敗截圖，較早的檔案會列在包內清單中',
+      '日誌包上限 24.5 MB，不含遊戲截圖、帳號帳本及損毀傾印。日誌仍可能含個人資訊，分享前請檢查。',
     exportingLogs: '正在匯出日誌...',
     logsExported: '日誌已匯出',
     exportLogsFailed: '匯出日誌失敗',
@@ -1559,7 +1652,7 @@ export default {
     context: '失敗前後日誌',
     moreLogs: '報告含 {{report}} 筆，展開檢查回報包中的 {{total}} 筆日誌',
     diagnostics: '附上完整診斷包',
-    diagnosticsHint: '僅在開發者需要時勾選。可能包含其他任務的日誌、設定和截圖，分享前請確認。',
+    diagnosticsHint: '僅在開發者需要時勾選。可能包含其他任務的日誌，分享前請檢查。',
     largeZip: '回報包已儲存，超過 GitHub 的 25 MB 限制。可將診斷包和截圖分開上傳。',
     diagnosticsFailed: '無法匯出含完整診斷包的回報包。請檢查日誌和儲存位置，或取消勾選後重試。',
     addImage: '新增截圖',
@@ -1670,6 +1763,7 @@ export default {
     connect: '連線',
     invalidCode: '配對碼無效或已過期',
     unavailable: '無法連線至服務',
+    originForbidden: '此存取來源未獲允許，請檢查主機位址或「允許區域網路存取」設定。',
     allowLanAccessHint: 'HTTP 明文傳輸，僅限信任的網路。',
     lanWarningTitle: '允許區域網路透過 HTTP 存取？',
     lanWarning: '同一網路中的其他人可能攔截配對碼、工作階段與遊戲截圖，甚至控制 MaaPetit。請只在信任的家用網路中開啟，切勿暴露至公網。',
@@ -1750,14 +1844,19 @@ export default {
     recoveryFailed: '設定檔已損壞且沒有可用的備份，已重設為預設設定',
   },
 
-  // 欢迎彈窗
+  // 歡迎彈窗
   welcome: {
+    fromSettingsHint: "來自設定 · 關於「檢視歡迎資訊」",
     dismiss: '我知道了',
     viewAgain: '查看歡迎資訊',
   },
 
   // 新用戶引導
   onboarding: {
+    sidebarTitle: "自動流入口",
+    sidebarMessage: "左側邊欄頂部為「自動流」主工作台，下方分組收納規劃、圖鑑、聚合站、常駐輔助與統計等獨立頁面。",
+    startTitle: "開始執行任務",
+    startMessage: "設定好任務與定時策略後，點擊右上角「開始任務」即可按佇列順序自動執行；執行期間底部日誌抽屜會自動展開。",
     title: '連接裝置',
     message: '在右側「連接設定」面板中選擇裝置並載入資源，完成後即可開始執行任務。',
     desktopMessage: '點擊右上角「連接設定」選擇遊戲視窗並載入資源包，底部狀態列也可隨時查看或切換連接。',
@@ -1818,11 +1917,11 @@ export default {
     channel: '更新頻道',
     channelStable: '正式版',
     channelBeta: '公測版',
-    cdk: 'Mirror酱 CDK',
+    cdk: 'Mirror醬 CDK',
     cdkPlaceholder: '輸入您的 CDK（可選）',
-    serviceName: 'Mirror酱',
+    serviceName: 'Mirror醬',
     cdkHintAfterLink:
-      ' 是獨立的第三方更新加速服務。CDK 僅用於從 Mirror酱 CDN 下載「{{projectName}}」的更新包，不影響軟體功能，也不是「{{projectName}}」的收費項目；未填寫 CDK 時會自動回退到 GitHub 免費線路。CDK 需在 Mirror酱訂閱取得，部分訂閱收益會回饋專案開發者。',
+      ' 是獨立的第三方更新加速服務。CDK 僅用於從 Mirror醬 CDN 下載「{{projectName}}」的更新包，不影響軟體功能，也不是「{{projectName}}」的收費項目；未填寫 CDK 時會自動回退到 GitHub 免費線路。CDK 需在 Mirror醬訂閱取得，部分訂閱收益會回饋專案開發者。',
     getCdk: '沒有CDK？立即訂閱',
     cdkHint: '請檢查您的 CDK 是否正確或已過期',
     slowDownloadHint: '其他管道',
@@ -1845,7 +1944,8 @@ export default {
     viewDetails: '查看詳情',
     noDownloadUrl: '無可用下載連結，請填寫 CDK 或檢查網路環境',
     platformNoPackage: 'Linux 暫未發佈可安裝的更新包，這裡的「檢查更新」只比對上游版本號；需要升級請留意 GitHub Releases 的 Linux tar.gz 預編譯包。',
-    platformNoPackageMacOS: 'macOS 端的「檢查更新」僅用於比對並提示新版本；需要升級請前往 GitHub Releases 下載新版 macOS DMG，退出用戶端後整體替換 MaaPetit.app（使用者資料會保留）。',
+    platformNoPackageMacOS: '從 GitHub 下載並驗證新版，完成後自動重新啟動。請先停止任務。',
+    macInstall: '一鍵更新',
     githubToken: 'GitHub Token（選填）',
     githubTokenPlaceholder: 'ghp_... 或 github_pat_...',
     githubTokenHint:
@@ -1900,7 +2000,7 @@ export default {
     retry: '重試',
     preparingDownload: '準備下載...',
     downloadFromGitHub: '透過 海外渠道（GitHub）下載',
-    downloadFromMirrorChyan: '透過 Mirror酱 CDN 下載',
+    downloadFromMirrorChyan: '透過 Mirror醬 CDN 下載',
     // 更新安裝
     installing: '正在安裝更新...',
     installComplete: '安裝完成',
@@ -1937,7 +2037,7 @@ export default {
     updateCompleteMessage: '已成功更新到最新版本',
     previousVersion: '更新前版本',
     gotIt: '知道了',
-    // MirrorChyan API 錯誤码
+    // MirrorChyan API 錯誤碼
     errors: {
       1001: '參數不正確，請檢查設定',
       7001: 'CDK 已過期，請續費或更換 CDK',
@@ -1957,6 +2057,24 @@ export default {
 
   // 定時執行
   schedule: {
+    weekdaysMonToFri: "週一至週五",
+    addPolicyBtn: "新增策略",
+    clickPolicyHint: "點擊策略彈出編輯視窗",
+    editPolicyTitle: "編輯定時策略",
+    addPolicyTitle: "新增定時策略",
+    dialogDesc: "作用於目前實例「{{name}}」· 錯過或失敗紀錄自動寫入執行日誌",
+    deletePolicyBtn: "刪除策略",
+    savePolicyBtn: "儲存策略",
+    enablePolicy: "啟用策略",
+    multiTimesHint: "支援多時間點 ({{tz}})",
+    currentSummary: "目前摘要",
+    shortWeekday0: "日",
+    shortWeekday1: "一",
+    shortWeekday2: "二",
+    shortWeekday3: "三",
+    shortWeekday4: "四",
+    shortWeekday5: "五",
+    shortWeekday6: "六",
     title: '定時執行',
     button: '定時',
     addPolicy: '新增定時策略',
@@ -1999,6 +2117,10 @@ export default {
 
   // 右鍵選單
   contextMenu: {
+    renameInstance: "重新命名",
+    duplicateInstance: "複製自動流",
+    rename: "重新命名",
+    doubleClick: "雙擊",
     // Tab 右鍵選單
     newTab: '新增標籤頁',
     duplicateTab: '複製標籤頁',
@@ -2062,6 +2184,7 @@ export default {
 
   // 權限提示
   permission: {
+    dialogDesc: "所選控制器需系統管理員權限以擷圖及傳送鍵鼠輸入",
     title: '需要管理員權限',
     message: '目前控制器需要管理員權限才能正常操作目標視窗。請以管理員身分重啟應用程式。',
     hint: '重啟後將自動恢復目前設定。',
@@ -2076,15 +2199,18 @@ export default {
     retry: '重試',
   },
 
-  // VC++ 執行库
+  // VC++ 執行庫
   vcredist: {
+    missingBadge: "缺少執行階段元件",
+    downloadingFile: "正在下載 {{filename}}",
+    downloadBlockedHint: "若下載受阻，可點擊下方按鈕手動重試或前往微軟官方頁面取得。",
     title: '缺少執行庫或版本過舊',
     description: 'MaaFramework 需要最新版本的 Microsoft Visual C++ 執行庫才能正常工作。',
-    downloading: '正在下載執行库...',
+    downloading: '正在下載執行庫...',
     downloadFailed: '下載失敗',
     waitingInstall: '正在等待安裝完成，請在彈出的安裝程式中完成安裝...',
     retrying: '正在重新載入...',
-    success: '執行库安裝成功！',
+    success: '執行庫安裝成功！',
     stillFailed: '安裝完成，但載入仍然失敗。請重啟電腦後再試。',
     restartHint: '如果問題仍然存在，請重啟電腦後再試。',
     manualDownload: '手動下載',
@@ -2130,7 +2256,7 @@ export default {
     patchOverlayToast:
       '偵測到目錄殘留增量包檔案（changes.json），建議使用軟體內自動更新或覆蓋完整包，避免檔案錯亂。',
     downloadFull: '前往下載完整包',
-    hint: '小提示：建議解壓到一個專門的資料夾，比如「D:\\MaaXXX」，别放桌面或者下載資料夾，那樣更方便管理。',
+    hint: '小提示：建議解壓到一個專門的資料夾，比如「D:\\MaaXXX」，別放桌面或者下載資料夾，那樣更方便管理。',
     exit: '退出程式',
   },
   // 代理設定
@@ -2139,7 +2265,7 @@ export default {
     url: '代理位址',
     urlPlaceholder: '例如：http://127.0.0.1:7890',
     urlHint: '支援 HTTP/SOCKS5，留空時自動跟隨系統代理或直連',
-    urlHintDisabled: '已填寫 Mirror酱 CDK，代理功能已停用',
+    urlHintDisabled: '已填寫 Mirror醬 CDK，代理功能已停用',
     invalid: '代理位址格式不正確',
     examples: '示例格式',
   },
@@ -2423,6 +2549,7 @@ export default {
 
   // 啟動前環境檢查
   preflight: {
+    dialogDesc: "點擊「開始執行」前偵測到以下設定或環境待確認項目",
     title: '開始前請確認',
     onceHint: '這項只提醒一次，點「繼續執行」後不再出現。',
     fixFirst: '先去處理',
@@ -2557,7 +2684,7 @@ export default {
       capped: '以下花色超過看板上限，按 99 株記錄：{{names}}。',
       stock: '請在遊戲倉庫備好上方所列的花苞或花株。擺放前會核對整個陣型的用量，任一花色不足時會提示缺少的數量，整個陣型都不擺放。',
       sizeLimit: '目前陣型為 {{rows}}×{{cols}}，自動擺陣最多支援 {{limit}}×{{limit}}。請將行數和列數都調到 {{limit}} 以內。',
-      autoLocate: '請先在遊戲裡找好一片能放下 {{rows}}×{{cols}} 陣型的無障礙空地，對準畫面中央。啟動後切回遊戲並放開滑鼠。助手會自動調至俯視和 10 層，再用滾輪將鏡頭拉到最遠。擺放前只檢查四角。只有綠框才會放花，遇到紅框會跳過該格並繼續擺放。無法確認時會停止，已擺好的花會保留。',
+      autoLocate: '請先在遊戲裡找好一片能放下 {{rows}}×{{cols}} 陣型的無障礙空地，對準畫面中央。啟動後切回遊戲並放開滑鼠。助手會先確認已調至 10 層，再用滾輪將鏡頭拉到最遠，最後按住滑鼠右鍵向下拖曳至俯視。擺放前只檢查四角。只有綠框才會放花，遇到紅框會跳過該格並繼續擺放。無法確認時會停止，已擺好的花會保留。',
       desktop: '請在 Windows 桌面用戶端使用，遊戲介面需為簡體中文。',
       starting: '正在連線，請切回遊戲視窗。',
       stop: '停止',
@@ -2627,6 +2754,7 @@ export default {
     spaceCustom: '自由圈定地形',
     unboundedBanner: '無限草地基準 · 自動求解並緊湊置中，外圈虛線提示需保留 1 格空草地（勿貼牆／貼河）',
     toCustomEdit: '轉入自由圈定微調',
+    customSizeExceeded: '目前陣型超過 {{size}}×{{size}}，無法完整轉入自由圈定地形。',
     boundaryLabel: '外框邊界',
     boundaryOpenGrass: '開放草地邊界',
     boundaryWalled: '封閉圍牆邊界',
@@ -2638,6 +2766,15 @@ export default {
     obstacleBadge: '障礙',
     clearObstacles: '清空障礙',
     reSolveBtn: '依約束重算',
+    optimizeLayout: '深度最佳化',
+    optimizingLayout: '最佳化中…',
+    cancelOptimization: '取消最佳化',
+    computingLayout: '快速計算中…',
+    optimizationUnavailable: '目前的環境不支援背景最佳化，已改用快速計算。',
+    autoBudgetTooSmall: '所選配方至少需要 {{count}} 株親本。請提高數量上限或減少目標。',
+    optimizationKept: '未找到更好的陣型，已保留原方案。',
+    optimizationApplied: '已採用更好的陣型。',
+    optimizationTimeout: '最佳化逾時，已保留原方案。',
     manualEditedBadge: '已手動微調',
     gardenSize: '畫布尺寸',
     rowsN: '{{n}} 列',
@@ -2650,7 +2787,7 @@ export default {
     obstacleCellTooltip: '障礙物（河／崖／建築／道路：不可種花，也不算有效空位；右鍵擦除）',
     blockedBadge: '受阻',
     emptyBadge: '空位',
-    paintHintObstacle: '左鍵點擊或拖動標記不可用地形障礙 · 右鍵擦除恢復空地（修改後自動重算最佳陣型）',
+    paintHintObstacle: '左鍵點擊或拖動標記不可用地形障礙 · 右鍵擦除恢復空地（修改後自動重算）',
     paintHintFlower: '左鍵點擊或拖動手動種植目前畫筆花色 · 右鍵直接擦除為空位',
     paintHintUnbounded: '在種花看板修改親本數量即可重新排陣，也可以指定數量臨時試算。',
     targetJudgments: '目標雜交判定',
@@ -2658,7 +2795,7 @@ export default {
     plantedAndSlots: '已種 / 有效空位',
     blockedCount: '受阻花株',
     compactSize: '佔地 {{rows}}×{{cols}}',
-    unusedFlowersHint: '目前已上場 {{used}} 株，另有 {{unused}} 株未放入（繼續擺入會堵死空位、超出圈定範圍或無法增加目標判定）。',
+    unusedFlowersHint: '目前陣型使用 {{used}} 株，另有 {{unused}} 株未放入。',
     outcomesTitle: '本陣型可觸發雜交產出分佈',
     targetTag: '目標',
     byproductTag: '串色',
@@ -2701,10 +2838,10 @@ export default {
     parentCountLabel: '{{name}} 數量',
     totalCountLabel: '總親本株數',
     unitPlant: '{{count}} 株',
-    recommendedSplit: '最佳配比推薦：{{nameA}} {{countA}} 株 + {{nameB}} {{countB}} 株',
-    recommendedSplitMulti: '最佳配比推薦：{{items}}',
+    recommendedSplit: '建議配比：{{nameA}} {{countA}} 株 + {{nameB}} {{countB}} 株',
+    recommendedSplitMulti: '建議配比：{{items}}',
     perTargetYieldTitle: '各目標花色預計日產',
-    unlimitedCustomHint: '不限株數模式：將在目前圈定地形內自動鋪設最高判定陣型。',
+    unlimitedCustomHint: '不限親本數量，依所選目標在圈定地形內排陣。',
     objectiveLabel: '求解優先順序',
     objectiveJudgments: '最高目標判定',
     objectiveExpected: '最高期望產出',
@@ -2739,6 +2876,14 @@ export default {
 
   // 農作物與堆肥規劃工作台
   cropWorkbench: {
+    durationZero: "0 分鐘",
+    durationHoursMinutes: "{{h}} 小時 {{m}} 分鐘",
+    durationHours: "{{h}} 小時",
+    durationMinutes: "{{m}} 分鐘",
+    rankNormal: "普通",
+    rankGood: "良",
+    rankPurple: "特優(紫)",
+    rankGold: "特等(金)",
     recommendationSafetyNote: '單次堆肥最多投入 50 個材料；推薦配方額外預留分數餘量，下拉門檻與估算仍沿用現有分檔規則，請以遊戲實際產出為準。',
     inputCountBadge: '已放 {{count}} / {{max}} 個',
     inputLimitReached: '已達單次堆肥上限（最多 {{max}} 個材料）',
@@ -2850,6 +2995,13 @@ export default {
 
   // 料理食譜工作台
   cookingWorkbench: {
+    customSlotTitle: "槽位選材（即時計算成本與性價比）",
+    resetDishCustom: "恢復預設",
+    customOnlyFilter: "僅看已自訂 ({{count}})",
+    resetAllCustom: "重設全部自訂 ({{count}})",
+    resetAllCustomTitle: "重設全部自訂槽位",
+    resetAllCustomMessage: "確定要清除全部 {{count}} 道料理的自訂選材嗎？清除後將恢復預設最低價口徑（包含目前篩選範圍外的料理）。",
+    confirmReset: "確認重設",
     pantryExactOnly: "僅看明確指定該食材",
     customizedBadge: "已自訂",
     ingredientCost: "材料價 {{price}} 碎錢",
@@ -2949,6 +3101,7 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "新建空白自動流",
       instances: '實例',
       planning: '規劃',
       communityAndTools: '社群與工具',
@@ -2962,6 +3115,7 @@ export default {
       settings: '設定',
       expandSidebar: '展開側邊欄',
       collapseSidebar: '收起側邊欄',
+      sidebarLabel: '導覽',
       newInstance: '新增自動流',
       running: '執行中',
     },
@@ -3137,6 +3291,8 @@ export default {
   },
 
   minimap: {
+    renderError: "小地圖算繪異常",
+    retryRender: "重試算繪",
     toggleTitle: '小地圖',
     open: '開啟懸浮小地圖（防截圖穿透）',
     close: '隱藏懸浮小地圖（背景定位照常執行）',
@@ -3582,6 +3738,43 @@ export default {
         keptRadiant: '保留煥彩 {{n}} 條（不計變現）',
         unpriced: '未識別/暫無價目 {{n}} 條未計入',
       },
+      compare: {
+        title: '單次場次與版本對比',
+        subtitle: '依單次自動釣魚紀錄與 App 版本號直觀對比效率、上魚率與失敗率變化',
+        tabLabel: '對比維度',
+        tabSessions: '場次對比',
+        tabVersions: '版本對比',
+        modeFilterLabel: '依釣魚模式篩選對比',
+        allModes: '全部模式',
+        emptySessions: '目前模式下暫無可對比的單次釣魚紀錄',
+        emptyVersions: '目前模式下暫無可依版本統計的釣魚紀錄',
+        chartTitle: '近期 {{n}} 場效率對比（條/時）',
+        chartHint: '點擊柱條設為對比項 B',
+        avgRateBadge: '加權均效 {{n}} 條/時',
+        selectA: '選擇基準場次 A',
+        selectB: '選擇對比場次 B',
+        quickPrev: '最新 vs 上一場',
+        quickBest: '對比最佳',
+        needTwoSessions: '完成至少 2 場自動釣魚後，即可解鎖雙場次 A vs B 深度對比',
+        versionSummary: '版本變化：{{latest}} 對比 {{prev}}',
+        latestBadge: '最新',
+        bestBadge: '最高效',
+        versionSample: '{{sessions}} 場 · {{catches}} 條 · {{duration}}',
+        bestSessionRate: '單場最高效率',
+        singleVersionHint: '升級至新版本並完成釣魚後，將自動展示跨版本效率、上魚率與失敗率對比',
+        legacyVersion: '歷史未標記版本',
+        rateShort: '{{n}} 條/時',
+        catchesShort: '{{n}} 條',
+        sessionVersionTitle: '紀錄於應用程式版本 {{ver}}',
+        metrics: {
+          cph: '釣魚效率',
+          catchRatePct: '上魚率',
+          failRatePct: '失敗率',
+          revenuePerHour: '時均預估收益',
+          catches: '單場漁獲',
+          durationMins: '單場耗時',
+        },
+      },
       dashboard: {
         scope: {
           label: '統計時間範圍',
@@ -3822,6 +4015,75 @@ export default {
       },
     },
   },
+  framework: {
+    downloadFullPackage: "下載完整套件",
+    loaded: "框架載入成功",
+  },
+  confirm: {
+    closeTabTitle: "關閉自動流",
+  },
+  fishingOverlay: {
+    headerHint: "單擊標題列展開／收合，按住拖曳位置",
+    title: "釣魚日報",
+    unitFish: "條",
+    perHourShort: "/時",
+    tierGoldShort: "金",
+    tierPurpleShort: "紫",
+    tierNormalShort: "白",
+    radiantShort: "煥彩",
+    statusLive: "掛機中",
+    statusPreview: "預覽中",
+    statusConnected: "已連線",
+    lockTooltipLocked: "已鎖定全視窗穿透（按住 Alt 懸停標題列可解鎖）",
+    lockTooltipSmart: "智慧穿透中（主體穿透，點擊鎖定全視窗穿透）",
+    expandTooltip: "展開詳情",
+    collapseTooltip: "收合為精簡條",
+    kpiCatches: "實際總上魚",
+    sessionsCount: "{{n}} 場",
+    kpiCasts: "收竿次數",
+    unitCast: "次",
+    avgPerSession: "場均 {{n}} 次",
+    kpiEfficiency: "{{mode}}效率",
+    unitPerHour: "條/時",
+    kpiCatchRate: "上魚率",
+    escapedTimeouts: "跑魚 {{escaped}} · 逾時 {{timeouts}}",
+    kpiRevenue: "預估收益",
+    currency: "碎錢",
+    avgPerFish: "平均 {{n}}/條",
+    pendingStats: "待統計",
+    actualBadge: "實際",
+    prevHourLabel: "上一小時 {{range}}",
+    noRecord: "暫無紀錄",
+    prevHourMeta: "{{catches}} 條 · 有效 {{mins}} 分 · 折算 1 小時",
+    prevHourEmpty: "上一小時無漁獲紀錄",
+    estimateBadge: "預估",
+    curHourLabel: "本小時 {{range}}",
+    curHourMeta: "{{catches}} 條 · 已約 {{mins}} 分 · 按本小時樣本",
+    curHourEmpty: "本小時尚未上魚",
+    hourlyTitle: "6 點後 每小時實際 · 條數 · 條/時",
+    hourlySince: "{{hour}} 起 · ",
+    hourlyHours: "{{n}} 小時",
+    rarityLabel: "稀有度",
+    goldLabel: "金",
+    purpleLabel: "紫",
+    radiantLabel: "煥彩",
+    normalLabel: "普通",
+    todaySpecies: "今日魚種 {{species}} 種 · {{catches}} 條",
+    revenueFormula: "收益 = 圖鑑最高售價 × 0.8 估算",
+    emptyToday: "今日暫無上魚紀錄，開始釣魚後將自動即時重新整理",
+    moreSpeciesHint: "其餘 {{n}} 種請在主介面漁獲統計檢視",
+    latestBadge: "最新",
+    castNo: "· 第 {{n}} 竿",
+    lockedAltHint: "已鎖定穿透（Alt 解鎖）",
+    sinceSixAm: "06:00 起",
+    minUnit: "{{n}} 分",
+    secUnit: "{{n}} 秒",
+    modeCoastal: "海岸",
+    modeBazaar: "街市",
+    modeInland: "魚塘",
+    modeSpot: "定點",
+    modeAssist: "常駐",
+  },
   integrity: {
     badge: {
       unofficial: '非官方建置',
@@ -3870,7 +4132,11 @@ export default {
     fast: '較快',
     turbo: '極速',
     scopeLabel: '同步範圍',
-    sectionCreature: '生物（水生 / 陸地 / 海岸）',
+    sectionCreature: '生物',
+    skipUnchanged: '數量相同的生物頁跳過掃描',
+    skipHint: '上方為本機進度。僅比對數量，不核對名稱。換帳號或手動修改紀錄時請關閉；覆蓋模式下自動關閉。',
+    partialHint: '只選部分生物頁時，生物紀錄只增補，不刪除。',
+    skippedAll: '所選生物頁與本機數量一致，已跳過捲動掃描。',
     sectionPlant: '植物（作物 / 花）',
     sectionDishes: '菜餚',
     replace: '覆蓋未出現在本次掃描中的本機勾選',
@@ -3883,6 +4149,17 @@ export default {
     retry: '重播上次結果',
     retryTip: '讀取上一次掃描快取重新比對並儲存，無需重新操作遊戲',
     summaryTitle: '本次比對摘要',
+    rememberChoices: '在本機記住本次勾選，下次增量同步時自動套用',
+    memoryCount: '本機校正紀錄：{{count}} 筆（僅增量）',
+    clearMemory: '清空校正紀錄',
+    memoryCleared: '已清空校正紀錄，收集進度不變。可重播原始結果。',
+    recalled: '已套用 {{count}} 筆本機校正紀錄。',
+    memoryFailed: '無法更新本機校正紀錄。',
+    reviewTitle: '待核對名稱（{{count}}）',
+    reviewApply: '套用並複核（{{count}}）',
+    reviewFailedHint: '掃描中斷，僅補充你勾選的項目，不覆蓋現有進度。其他已快取頁面可關閉覆蓋後重播。',
+    reviewHint: '每個辨識原文最多選一項，不確定可留空。套用後重新比對整批結果，覆蓋仍須通過數量檢查。',
+    blockedUnmatched: '未比對到',
     unmatchedHint: '有 {{count}} 筆名稱未能自動比對（已略過並保留其餘結果）：',
     confirmOverwrite: '確認覆蓋儲存',
     pendingTrigger: '待確認覆蓋',

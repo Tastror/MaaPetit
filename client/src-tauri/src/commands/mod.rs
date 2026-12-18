@@ -4,6 +4,7 @@
 //! 在此注册 IPC 命令。运行计划、配置提交和原生资源的生命周期由共享库管理。
 
 mod core_bridge;
+mod mac_update;
 mod recording_files;
 pub(crate) mod task_video;
 pub(crate) mod minimap;
@@ -29,6 +30,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         task_video::task_recordings,
         task_video::task_recording_directory,
         core_bridge::get_fishing_stats,
+        core_bridge::get_fishing_stats_readonly,
         core_bridge::clear_fishing_stats,
         core_bridge::reset_flick_calibration,
         core_bridge::get_harvest_stats,
@@ -52,6 +54,10 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::save_user_route,
         core_bridge::delete_user_route,
         // Maa 核心命令
+        core_bridge::qq_stats_reply,
+        core_bridge::qq_start_result,
+        core_bridge::qq_start_check,
+        core_bridge::qq_start_claim,
         core_bridge::maa_init,
         core_bridge::maa_set_resource_dir,
         core_bridge::maa_get_version,
@@ -122,6 +128,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::check_mirrorchyan_update,
         // 更新安装命令
         core_bridge::begin_update_install,
+        mac_update::install_mac_update,
+        mac_update::cancel_mac_update,
         core_bridge::end_update_install,
         core_bridge::extract_zip,
         core_bridge::check_changes_json,
@@ -138,10 +146,15 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::download_file,
         core_bridge::cancel_download,
         // 外部通知命令
+        core_bridge::subscription_notification_available,
+        core_bridge::begin_subscription_notification,
+        core_bridge::submit_subscription_notification,
+        core_bridge::cancel_subscription_notification,
         core_bridge::send_external_notifications,
         core_bridge::send_external_notifications_v2,
         core_bridge::test_external_notification,
         core_bridge::test_external_notification_v2,
+        core_bridge::notification_delivery_history,
         core_bridge::qq_bind_start,
         core_bridge::qq_bind_poll,
         // 系统相关命令

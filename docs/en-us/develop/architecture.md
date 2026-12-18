@@ -47,11 +47,11 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 - **Theme engine**: supports dark and light modes with 8 accent presets (`quece` default, `petit`, `starlight`, `sakura`, `terracotta`, `violet`, `twilight`, `crimson`) under `client/src/themes/presets/accents/`.
 - **Offline planning workbenches**: pure client-side calculators requiring no game connection:
   - `client/src/utils/cropPlantingData.ts`: 17 crops, 68 radiant crop kings, 153 fruit entries, 6 mutation color tags, 5-tier `RADIANT_PITY_TABLE`, and 12 planting progression levels (`PLANTING_LEVELS`).
-  - `client/src/utils/flowerHybrid.ts`: 4 categories, 14 flower families (7 permanent, 6 starry sea, 1 seasonal) (up to 300 planted slots).
+  - `client/src/utils/flowerHybrid.ts` defines 14 flower families and scores layouts. `flowerSolver.ts` selects layouts in a Web Worker, with a synchronous quick search as a fallback. Simulations allow up to 999 plants per color or in total for automatic splits.
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
   - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
-- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. See `MobileNavTrigger.tsx` and `MobileSheet.tsx` in `components/shell/` for narrow-screen navigation.
+- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. The navigation column never disappears: crossing the 1023 px breakpoint automatically collapses it to a 56 px icon rail (icons plus hairline group dividers) or expands it again, and the expanded state always reflows the main column inline instead of using an overlay. Manual toggles override the current state until the next breakpoint crossing. Collapsing and expanding share one transition selected by `data-nav-collapsed` on the `mp-nav-shell` wrapper (`.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed` in `maapetit.css`): the rail width and the status-bar seam block interpolate at the same speed while expanded labels fade out before the rail markers fade in, and the reverse happens on expansion. The app's interface-motion switch and the system reduced-motion preference turn the whole transition into an instant switch. Narrow-screen sheets keep using `MobileSheet.tsx` in `components/shell/`.
 
 ## Tauri 2 Rust Host (`client/src-tauri/`)
 

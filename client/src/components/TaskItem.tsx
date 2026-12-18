@@ -59,6 +59,7 @@ import { maaService } from '@/services/maaService';
 import { useResolvedContent } from '@/services/contentResolver';
 import { generateTaskPipelineOverride } from '@/utils';
 import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
+import { movementStepsSummary } from '@/utils/movementSteps';
 import { OptionEditor, SwitchGrid, switchHasNestedOptions } from './OptionEditor';
 import {
   isOptionModifiedFromDefault,
@@ -606,13 +607,18 @@ export function TaskItem({
   const account = useAccountStateStore((s) => s.data);
   const accountError = useAccountStateStore((s) => s.error);
   const crownTarget = crownTargetStars(task.optionValues);
+  const { t } = useTranslation();
   const completedPeriod = periodCompleted(account, task.taskName, crownTarget);
   const progress = task.taskName === 'crown' ? crownProgress(account) : null;
-  const crownStatus = completedPeriod ? '已完成'
-    : task.enabled || task.runOnce ? (progress && progress.stars >= crownTarget ? '待领奖' : '将挑战')
-    : '未勾选';
+  const crownStatus = completedPeriod
+    ? t('taskItem.crownCompleted')
+    : task.enabled || task.runOnce
+      ? progress && progress.stars >= crownTarget
+        ? t('taskItem.crownClaimable')
+        : t('taskItem.crownPending')
+      : t('taskItem.crownDisabled');
   const periodLabel = progress
-    ? `本期 ${progress.stars}/${progress.total} 星 · ${crownStatus}`
+    ? t('taskItem.crownSummary', { stars: progress.stars, total: progress.total, status: crownStatus })
     : periodTaskLabel(task.taskName, completedPeriod, Boolean(task.enabled || task.runOnce));
   const isRedeemTask = task.taskName === 'redeem_codes';
   const redeemData = useRedeemCodesStore((s) => (isRedeemTask ? s.data : null));
@@ -629,7 +635,6 @@ export function TaskItem({
     const opt = task.optionValues?.Redeem_Codes;
     return opt?.type === 'input' ? String(opt.values?.codes ?? '') : '';
   }, [isRedeemTask, task.optionValues]);
-  const { t } = useTranslation();
   const redeemBadge = useMemo(() => {
     if (!isRedeemTask || !redeemSummary || redeemSummary.activeTotal === 0) return null;
     const selectedAcc = redeemData?.accounts.find((a) => a.key === redeemData.selected_key);
@@ -1006,13 +1011,20 @@ export function TaskItem({
         if (firstInput) {
           const inputValue = inputValues[firstInput.name] || firstInput.default || '';
           if (inputValue) {
+            let previewValue = inputValue;
+            if (firstInput.input_type === 'movement_steps') {
+              const summary = movementStepsSummary(inputValue);
+              previewValue = summary
+                ? t('movementSteps.summary', summary)
+                : t('optionEditor.inputFormatError');
+            }
             previews.push({
               key: optionKey,
               label: optionLabel,
               value:
                 isPasswordInput(firstInput) || isSealedSecretValue(inputValue)
                   ? '••••'
-                  : inputValue,
+                  : previewValue,
               type: 'input',
             });
           }
@@ -1417,13 +1429,13 @@ export function TaskItem({
                     className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
                     title={
                       accountError
-                        ? `账号状态读取失败：${accountError}`
+                        ? t('taskItem.accountStateFailed', { error: accountError })
                         : completedPeriod
-                          ? '保留勾选，当前周期自动跳过；下个周期自动恢复。'
-                          : '执行前会再次读取账号状态。'
+                          ? t('taskItem.accountSkipHint')
+                          : t('taskItem.accountRecheckHint')
                     }
                   >
-                    {accountError ? '状态读取失败' : periodLabel}
+                    {accountError ? t('taskItem.accountStateFailedShort') : periodLabel}
                   </span>
                 )}
                 {redeemBadge && (
@@ -1775,13 +1787,13 @@ export function TaskItem({
                     className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
                     title={
                       accountError
-                        ? `账号状态读取失败：${accountError}`
+                        ? t('taskItem.accountStateFailed', { error: accountError })
                         : completedPeriod
-                          ? '保留勾选，当前周期自动跳过；下个周期自动恢复。'
-                          : '执行前会再次读取账号状态。'
+                          ? t('taskItem.accountSkipHint')
+                          : t('taskItem.accountRecheckHint')
                     }
                   >
-                    {accountError ? '状态读取失败' : periodLabel}
+                    {accountError ? t('taskItem.accountStateFailedShort') : periodLabel}
                   </span>
                 )}
                 {redeemBadge && (
@@ -1853,8 +1865,8 @@ export function TaskItem({
                 </span>
                 {periodLabel && (
                   <span className="shrink-0 text-[11px] text-text-muted rounded-lg bg-bg-tertiary px-1.5 py-0.5"
-                    title={accountError ? `账号状态读取失败：${accountError}` : completedPeriod ? "保留勾选，当前周期自动跳过；下个周期自动恢复。" : "执行前会再次读取账号状态。"}>
-                    {accountError ? "状态读取失败" : periodLabel}
+                    title={accountError ? t('taskItem.accountStateFailed', { error: accountError }) : completedPeriod ? t('taskItem.accountSkipHint') : t('taskItem.accountRecheckHint')}>
+                    {accountError ? t('taskItem.accountStateFailedShort') : periodLabel}
                   </span>
                 )}
                 {redeemBadge && (
@@ -2275,7 +2287,7 @@ export function TaskDetailPanel({
               </div>
               <p className="text-[13px] text-text-secondary truncate mt-0.5 max-w-[64ch]">
                 {!canEditOptions
-                  ? '运行期间参数只读，停止后可修改'
+                  ? t('taskItem.readonlyWhileRunning')
                   : plainDescription ||
                     (task.customName
                       ? originalLabel
@@ -2334,7 +2346,7 @@ export function TaskDetailPanel({
         {isInstanceRunning && runProgress && (
           isMobile ? (
             <div className="py-2.5 border-y border-border min-w-0">
-              <div className="text-[12px] text-text-muted">当前环节</div>
+              <div className="text-[12px] text-text-muted">{t('taskItem.currentStep')}</div>
               <div className="text-[14px] font-semibold text-text-primary truncate mt-1">
                 {latestLogMessage ||
                   (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
@@ -2343,20 +2355,20 @@ export function TaskDetailPanel({
           ) : (
             <div className="grid grid-cols-2 @[440px]:grid-cols-3 gap-4 py-3.5 border-y border-border">
               <div className="min-w-0">
-                <div className="text-[12px] text-text-muted">当前环节</div>
+                <div className="text-[12px] text-text-muted">{t('taskItem.currentStep')}</div>
                 <div className="text-[14px] font-semibold text-text-primary truncate mt-1">
                   {latestLogMessage ||
                     (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[12px] text-text-muted">队列进度</div>
+                <div className="text-[12px] text-text-muted">{t('taskItem.queueProgress')}</div>
                 <div className="text-[15px] font-semibold text-text-primary tabular-nums mt-1">
-                  第 {runProgress.currentIndex} / {runProgress.total} 项
+                  {t('taskItem.queueProgressValue', { current: runProgress.currentIndex, total: runProgress.total })}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[12px] text-text-muted">已运行时长</div>
+                <div className="text-[12px] text-text-muted">{t('taskItem.elapsedDuration')}</div>
                 <div className="text-[15px] font-semibold font-mono text-text-primary tabular-nums mt-1">
                   {elapsedLabel}
                 </div>
@@ -2394,7 +2406,7 @@ export function TaskDetailPanel({
           !hasDescription && (
             <div className="rounded-[8px] border border-border bg-bg-elevated px-4 py-5 text-center space-y-1">
               <p className="text-[13px] font-semibold text-text-primary">
-                {displayName} · 无额外参数
+                {t('taskItem.noExtraParams', { name: displayName })}
               </p>
               <p className="text-xs text-text-muted">{t('redesign.task.noOptions')}</p>
             </div>

@@ -1,3 +1,4 @@
+import type { ChannelDeliveryResult } from '@/types/notificationDelivery';
 import type {
   ProjectInterface,
   Instance,
@@ -10,6 +11,7 @@ import type {
   WindowSize,
   WindowPosition,
   UpdateChannel,
+  AggregatorSource,
   MirrorChyanSettings,
   ProxySettings,
   RecentlyClosedInstance,
@@ -166,23 +168,8 @@ export interface GlobalHotkeyError {
   message: string;
 }
 
-export type DeliveryStatus = 'accepted' | 'failed' | 'partial' | 'unknown' | 'not_attempted';
-export type DeliveryPhase = 'validation' | 'token' | 'connect' | 'send' | 'response' | 'finished';
-export type SegmentState = 'not_started' | 'in_flight' | 'accepted' | 'rejected' | 'unknown';
+export type { ChannelDeliveryResult, DeliveryStatus, DeliveryPhase, SegmentState } from '@/types/notificationDelivery';
 export type DeliverySource = 'run' | 'test' | 'radiant';
-
-export interface ChannelDeliveryResult {
-  id: string;
-  type: string;
-  success: boolean;
-  error: string | null;
-  status: DeliveryStatus;
-  phase: DeliveryPhase | null;
-  acceptedSegments: number;
-  totalSegments: number | null;
-  currentSegment: { index: number | null; state: SegmentState };
-  safeErrorCode: string | null;
-}
 
 export interface DeliveryHistory {
   generation: number;
@@ -215,6 +202,9 @@ export interface AppState {
   /** 界面轻动效；系统的减少动态效果设置始终优先 */
   interfaceMotionEnabled: boolean;
   setInterfaceMotionEnabled: (enabled: boolean) => void;
+  /** 社区市场（聚合站）数据源 */
+  aggregatorSource: AggregatorSource;
+  setAggregatorSource: (source: AggregatorSource) => void;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
   maxLogsPerInstance: number;
   autoClearLogsOnLaunch: boolean;

@@ -75,6 +75,35 @@ afterEach(() => {
 });
 
 describe('albumProgress', () => {
+  it.each(['z香鱼', '香鱼A', 'ｚ香鱼'])('accepts a unique outside letter only in incremental mode: %s', (raw) => {
+    const results = { fish: { count: 1, names: [raw] } };
+    const plan = planAlbumSync(results, false);
+    expect(plan.changes[0]?.next).toEqual(['41024']);
+    expect(() => planAlbumSync(results, true)).toThrow();
+    expect(results.fish.names).toEqual([raw]);
+  });
+
+  it.each(['zz香鱼', '香z鱼', 'z香鱼b', 'n鱼', 'x雏菊', '香鱼zz', 'z香渔'])('does not chain OCR guesses: %s', (raw) => {
+    const plan = planAlbumSync({ fish: { count: 1, names: [raw] } }, false);
+    expect(plan.totalMatched).toBe(0);
+  });
+
+  it('does not silently choose between a stray prefix and a misread first character', () => {
+    const plan = planAlbumSync({ star: { count: 1, names: ['n海胆'] } }, false);
+    expect(plan.totalMatched).toBe(0);
+    expect(plan.summaries[0].suggestions[0].candidates).toEqual(expect.arrayContaining(['海胆', '绿海胆']));
+  });
+
+  it.each([
+    { names: ['n海胆', '绿海胆'], remaining: ['海胆'] },
+    { names: ['海胆', 'n海胆'], remaining: ['绿海胆'] },
+    { names: ['n海胆', '海胆', '绿海胆'], remaining: [] },
+  ])('excludes IDs already recognized anywhere on this tab: $names', ({ names, remaining }) => {
+    const plan = planAlbumSync({ star: { count: names.length, names } }, false);
+    expect(plan.totalMatched).toBe(names.length - 1);
+    expect(plan.summaries[0].suggestions.flatMap((row) => row.candidates)).toEqual(remaining);
+  });
+
   it('merges all four storage groups incrementally and preserves existing manual entries', () => {
     const existingCreature = creatures.find(
       (c) =>
@@ -127,6 +156,52 @@ describe('albumProgress', () => {
       'maapetit-flower-owned-v1',
       'maapetit-cuisine-owned-v1',
     ]);
+  });
+
+  it.each([false, true])('matches mixed scripts on all six tabs (overwrite=%s)', (overwrite) => {
+    const results = {
+      fish: { count: 2, names: ['银鯧', '黑珍珠鳉'] },
+      land: { count: 2, names: ['紅星藍弄蝶', '酢浆灰蝶'] },
+      star: { count: 1, names: ['普通黃道蟹'] },
+      crop: { count: 1, names: ['小麥'] },
+      flower: { count: 1, names: ['黃雏菊', '黄雛菊'] },
+      dishes: { count: 1, names: ['海鮮大铺面', '海鮮大鋪麵'] },
+    };
+    const plan = planAlbumSync(results, overwrite);
+    expect(plan.totalMatched).toBe(8);
+    expect(plan.totalUnmatched).toBe(0);
+    expect(plan.changes.map((change) => change.next)).toEqual([
+      ['41254', '41052', '44118', '44157', '43091'],
+      [30215],
+      ['daisy:yellow'],
+      ['海鲜大铺面'],
+    ]);
+    commitAlbumSync(plan);
+    expect(planAlbumSync(results, overwrite).changes).toEqual([]);
+  });
+
+  it('does not count a variant twice, match across tabs or guess an ambiguous color', () => {
+    const results = {
+      fish: { count: 2, names: ['銀鯧', '银鲳'] },
+      land: { count: 1, names: ['銀鯧'] },
+      flower: { count: 1, names: ['错雏菊'] },
+    };
+    const plan = planAlbumSync(results, false);
+    expect(plan.totalMatched).toBe(1);
+    expect(plan.totalUnmatched).toBe(2);
+    expect(() => planAlbumSync({ fish: results.fish }, true)).toThrow();
+  });
+
+  it('recovers fish OCR variants without guessing other short names or weakening overwrite', () => {
+    const results = { fish: { count: 2, names: ['银鯧', '赤紅'] } };
+    const plan = planAlbumSync(results, false);
+    const ids = ['银鲳', '赤魟'].map((name) => creatures.find((c) => c.names['zh-CN'] === name)!.id);
+    expect(plan.changes[0].next).toEqual(ids);
+    expect(plan.totalUnmatched).toBe(0);
+    expect(() => planAlbumSync(results, true)).toThrow();
+    const other = planAlbumSync({ land: results.fish, fish: { count: 1, names: ['银错'] } }, false);
+    expect(other.totalMatched).toBe(0);
+    expect(other.totalUnmatched).toBe(3);
   });
 
   it('recovers OCR aliases, punctuation noise, and unique edit-distance-1 typos', () => {

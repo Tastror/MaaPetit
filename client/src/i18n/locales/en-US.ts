@@ -5,6 +5,9 @@ export default {
     plusSuffix: " (Advanced)",
     locateOnIslet: "Highlight",
     coinsAmount: "{{price}} coins",
+    creatureAlbum: "Game Album",
+    creatureAlbumHint: "Grouped in default game order. Filters keep original slot numbers and full set progress.",
+    otherCreatures: "Other creatures",
     creatureSearchPlaceholder: "Search creature names, sets or pinyin",
     creatureColPrice: "Price",
     backTo: "Back to {{label}}",
@@ -326,6 +329,11 @@ export default {
   },
   aggregator: {
     retrySync: "Retry sync",
+    viewSellers: "View Star Codes",
+    publishExternalHint: "Opens gameta.gg in your browser to post",
+    moreTabs: "More tabs",
+    catalogPlanets: "Planets",
+    catalogSelectHint: "Click \"View Star Codes\" below to view seller planets",
     catalogCategory: {
       furniture: "Furniture",
       clothing: "Clothing",
@@ -448,7 +456,7 @@ export default {
     "openSite": "Open original site",
     "subscriptions": {
         "title": "Shopping reminders",
-        "hint": "Reminders are checked while the client is running and sent through enabled QQ bot or webhook channels. The default is tomorrow at 09:00.",
+        "hint": "Reminders are checked while the client is running and sent through enabled WeChat, QQ Bot or Webhook channels. The default is tomorrow at 09:00.",
         "itemName": "Item name",
         "itemPlaceholder": "Enter or search for an item",
         "remindAt": "Reminder time",
@@ -473,18 +481,18 @@ export default {
         "notificationNoListings": "No listings are currently available.",
         "notificationNoStarCodes": "Listings were found, but no star codes are available.",
         "notificationStarCodes": "Star codes",
-        "notificationSetupNotice": "Enable external notifications and configure a QQ bot or webhook in Notification Settings to receive reminders.",
+        "notificationSetupNotice": "Enable external notifications and configure a WeChat, QQ Bot or Webhook in Notification Settings to receive reminders.",
         "openNotificationSettings": "Open Notification Settings"
     },
     "priceSubscriptions": {
         "tabTitle": "Price alerts",
         "title": "Highest price alerts",
-        "description": "Get notified through a configured QQ bot or webhook when a subscribed crop or the overall market reaches a new high in the current price window.",
+        "description": "Get notified through a configured WeChat, QQ Bot or Webhook when a subscribed crop or the overall market reaches a new high in the current price window.",
         "cropLabel": "Choose a crop",
         "addCrop": "Alert on this crop's high",
         "addAll": "Alert on the overall high",
         "refreshHint": "Price data usually refreshes at 12:00 and 20:00. The client checks periodically while running and a notification channel is available.",
-        "notificationSetupHint": "Enable a QQ bot or webhook in Notification Settings to receive price alerts.",
+        "notificationSetupHint": "Enable a WeChat, QQ Bot or Webhook in Notification Settings to receive price alerts.",
         "openNotificationSettings": "Open Notification Settings",
         "allCrops": "Overall market",
         "cropScope": "Notify when this crop reaches a new high in the current price window",
@@ -715,6 +723,9 @@ export default {
 },
   // Common
   common: {
+    retry: "Retry",
+    more: "More",
+    backToTasks: "Back to task list",
     workbenchSaveFailed: 'Collection progress could not be saved. Your changes may be lost when the app closes.',
     confirm: 'Confirm',
     cancel: 'Cancel',
@@ -779,12 +790,53 @@ export default {
 
   // Settings
   settings: {
+    hotkeyStartDesc: "Click the key box on the right and press a key or shortcut to record",
+    hotkeyStopDesc: "Immediately stops the running flow (must differ from Start hotkey)",
+    hotkeyToggleDesc: "Supports keyboard keys, shortcuts, and mouse Side 1 / Side 2 / Middle buttons",
+    pressEscCancel: "Press Esc to cancel",
     title: 'Settings',
     autoSaveHint: 'All changes saved automatically',
     appearance: 'Appearance',
     aiAssistant: 'AI Assistant',
     hotkeys: 'Hotkeys',
     general: 'General',
+    aggregatorSource: {
+      navLabel: 'Community Market',
+      title: 'Community Market Data Source',
+      subtitle: 'Choose the region server and data source used by the Community Market tab. Listings refresh automatically after switching.',
+      serverLabel: 'Select market server',
+      switchTooltip: 'Switch Community Market server source',
+      publishHint: 'China (CN) supports direct in-app publishing. For gameta.gg servers (Asia / America / Europe / TW-HK-MO), clicking Publish opens the corresponding gameta.gg page in your browser.',
+      short: {
+        cn: 'China',
+        gameta_asia: 'Asia',
+        gameta_us: 'America',
+        gameta_eu: 'Europe',
+        gameta_cht: 'TW/HK/MO',
+      },
+      options: {
+        cn: {
+          name: 'China (Default)',
+          desc: 'xbgd.sanha2333.cn aggregator with direct in-app posting, likes, and helper offers.',
+        },
+        gameta_asia: {
+          name: 'Asia Server',
+          desc: 'Live crop prices, Glenn shop items, listings, and requests for Asia from gameta.gg.',
+        },
+        gameta_us: {
+          name: 'America Server',
+          desc: 'Live crop prices, Glenn shop items, listings, and requests for America from gameta.gg.',
+        },
+        gameta_eu: {
+          name: 'Europe Server',
+          desc: 'Live crop prices, Glenn shop items, listings, and requests for Europe from gameta.gg.',
+        },
+        gameta_cht: {
+          name: 'TW / HK / MO Server',
+          desc: 'Live crop prices, Glenn shop items, listings, and requests for TW/HK/MO from gameta.gg.',
+        },
+      },
+    },
     groups: {
       gameEnv: 'Game Environment',
       behavior: 'Task Behavior',
@@ -934,6 +986,17 @@ export default {
     fishingOverlayPosBottomCenter: 'Bottom Center',
     fishingOverlayPosBottomRight: 'Bottom Right',
     fishingOverlayPosCustom: 'Custom dragged offset ({{x}}, {{y}})',
+    fishingOverlayDesktopOnlyHint:
+      'Desktop mode: when set to Always, stays visible on the desktop even if the game is closed or minimized; when set to Fishing only, appears during automated fishing',
+    fishingOverlayPlacementMode: 'Placement Area',
+    fishingOverlayPlacementModeHint:
+      'Choose Desktop to keep the Dynamic Island off the game window—drag it anywhere on your desktop or secondary monitor and auto-hide if a foreground game covers it',
+    fishingOverlayPlacementGame: 'On Game Window',
+    fishingOverlayPlacementDesktop: 'Desktop (Off Game)',
+    fishingOverlayDesktopDragTip:
+      'Multi-monitor drag supported: enable preview or show the island, then drag it anywhere on your desktop to save its screen position automatically',
+    fishingOverlayDesktopPosition: 'Desktop Presets (or drag freely)',
+    fishingOverlayPosDesktopCustom: 'Custom desktop position (screen {{x}}, {{y}})',
     fishingOverlayResetPos: 'Reset position',
     fishingOverlayDefaultState: 'Panel State',
     fishingOverlayExpanded: 'Expanded report',
@@ -1102,6 +1165,21 @@ export default {
 
   // Task item
   taskItem: {
+    crownCompleted: "Completed",
+    crownClaimable: "Ready to claim",
+    crownPending: "Pending",
+    crownDisabled: "Unchecked",
+    crownSummary: "{{stars}}/{{total}}★ this cycle · {{status}}",
+    accountStateFailed: "Failed to read account state: {{error}}",
+    accountStateFailedShort: "State read failed",
+    accountSkipHint: "Stays checked, auto-skipped this cycle, and resumes next cycle.",
+    accountRecheckHint: "Account state will be rechecked before running.",
+    readonlyWhileRunning: "Options are read-only while running; stop to edit",
+    currentStep: "Current step",
+    queueProgress: "Queue progress",
+    queueProgressValue: "{{current}} / {{total}}",
+    elapsedDuration: "Elapsed",
+    noExtraParams: "{{name}} · No extra options",
     usageGuide: 'Usage Guide',
     options: 'Options',
     noOptions: 'No configurable options',
@@ -1211,7 +1289,7 @@ export default {
     remove: 'Delete',
     seconds: 'Seconds',
     direction: 'Direction',
-    empty: 'No steps. Stay at the landing point.',
+    empty: 'No steps. Click Add step to append a row.',
     clear: 'Clear invalid route',
   },
   optionEditor: {
@@ -1251,6 +1329,14 @@ export default {
 
   // Preset
   preset: {
+    fromPreset: "Create from built-in preset",
+    taskItemCount: "{{count}} tasks",
+    importToCreate: "Import configuration",
+    presetHint: "You can add, remove, or edit tasks anytime after creating",
+    emptyFlowsTitle: "No flows yet",
+    emptyFlowsDesc: "Create a blank flow to arrange tasks freely, or start with one click from a built-in preset below",
+    resizeQueueHint: "Drag to resize queue width, double-click to reset",
+    closeMultipleFlowsConfirm: "Close the {{count}} selected flows? You can restore them from Recently Closed.",
     title: 'Choose a Preset',
     hint: 'Apply a predefined task configuration to get started quickly',
     emptyTitle: 'No tasks in this instance yet',
@@ -1383,6 +1469,7 @@ export default {
     skipped: 'Skipped',
   },
   logs: {
+    resizeHeightHint: "Drag to resize log height, double-click to reset",
     title: 'Logs',
     clear: 'Clear',
     autoscroll: 'Auto Scroll',
@@ -1475,6 +1562,12 @@ export default {
 
   // Debug
   debug: {
+    appVersion: "{{name}} Version",
+    runtimeEnv: "Runtime",
+    cwdLabel: "Working directory",
+    exeDirLabel: "App directory",
+    webview2DirLabel: "WebView2 directory",
+    cleanupHint: "Removes orphaned installers and temporary cache without affecting configs, workbench progress, or logins",
     logRetention: 'Log File Retention',
     logRetentionHint:
       'Checked daily when idle; per-folder size limits are always enforced to prevent disk bloat',
@@ -1532,7 +1625,7 @@ export default {
     openLogDir: 'Open Log Dir',
     exportLogs: 'Export Logs',
     exportLogsHint:
-      'Pack everything into one zip of at most 24.5 MB, ready to attach to an issue; the latest logs and failure screenshots are kept first, and older files are listed in the included manifest',
+      'The ZIP (up to 24.5 MB) excludes screenshots, account ledgers and crash dumps. Check logs for personal information before sharing.',
     exportingLogs: 'Exporting logs...',
     logsExported: 'Logs exported',
     exportLogsFailed: 'Failed to export logs',
@@ -1586,7 +1679,7 @@ export default {
     context: 'Logs around the failure',
     moreLogs: 'Report contains {{report}} entries. Review all {{total}} entries in the ZIP',
     diagnostics: 'Include full diagnostics',
-    diagnosticsHint: 'Select only if a developer asks. Check for logs, settings and screenshots from other tasks before sharing.',
+    diagnosticsHint: 'Select only if requested. Check logs from other tasks before sharing.',
     largeZip: 'ZIP saved. It exceeds the GitHub limit of 25 MB. Attach diagnostics and screenshots separately.',
     diagnosticsFailed: 'Could not export the ZIP with diagnostics. Check the logs and save location or retry without diagnostics.',
     addImage: 'Add screenshots',
@@ -1696,6 +1789,7 @@ export default {
     connect: 'Connect',
     invalidCode: 'Invalid or expired code',
     unavailable: 'Service unavailable',
+    originForbidden: 'This host or origin is not allowed. Check the address or the Allow LAN Access setting.',
     allowLanAccessHint: 'Unencrypted HTTP. Trusted networks only.',
     lanWarningTitle: 'Allow LAN access over HTTP?',
     lanWarning: 'Others on the network could intercept pairing codes, sessions and game screenshots or take control of MaaPetit. Use only on a trusted home network. Never expose this service to the internet.',
@@ -1781,12 +1875,17 @@ export default {
 
   // Welcome dialog
   welcome: {
+    fromSettingsHint: "From Settings · About → View Welcome Message",
     dismiss: 'Got it',
     viewAgain: 'View welcome message',
   },
 
   // Onboarding
   onboarding: {
+    sidebarTitle: "Automation Flows",
+    sidebarMessage: "Automation Flows sit at the top of the left sidebar, followed by Planning, Handbook, Community Market, Resident Assist, and Statistics.",
+    startTitle: "Start running tasks",
+    startMessage: "After configuring tasks and schedules, click Start Tasks in the top-right to run them in queue order; the bottom log drawer opens automatically while running.",
     title: 'Connect a Device',
     message:
       'Select a device and load resources in the "Connection Settings" panel on the right — once done, you\'re ready to run tasks.',
@@ -1877,7 +1976,8 @@ export default {
     viewDetails: 'View Details',
     noDownloadUrl: 'No download URL available. Please fill in CDK or check network environment',
     platformNoPackage: 'No installable update package is published for Linux yet; "Check for updates" here only compares upstream version numbers. To upgrade, watch the Linux tar.gz builds on GitHub Releases.',
-    platformNoPackageMacOS: '"Check for updates" on macOS compares and notifies upstream versions only. To upgrade, download the latest macOS DMG from GitHub Releases, quit MaaPetit, and replace MaaPetit.app (user data is preserved).',
+    platformNoPackageMacOS: 'Stop tasks first. MaaPetit will download and verify the release from GitHub, then restart.',
+    macInstall: 'Update now',
     githubToken: 'GitHub Token (optional)',
     githubTokenPlaceholder: 'ghp_... or github_pat_...',
     githubTokenHint:
@@ -1994,6 +2094,24 @@ export default {
 
   // Schedule
   schedule: {
+    weekdaysMonToFri: "Mon–Fri",
+    addPolicyBtn: "Add schedule",
+    clickPolicyHint: "Click a schedule to edit",
+    editPolicyTitle: "Edit schedule",
+    addPolicyTitle: "Add schedule",
+    dialogDesc: "Applies to “{{name}}” · Missed or failed runs are logged automatically",
+    deletePolicyBtn: "Delete schedule",
+    savePolicyBtn: "Save schedule",
+    enablePolicy: "Enable schedule",
+    multiTimesHint: "Multiple times supported ({{tz}})",
+    currentSummary: "Summary",
+    shortWeekday0: "Su",
+    shortWeekday1: "Mo",
+    shortWeekday2: "Tu",
+    shortWeekday3: "We",
+    shortWeekday4: "Th",
+    shortWeekday5: "Fr",
+    shortWeekday6: "Sa",
     title: 'Scheduled Tasks',
     button: 'Schedule',
     addPolicy: 'Add Schedule',
@@ -2036,6 +2154,10 @@ export default {
 
   // Context Menu
   contextMenu: {
+    renameInstance: "Rename",
+    duplicateInstance: "Duplicate flow",
+    rename: "Rename",
+    doubleClick: "Double-click",
     // Tab context menu
     newTab: 'New Tab',
     duplicateTab: 'Duplicate Tab',
@@ -2099,6 +2221,7 @@ export default {
 
   // Permission prompt
   permission: {
+    dialogDesc: "The selected controller requires Administrator privileges to capture the screen and send input",
     title: 'Administrator Privileges Required',
     message:
       'The current controller requires administrator privileges to interact with the target window. Please restart the application as administrator.',
@@ -2116,6 +2239,9 @@ export default {
 
   // VC++ Runtime
   vcredist: {
+    missingBadge: "Missing Runtime",
+    downloadingFile: "Downloading {{filename}}",
+    downloadBlockedHint: "If the download is blocked, click Retry below or download directly from Microsoft.",
     title: 'Missing or Outdated Runtime',
     description: 'MaaFramework requires the latest Microsoft Visual C++ Runtime to work properly.',
     downloading: 'Downloading runtime...',
@@ -2477,6 +2603,7 @@ export default {
 
   // Preflight Check Dialog
   preflight: {
+    dialogDesc: "Please review the following configuration or environment items before starting",
     title: 'Before You Start',
     onceHint: 'This notice is shown only once and will not appear again after clicking Continue.',
     fixFirst: 'Fix First',
@@ -2625,7 +2752,7 @@ export default {
       capped: 'These counts exceed the board limit and were capped at 99 each. {{names}}',
       stock: 'Keep the buds or flowering plants listed above in game storage. The assistant checks the entire layout first. If any color is short, it shows how many more you need and places no flowers.',
       sizeLimit: 'The current layout is {{rows}}×{{cols}}. Automatic placement supports up to {{limit}}×{{limit}}. Reduce both dimensions to {{limit}} or fewer cells.',
-      autoLocate: 'Find a clear {{rows}}×{{cols}} area in the game and center it on screen. After starting, switch back to the game and release the mouse. The assistant switches to an overhead view at level 10 and uses the mouse wheel to zoom all the way out. It checks only the four corners before placing flowers. It places flowers on green squares, skips red squares and continues. If the outline is unclear, it stops. Placed flowers stay in place.',
+      autoLocate: 'Find a clear {{rows}}×{{cols}} area in the game and center it on screen. After starting, switch back to the game and release the mouse. The assistant sets the view to level 10, zooms all the way out with the mouse wheel, then holds the right mouse button and drags down for an overhead view. It checks only the four corners before placing flowers. It places flowers on green squares, skips red squares and continues. If the outline is unclear, it stops. Placed flowers stay in place.',
       desktop: 'Requires the Windows desktop app and Simplified Chinese game UI.',
       starting: 'Connecting. Switch to the game window.',
       stop: 'Stop',
@@ -2694,8 +2821,9 @@ export default {
     spaceUnbounded: 'Open Ground (Count-First)',
     spaceCustom: 'Custom Terrain',
     unboundedBanner:
-      'Unbounded grass mode · Compact optimal layout with a dashed 1-tile open-grass margin reminder (keep clear of walls/rivers)',
+      'Open ground · Leave one tile of grass around the layout for buds, as shown by the dashed line. Keep clear of walls and rivers.',
     toCustomEdit: 'Edit in Custom Terrain',
+    customSizeExceeded: 'This layout exceeds {{size}}×{{size}} and cannot fit in Custom Terrain.',
     boundaryLabel: 'Outer Edge',
     boundaryOpenGrass: 'Open Grass Edge',
     boundaryWalled: 'Walled Edge',
@@ -2707,6 +2835,15 @@ export default {
     obstacleBadge: 'Blocked',
     clearObstacles: 'Clear Obstacles',
     reSolveBtn: 'Re-solve',
+    optimizeLayout: 'Optimize Further',
+    optimizingLayout: 'Optimizing…',
+    cancelOptimization: 'Cancel Optimization',
+    computingLayout: 'Calculating a quick layout…',
+    optimizationUnavailable: 'Background optimization is unavailable. Using the quick layout.',
+    autoBudgetTooSmall: 'The selected recipes need at least {{count}} parent plants. Raise Max or select fewer targets.',
+    optimizationKept: 'No better layout found. Kept the original layout.',
+    optimizationApplied: 'Applied a better layout.',
+    optimizationTimeout: 'Optimization timed out. Kept the original layout.',
     manualEditedBadge: 'Manually Edited',
     gardenSize: 'Canvas Size',
     rowsN: '{{n}} Rows',
@@ -2727,8 +2864,7 @@ export default {
     plantedAndSlots: 'Planted / Spawn Slots',
     blockedCount: 'Blocked Plants',
     compactSize: 'Footprint {{rows}}×{{cols}}',
-    unusedFlowersHint:
-      'Placed {{used}} plant(s); {{unused}} left out (placing more would block gaps, exceed terrain, or add 0 target checks).',
+    unusedFlowersHint: 'This layout uses {{used}} plants and leaves {{unused}} unplaced.',
     outcomesTitle: 'Possible Hybrid Outcomes for This Layout',
     targetTag: 'Target',
     byproductTag: 'Byproduct',
@@ -2771,10 +2907,10 @@ export default {
     parentCountLabel: '{{name}} Count',
     totalCountLabel: 'Total Parent Plants',
     unitPlant: '{{count}}',
-    recommendedSplit: 'Best split: {{countA}} {{nameA}} + {{countB}} {{nameB}}',
-    recommendedSplitMulti: 'Best split: {{items}}',
+    recommendedSplit: 'Suggested split: {{countA}} {{nameA}} + {{countB}} {{nameB}}',
+    recommendedSplitMulti: 'Suggested split: {{items}}',
     perTargetYieldTitle: 'Expected Daily Yield per Target',
-    unlimitedCustomHint: 'Fill mode: maximizes breeding checks across all playable tiles in your custom terrain.',
+    unlimitedCustomHint: 'Fill Space uses your selected objective and terrain without limiting parent counts.',
     objectiveLabel: 'Priority',
     objectiveJudgments: 'Max Target Checks',
     objectiveExpected: 'Max Expected Yield',
@@ -2815,6 +2951,14 @@ export default {
 
   // Crop & Compost Workbench
   cropWorkbench: {
+    durationZero: "0m",
+    durationHoursMinutes: "{{h}}h {{m}}m",
+    durationHours: "{{h}}h",
+    durationMinutes: "{{m}}m",
+    rankNormal: "Normal",
+    rankGood: "Good",
+    rankPurple: "Purple",
+    rankGold: "Gold",
     recommendationSafetyNote: 'Each compost batch holds up to 50 items. Presets include extra score headroom; displayed thresholds and estimates keep the existing tier rules, and actual in-game output takes precedence.',
     inputCountBadge: '{{count}} / {{max}} items',
     inputLimitReached: 'Reached single-batch compost cap (max {{max}} items)',
@@ -2926,6 +3070,13 @@ export default {
 
   // Cooking Recipe Workbench
   cookingWorkbench: {
+    customSlotTitle: "Slot ingredients (live cost & value)",
+    resetDishCustom: "Reset to default",
+    customOnlyFilter: "Customized only ({{count}})",
+    resetAllCustom: "Reset all custom ({{count}})",
+    resetAllCustomTitle: "Reset all custom slots",
+    resetAllCustomMessage: "Clear custom ingredients for all {{count}} dishes? This restores default lowest-cost ingredients (including dishes outside the current filter).",
+    confirmReset: "Reset",
     pantryExactOnly: "Only recipes explicitly requiring this ingredient",
     customizedBadge: "Customized",
     ingredientCost: "Ingredient cost: {{price}} Dough",
@@ -3030,6 +3181,7 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "New blank flow",
       instances: 'Instances',
       planning: 'Planning',
       communityAndTools: 'Community & Tools',
@@ -3043,6 +3195,7 @@ export default {
       settings: 'Settings',
       expandSidebar: 'Expand sidebar',
       collapseSidebar: 'Collapse sidebar',
+      sidebarLabel: 'Navigation',
       newInstance: 'New Flow',
       running: 'Running',
     },
@@ -3222,6 +3375,8 @@ export default {
   },
 
   minimap: {
+    renderError: "Minimap render error",
+    retryRender: "Retry render",
     toggleTitle: 'Minimap',
     open: 'Open minimap overlay (capture-excluded, click-through)',
     close: 'Hide minimap overlay (tracking keeps running in background)',
@@ -3667,6 +3822,43 @@ export default {
         keptRadiant: '{{n}} Radiant kept (not counted as income)',
         unpriced: '{{n}} unrecognized/unpriced fish not counted',
       },
+      compare: {
+        title: 'Session & App Version Comparison',
+        subtitle: 'Compare efficiency, catch rate, and failure rate across individual runs and app versions',
+        tabLabel: 'Comparison view',
+        tabSessions: 'Sessions',
+        tabVersions: 'Versions',
+        modeFilterLabel: 'Filter comparison by fishing mode',
+        allModes: 'All modes',
+        emptySessions: 'No comparable fishing sessions recorded for this mode yet',
+        emptyVersions: 'No fishing sessions available for version comparison in this mode',
+        chartTitle: 'Recent {{n}} Sessions Efficiency (fish/h)',
+        chartHint: 'Click a bar to set Session B',
+        avgRateBadge: 'Weighted avg {{n}}/h',
+        selectA: 'Select baseline session A',
+        selectB: 'Select comparison session B',
+        quickPrev: 'Latest vs Prev',
+        quickBest: 'vs Best',
+        needTwoSessions: 'Complete at least 2 automated fishing sessions to unlock side-by-side A vs B comparison',
+        versionSummary: 'Version delta: {{latest}} vs {{prev}}',
+        latestBadge: 'Latest',
+        bestBadge: 'Top Rate',
+        versionSample: '{{sessions}} runs · {{catches}} fish · {{duration}}',
+        bestSessionRate: 'Best Single Run',
+        singleVersionHint: 'After upgrading and fishing on another version, cross-version efficiency and failure deltas will appear automatically',
+        legacyVersion: 'Legacy (untagged)',
+        rateShort: '{{n}}/h',
+        catchesShort: '{{n}} fish',
+        sessionVersionTitle: 'Recorded on app version {{ver}}',
+        metrics: {
+          cph: 'Efficiency',
+          catchRatePct: 'Catch Rate',
+          failRatePct: 'Failure Rate',
+          revenuePerHour: 'Est. Coins/h',
+          catches: 'Session Catches',
+          durationMins: 'Duration',
+        },
+      },
       dashboard: {
         scope: {
           label: 'Time scope',
@@ -3907,6 +4099,75 @@ export default {
       },
     },
   },
+  framework: {
+    downloadFullPackage: "Download full package",
+    loaded: "Framework loaded",
+  },
+  confirm: {
+    closeTabTitle: "Close flow",
+  },
+  fishingOverlay: {
+    headerHint: "Click header to expand/collapse, drag to move",
+    title: "Fishing Report",
+    unitFish: "fish",
+    perHourShort: "/hr",
+    tierGoldShort: "G",
+    tierPurpleShort: "P",
+    tierNormalShort: "N",
+    radiantShort: "Radiant",
+    statusLive: "Fishing",
+    statusPreview: "Preview",
+    statusConnected: "Connected",
+    lockTooltipLocked: "Click-through locked (hold Alt over header to unlock)",
+    lockTooltipSmart: "Smart click-through (body passes through; click to lock full window)",
+    expandTooltip: "Expand details",
+    collapseTooltip: "Collapse to compact bar",
+    kpiCatches: "Total Catches",
+    sessionsCount: "{{n}} sessions",
+    kpiCasts: "Casts",
+    unitCast: "",
+    avgPerSession: "Avg {{n}}/run",
+    kpiEfficiency: "{{mode}} Rate",
+    unitPerHour: "/hr",
+    kpiCatchRate: "Catch Rate",
+    escapedTimeouts: "Esc {{escaped}} · T/O {{timeouts}}",
+    kpiRevenue: "Est. Revenue",
+    currency: "coins",
+    avgPerFish: "Avg {{n}}/fish",
+    pendingStats: "Pending",
+    actualBadge: "Actual",
+    prevHourLabel: "Prev hour {{range}}",
+    noRecord: "No record",
+    prevHourMeta: "{{catches}} fish · {{mins}}m active · normalized/hr",
+    prevHourEmpty: "No catches in previous hour",
+    estimateBadge: "Est.",
+    curHourLabel: "This hour {{range}}",
+    curHourMeta: "{{catches}} fish · ~{{mins}}m elapsed · current sample",
+    curHourEmpty: "No catches this hour yet",
+    hourlyTitle: "Hourly actual since 06:00 · catches · /hr",
+    hourlySince: "Since {{hour}} · ",
+    hourlyHours: "{{n}}h",
+    rarityLabel: "Rarity",
+    goldLabel: "Gold",
+    purpleLabel: "Purple",
+    radiantLabel: "Radiant",
+    normalLabel: "Normal",
+    todaySpecies: "Today: {{species}} species · {{catches}} fish",
+    revenueFormula: "Est. = handbook max price × 0.8",
+    emptyToday: "No catches today yet; updates live once fishing starts",
+    moreSpeciesHint: "+{{n}} more species in main Fishing Report",
+    latestBadge: "Latest",
+    castNo: "· Cast #{{n}}",
+    lockedAltHint: "Locked (Alt to unlock)",
+    sinceSixAm: "from 06:00",
+    minUnit: "{{n}}m",
+    secUnit: "{{n}}s",
+    modeCoastal: "Coast",
+    modeBazaar: "Bazaar",
+    modeInland: "Pond",
+    modeSpot: "Spot",
+    modeAssist: "Assist",
+  },
   integrity: {
     badge: {
       unofficial: 'Unofficial Build',
@@ -3955,7 +4216,11 @@ export default {
     fast: 'Fast',
     turbo: 'Turbo',
     scopeLabel: 'Sections to sync',
-    sectionCreature: 'Creatures (Fish / Insects / Shore)',
+    sectionCreature: 'Creatures',
+    skipUnchanged: 'Skip creature tabs with matching counts',
+    skipHint: 'Local progress shown above. Only counts are compared, not names. Turn off after changing accounts or editing records. Disabled in overwrite mode.',
+    partialHint: 'Selecting only some creature tabs adds records without removing any.',
+    skippedAll: 'Selected creature counts match local progress. Scrolling skipped.',
     sectionPlant: 'Plants (Crops / Flowers)',
     sectionDishes: 'Dishes',
     replace: 'Overwrite local checkmarks not seen in this scan',
@@ -3968,6 +4233,17 @@ export default {
     retry: 'Replay last cache',
     retryTip: 'Re-match and apply the last cached scan without controlling the game again',
     summaryTitle: 'Match summary',
+    rememberChoices: 'Remember these choices on this device for future incremental syncs',
+    memoryCount: 'Local corrections: {{count}} (incremental only)',
+    clearMemory: 'Clear corrections',
+    memoryCleared: 'Corrections cleared. Progress is unchanged. You can replay the original scan.',
+    recalled: 'Applied {{count}} saved corrections.',
+    memoryFailed: 'Could not update local corrections.',
+    reviewTitle: 'Review names ({{count}})',
+    reviewApply: 'Apply and recheck ({{count}})',
+    reviewFailedHint: 'Scan interrupted. Only your choices will be added; existing progress is kept. Disable overwrite to replay cached tabs.',
+    reviewHint: 'Pick at most one match per name. Leave uncertain ones blank. The entire scan is rechecked before any overwrite.',
+    blockedUnmatched: 'Unmatched',
     unmatchedHint: '{{count}} OCR entries could not be matched automatically (skipped; matched entries saved):',
     confirmOverwrite: 'Confirm Overwrite',
     pendingTrigger: 'Confirm Overwrite',

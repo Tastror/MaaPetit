@@ -9,10 +9,11 @@ import {
   MAX_PRICE_ALERTS_PER_MESSAGE,
   MAX_STAR_CODES_PER_PRICE_ALERT,
   MAX_VEGETABLE_PRICE_SUBSCRIPTIONS,
+  persistVegetablePriceDispatch,
   sanitizeAggregatorVegetablePriceSubscriptions,
   selectAggregatorVegetablePriceAlertBatch,
   saveAggregatorVegetablePriceSubscriptions,
-} from '../src/components/aggregator/aggregatorVegetablePriceSubscriptions';
+} from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -208,11 +209,30 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(failed.hasMore).toBe(true);
   });
 
-  it('blocks duplicate or lower-price re-alerts in the same window via session highs while allowing new highs', async () => {
+  it('returns an accepted price for persistence when the view unmounts during delivery', async () => {
+    const checkedAt = Date.parse('2026-12-14T12:01:00+08:00');
+    const subscription = { id: 'wheat', crop: '小麦' };
+    let active = true;
+    const result = await dispatchAggregatorVegetablePriceSubscriptions(
+      [subscription],
+      checkedAt,
+      async () => ({
+        items: [{ id: 1, crops_data: '小麦:24' }] as never,
+        stale: false,
+        windowKey: aggregatorWindowKey('vegetable_prices', checkedAt),
+      }),
+      async () => { active = false; return true; },
+      () => 'notice',
+      () => [subscription],
+      { isActive: () => active },
+    );
+    expect(result.delivered).toMatchObject([{ subscription, price: 24 }]);
+  });
+
+  it('blocks duplicate or lower-price re-alerts in the same window via the stored high while allowing new highs', async () => {
     const checkedAt = Date.parse('2026-12-14T13:00:00+08:00');
     const windowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
-    const subscription = { id: 'wheat', crop: '小麦' };
-    const sentHighs = new Map([['wheat', { windowKey, price: 24 }]]);
+    const subscription = { id: 'wheat', crop: '小麦', lastNotifiedWindow: windowKey, lastNotifiedPrice: 23 };
     const sendAlert = vi.fn(async () => true);
 
     const lower = await dispatchAggregatorVegetablePriceSubscriptions(
@@ -222,10 +242,18 @@ describe('aggregator vegetable price subscriptions', () => {
       sendAlert,
       () => 'body',
       () => [subscription],
-      { sentHighs },
     );
     expect(lower.delivered).toEqual([]);
     expect(sendAlert).not.toHaveBeenCalled();
+
+    for (const price of [23, 24]) {
+      const result = await dispatchAggregatorVegetablePriceSubscriptions(
+        [subscription], checkedAt,
+        async () => ({ items: [{ id: 1, crops_data: '小麦:' + price }] as never, windowKey }),
+        sendAlert, () => 'body', () => [subscription],
+      );
+      expect(result.delivered.map(alert => alert.price)).toEqual(price === 23 ? [] : [24]);
+    }
 
     const nextWindowAt = Date.parse('2026-12-14T20:30:00+08:00');
     const nextWindowKey = aggregatorWindowKey('vegetable_prices', nextWindowAt);
@@ -236,9 +264,31 @@ describe('aggregator vegetable price subscriptions', () => {
       sendAlert,
       () => 'body',
       () => [subscription],
-      { sentHighs },
     );
     expect(nextWindow.delivered).toHaveLength(1);
     expect(nextWindow.delivered[0].price).toBe(20);
   });
+});
+
+it('keeps a price high after an uncertain send and restores the previous high after a refusal', async () => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+  });
+  const crop = { id: 'watch', crop: '小麦' };
+  const now = Date.parse('2026-12-14T09:00:00+08:00');
+  const prices = (price: number) => findAggregatorVegetablePriceAlerts(loadAggregatorVegetablePriceSubscriptions(),
+    [{ id: 1, related_name: crop.crop, related_value: price }], now);
+  saveAggregatorVegetablePriceSubscriptions([crop]);
+  const first = prices(11);
+  expect(first).toHaveLength(1);
+  expect(await persistVegetablePriceDispatch(first, 'one', async () => 'unconfirmed')).toBe(true);
+  expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
+  expect(prices(11)).toHaveLength(0);
+  const higher = prices(12);
+  expect(higher).toHaveLength(1);
+  expect(await persistVegetablePriceDispatch(higher, 'two', async () => false)).toBe(false);
+  expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
+  expect(prices(12)).toHaveLength(1);
 });

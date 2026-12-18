@@ -272,6 +272,57 @@ class CatchOcrFilteringTests(unittest.TestCase):
         name = fv_mod.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=False).name
         self.assertEqual(name, "红衫鱼")
 
+    def test_recognize_catch_info_ignores_coop_friend_toast_and_recovers_host_upper_slot(self) -> None:
+        # 1. OCR sub-line in bottom slot (co-op friend catch) must be rejected, while host's upper-slot fish succeeds.
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = _FakeRuntime(
+            {
+                fv_mod.CATCH_TOAST_ROI: [
+                    _FakeHit(text="沙丁鱼", box=(70, 393, 62, 17), score=0.98),
+                    _FakeHit(text="FriendName", box=(70, 416, 88, 11), score=0.52),
+                ],
+                fv_mod.CATCH_TOAST_STACK_ROI: [
+                    _FakeHit(text="东星斑", box=(70, 345, 66, 20), score=0.97),
+                    _FakeHit(text="沙丁鱼", box=(70, 393, 62, 17), score=0.98),
+                    _FakeHit(text="FriendName", box=(70, 416, 88, 11), score=0.52),
+                ],
+            },
+        )
+        info = fv_mod.recognize_catch_info(rt, toast_frames=(dummy_frame,), live_fallback=False)
+        self.assertEqual(info.name, "东星斑")
+
+        # 2. Pixel-level friend toast frame must be skipped by _ReelToastBuffer and inspect_catch_toast_rarity.
+        import cv2
+
+        def _synth(badge_bgr: tuple[int, int, int], *, friend: bool) -> np.ndarray:
+            fr = np.full((720, 1280, 3), 180, dtype=np.uint8)
+            fr[388:434, 66:260] = (45, 45, 45)
+            if friend:
+                for r in range(394, 410, 2):
+                    fr[r, 72:160] = (244, 244, 244)
+                for r in range(418, 428, 2):
+                    fr[r, 72:148] = (168, 168, 168)
+            else:
+                for r in range(400, 422, 2):
+                    fr[r, 72:160] = (248, 248, 248)
+            cv2.circle(fr, (43, 411), 20, badge_bgr, -1)
+            cv2.circle(fr, (43, 411), 20, (250, 250, 250), 2)
+            cv2.circle(fr, (43, 411), 10, (20, 20, 20), 2)
+            cv2.line(fr, (35, 405), (51, 417), (255, 255, 255), 2)
+            cv2.line(fr, (51, 405), (35, 417), (255, 255, 255), 2)
+            return fr
+
+        friend_gold = _synth((60, 166, 207), friend=True)
+        host_purple = _synth((165, 133, 159), friend=False)
+        buf = fv_mod._ReelToastBuffer(0.0)
+        buf.observe(friend_gold, 1.0)
+        self.assertFalse(buf.detected)
+        buf.observe(host_purple, 1.2)
+        self.assertTrue(buf.detected)
+
+        rarity, _ = fv_mod.inspect_catch_toast_rarity((friend_gold, host_purple))
+        self.assertEqual(rarity, "purple")
+
     def test_extract_catch_info_descriptive_and_radiant_dialogues(self) -> None:
         # Real first-time dialogue mentioning a comparison fish ("鲷鱼") in its modifier.
         res1 = fv_mod.extract_catch_info(
@@ -2314,6 +2365,93 @@ class FishingStatsPollutedNewCatchesCleanupTests(unittest.TestCase):
 
 
 class FishingStatsGameDayRolloverTests(unittest.TestCase):
+    def test_a_failed_cross_day_close_keeps_the_old_slice_until_it_is_written(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=8))
+        clock = _FakeClock()
+        clock.now = 0.0
+        # 05:59:40 on game day 2026-12-14 (06:00 reset).
+        current_dt = [datetime(2026, 12, 15, 5, 59, 40, tzinfo=tz)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(fs_mod.FishingSessionTracker, "_now_dt", lambda _self: current_dt[0]):
+                tracker = fs_mod.FishingSessionTracker(
+                    "coastal",
+                    root=root,
+                    min_flush_interval_s=0.0,
+                    clock=clock.monotonic,
+                    account_key="CN:123456789",
+                )
+                tracker.sync(casts=10, catches=8, fish={"沙丁鱼": 8})
+                self.assertTrue(tracker.flush(force=True))
+                old_day, old_session = tracker.day_key, tracker.session_id
+
+                # Cross 06:00 while the disk write fails twice in a row.
+                clock.now = 30.0
+                current_dt[0] = datetime(2026, 12, 15, 6, 0, 10, tzinfo=tz)
+                with patch.object(fs_mod, "try_upsert_fishing_session", return_value=False):
+                    self.assertFalse(tracker.flush(force=True))
+                    self.assertFalse(tracker.flush(force=True))
+
+                self.assertEqual(tracker.day_key, old_day)
+                self.assertEqual(tracker.session_id, old_session)
+                doc = json.loads(fs_mod.stats_path(root, "CN:123456789").read_text(encoding="utf-8"))
+                self.assertNotIn("06", doc["days"][old_day].get("hourly", {}))
+                self.assertEqual(doc["days"][old_day]["sessions"][0]["status"], "running")
+
+                # The next flush writes the old day first without double-counting pre-06:00 seconds,
+                # and only then rotates to the new game day.
+                tracker.flush(force=True)
+                self.assertNotEqual(tracker.day_key, old_day)
+                doc = json.loads(fs_mod.stats_path(root, "CN:123456789").read_text(encoding="utf-8"))
+                self.assertEqual(doc["days"][old_day]["sessions"][0]["status"], "completed")
+                self.assertEqual(doc["days"][old_day]["sessions"][0]["stop_reason"], "跨日切换")
+                self.assertEqual(doc["days"][old_day]["sessions"][0]["duration_secs"], 20)
+                self.assertEqual(doc["days"][old_day]["hourly"]["05"]["active_secs"], 20)
+                self.assertNotIn("06", doc["days"][old_day].get("hourly", {}))
+
+    def test_failed_cross_day_close_blocks_finish_and_hourly_leak(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        tz = timezone(timedelta(hours=8))
+        clock = _FakeClock()
+        clock.now = 0.0
+        current_dt = [datetime(2026, 12, 15, 5, 59, 40, tzinfo=tz)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(fs_mod.FishingSessionTracker, "_now_dt", lambda _self: current_dt[0]):
+                tracker = fs_mod.FishingSessionTracker(
+                    "coastal",
+                    root=root,
+                    min_flush_interval_s=0.0,
+                    clock=clock.monotonic,
+                    account_key="CN:123456789",
+                )
+                tracker.sync(casts=10, catches=8, fish={"沙丁鱼": 8})
+                self.assertTrue(tracker.flush(force=True))
+                old_day = tracker.day_key
+
+                clock.now = 30.0
+                current_dt[0] = datetime(2026, 12, 15, 6, 0, 10, tzinfo=tz)
+                with patch.object(fs_mod, "try_upsert_fishing_session", return_value=False):
+                    tracker.note_last_catch("金枪鱼", rarity="gold")
+                    self.assertEqual(tracker._hourly_active_secs, {})
+                    self.assertFalse(
+                        tracker.finish(
+                            status="completed",
+                            casts=11,
+                            catches=9,
+                            fish={"沙丁鱼": 8, "金枪鱼": 1},
+                        )
+                    )
+
+                doc = json.loads(fs_mod.stats_path(root, "CN:123456789").read_text(encoding="utf-8"))
+                self.assertEqual(doc["days"][old_day]["summary"]["catches"], 8)
+                self.assertNotIn("06", doc["days"][old_day].get("hourly", {}))
+
     def test_coastal_sync_rolls_over_at_0600_without_duplicating_catches(self) -> None:
         from datetime import datetime, timedelta, timezone
 
@@ -2563,6 +2701,72 @@ class FishingStatsGameDayRolloverTests(unittest.TestCase):
             self.assertEqual(doc["days"]["2026-12-14"]["summary"]["radiant_catches"], 1)
             self.assertEqual(doc["days"]["2026-12-14"]["summary"]["new_catches"], 1)
             self.assertEqual(doc["days"]["2026-12-15"]["summary"]["catches"], 2)
+
+
+class FishingSessionAppVersionTests(unittest.TestCase):
+    def test_tracker_records_normalized_app_version_from_env_and_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.dict("os.environ", {"PI_MAAPETIT_APP_VERSION": " v0.2.6-beta.8 ", "PI_MAAPETIT_FISHING_STATS": "1"}):
+                tracker = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+                tracker.record_catch("沙丁鱼", casts=1)
+                self.assertTrue(tracker.finish(status="completed", casts=1, catches=1))
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = next(iter(doc["days"].values()))
+            self.assertEqual(day_doc["sessions"][0]["app_version"], "0.2.6-beta.8")
+
+        # Without env var, falls back to interface.json version even if an earlier call saw a missing ROOT.
+        import os
+
+        with tempfile.TemporaryDirectory() as missing_root, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_without = {k: v for k, v in os.environ.items() if k != "PI_MAAPETIT_APP_VERSION"}
+            env_without["PI_MAAPETIT_FISHING_STATS"] = "1"
+            with patch.dict("os.environ", env_without, clear=True):
+                with patch.object(fs_mod, "ROOT", Path(missing_root)):
+                    self.assertIsNone(fs_mod.resolve_session_app_version())
+                tracker2 = fs_mod.FishingSessionTracker("bazaar_bridge", root=root, min_flush_interval_s=0.0)
+                tracker2.record_catch("虹鳟", casts=1)
+                self.assertTrue(tracker2.finish(status="completed", casts=1, catches=1))
+
+            doc2 = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc2 = next(iter(doc2["days"].values()))
+            interface_ver = json.loads((fs_mod.ROOT / "interface.json").read_text(encoding="utf-8"))["version"]
+            self.assertEqual(day_doc2["sessions"][0]["app_version"], interface_ver)
+
+    def test_historical_app_version_is_preserved_across_new_sessions_and_upserts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.dict("os.environ", {"PI_MAAPETIT_APP_VERSION": "0.2.6-beta.6", "PI_MAAPETIT_FISHING_STATS": "1"}):
+                t1 = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+                t1.record_catch("沙丁鱼", casts=2)
+                self.assertTrue(t1.finish(status="completed", casts=2, catches=1))
+
+            with patch.dict("os.environ", {"PI_MAAPETIT_APP_VERSION": "0.2.6-beta.8", "PI_MAAPETIT_FISHING_STATS": "1"}):
+                t2 = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+                t2.record_catch("青衣鱼", casts=1)
+                self.assertTrue(t2.finish(status="completed", casts=1, catches=1))
+
+            # Updating t1 without app_version must preserve its historical "0.2.6-beta.6" tag.
+            self.assertTrue(
+                fs_mod.upsert_fishing_session(
+                    session_id=t1.session_id,
+                    mode="coastal",
+                    started_at=t1.started_at,
+                    day_key=t1.day_key,
+                    casts=2,
+                    catches=1,
+                    duration_secs=60,
+                    status="completed",
+                    fish={"沙丁鱼": 1},
+                    root=root,
+                )
+            )
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            sessions = doc["days"][t1.day_key]["sessions"]
+            self.assertEqual([s.get("app_version") for s in sessions], ["0.2.6-beta.6", "0.2.6-beta.8"])
 
 
 if __name__ == "__main__":

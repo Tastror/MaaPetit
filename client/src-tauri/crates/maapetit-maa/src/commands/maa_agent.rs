@@ -675,6 +675,7 @@ fn classify_runtime_probe(
 
 /// Owned inputs moved together to the blocking agent launcher.
 struct AgentLaunch {
+    timeouts: tokio::sync::watch::Sender<Option<crate::NoCatch>>,
     events: Arc<EventBus>,
     agent: AgentConfig,
     agent_index: usize,
@@ -693,6 +694,7 @@ async fn start_single_agent(
     launch: AgentLaunch,
 ) -> Result<Agent, String> {
     let AgentLaunch {
+        timeouts,
         events,
         agent,
         agent_index,
@@ -883,6 +885,9 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
+                            if crate::no_catch::consume(clean_line, &timeouts) {
+                                continue;
+                            }
                             if let Ok(mut guard) = lf.lock() {
                                 if guard.is_none() {
                                     *guard = OpenOptions::new()
@@ -1037,6 +1042,7 @@ async fn start_single_agent(
 }
 
 pub(super) struct Jobs {
+    pub(super) timeouts: tokio::sync::watch::Receiver<Option<crate::NoCatch>>,
     #[cfg(windows)]
     pub(super) regular: bool,
     #[cfg(windows)]
@@ -1186,6 +1192,7 @@ pub(super) async fn start_tasks(
     // Keep the new agents local until all handshakes have succeeded. On any early
     // return the instance lock is released before the clients and processes drop.
     let configs = agent_configs.unwrap_or_default();
+    let (timeout_tx, timeouts) = tokio::sync::watch::channel(None);
     let mut agents = Vec::with_capacity(configs.len());
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
     for (agent_index, agent) in configs.into_iter().enumerate() {
@@ -1193,6 +1200,7 @@ pub(super) async fn start_tasks(
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let started = start_single_agent(AgentLaunch {
+            timeouts: timeout_tx.clone(),
             events: Arc::clone(&events),
             agent,
             agent_index,
@@ -1306,6 +1314,7 @@ pub(super) async fn start_tasks(
     );
 
     Ok(Jobs {
+        timeouts,
         #[cfg(windows)]
         regular,
         #[cfg(windows)]

@@ -59,7 +59,6 @@ from maapetit.agent.ui_overlays import (
     _ITEM_DETAIL_MAX_CLICKS,
     FRIEND_SUMMARY_TITLE_ROI,
     FRIEND_SUMMARY_CLOSE_ROI,
-    FRIEND_SUMMARY_CLOSE_POINT,
     FRIENDSHIP_STARS_ROI,
     FRIENDSHIP_TITLE_ROI,
     FRIENDSHIP_PROMPT_ROI,
@@ -84,7 +83,6 @@ from maapetit.agent.ui_overlays import (
     _matches_friendship_completion,
     _dismiss_friendship_completion,
     _find_guide_confirm_click_xy,
-    _default_friend_summary_close_xy,
     _fishing_menu_kind,
     _dismiss_fishing_menu,
     dismiss_blocking_popup as dismiss_fishing_blocking_popup,
@@ -113,6 +111,7 @@ from maapetit.agent.ui_overlays import (
     recover_unknown_fishing_overlay,
 )
 from maapetit.agent.vision import anisotropic_scale
+from maapetit.agent.zh_text import to_simplified
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
@@ -270,7 +269,7 @@ class CatchOcrResult:
 def is_radiant_catch_text(texts: Iterable[str]) -> bool:
     """Return True when catch OCR lines indicate a radiant (`焕彩`) individual."""
     lines = list(texts)
-    joined = "".join("".join(lines).split()).replace("煥", "焕").replace("發", "发")
+    joined = to_simplified("".join("".join(lines).split()))
     if any(kw in joined for kw in _RADIANT_KEYWORDS):
         return True
     if _ENGLISH_RADIANT_CATCH_RE.search(normalize_english_ocr_text(" ".join(lines))):
@@ -318,22 +317,24 @@ def _match_known_fish_in_text(text: str, *, prefer_rightmost: bool = True) -> st
     if normalized in ALL_KNOWN_FISH_NAMES:
         return normalized
     best: tuple[int, int, str] | None = None
-    for candidate in ALL_KNOWN_FISH_NAMES:
-        pos = text.rfind(candidate) if prefer_rightmost else text.find(candidate)
-        if pos < 0:
-            continue
-        end_pos = pos + len(candidate)
-        score = (end_pos, len(candidate), candidate) if prefer_rightmost else (len(candidate), -pos, candidate)
-        if best is None or score > best:
-            best = score
-    for alias, target in _SAFE_LONG_CHINESE_ALIASES.items():
-        pos = text.rfind(alias) if prefer_rightmost else text.find(alias)
-        if pos < 0:
-            continue
-        end_pos = pos + len(alias)
-        score = (end_pos, len(alias), target) if prefer_rightmost else (len(alias), -pos, target)
-        if best is None or score > best:
-            best = score
+    search_texts = (text,) if text.isascii() else (text, to_simplified(text))
+    for haystack in search_texts:
+        for candidate in ALL_KNOWN_FISH_NAMES:
+            pos = haystack.rfind(candidate) if prefer_rightmost else haystack.find(candidate)
+            if pos < 0:
+                continue
+            end_pos = pos + len(candidate)
+            score = (end_pos, len(candidate), candidate) if prefer_rightmost else (len(candidate), -pos, candidate)
+            if best is None or score > best:
+                best = score
+        for alias, target in _SAFE_LONG_CHINESE_ALIASES.items():
+            pos = haystack.rfind(alias) if prefer_rightmost else haystack.find(alias)
+            if pos < 0:
+                continue
+            end_pos = pos + len(alias)
+            score = (end_pos, len(alias), target) if prefer_rightmost else (len(alias), -pos, target)
+            if best is None or score > best:
+                best = score
     return best[2] if best is not None else None
 
 
@@ -357,7 +358,7 @@ def extract_catch_info(
         if english_match:
             return CatchOcrResult(ENGLISH_FISH_ALIASES[english_match["name"]], is_radiant)
 
-        compact_joined = "".join(joined.split()).replace("煥", "焕").replace("發", "发")
+        compact_joined = to_simplified("".join(joined.split()))
         has_radiant_suffix = _RADIANT_SUFFIX_RE.search(compact_joined) is not None
         core = _RADIANT_SUFFIX_RE.sub("", compact_joined)
 
@@ -413,7 +414,7 @@ def extract_catch_info(
 
         # 4. Short prefix-stripped fallback for complete bare catch sentences without "的/是".
         for raw in lines:
-            compact_raw = "".join(raw.split()).replace("煥", "焕").replace("發", "发")
+            compact_raw = to_simplified("".join(raw.split()))
             if _LEADING_PREFIX_RE.search(compact_raw) is None:
                 continue
             line_has_radiant_suffix = _RADIANT_SUFFIX_RE.search(compact_raw) is not None
@@ -437,7 +438,7 @@ def extract_catch_info(
     # 1. Exact catalog & alias match across all toast lines (Chinese, zh-TW, English, OCR/wiki aliases).
     cleaned_lines: list[tuple[str, str]] = []
     for raw in lines:
-        cleaned = _RADIANT_SUFFIX_RE.sub("", raw)
+        cleaned = _RADIANT_SUFFIX_RE.sub("", to_simplified(raw))
         cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
         cleaned = _TRAILING_QTY_RE.sub("", cleaned)
         cleaned = _ENGLISH_RADIANT_LABEL_RE.sub("", cleaned)
@@ -533,6 +534,10 @@ def score_catch_toast_frame(frame: Frame) -> float:
 # Circular fish-icon badge in the left-side gain toast (x=22..64, y=390..432 in 1280x720).
 _TOAST_BADGE_CX = 43
 _TOAST_BADGE_CY = 411
+CATCH_TOAST_BOTTOM_BADGE_CY = _TOAST_BADGE_CY
+CATCH_TOAST_UPPER_BADGE_CY = 355
+CATCH_TOAST_BOTTOM_ROW_MIN_Y = 382
+CATCH_TOAST_FRIEND_SUBLINE_MIN_OCR_SCORE = 0.35
 _TOAST_BADGE_R = 21
 _TOAST_BADGE_GY, _TOAST_BADGE_GX = np.ogrid[
     -_TOAST_BADGE_R : _TOAST_BADGE_R + 1,
@@ -614,13 +619,203 @@ def classify_catch_toast_rarity(
     return ("unknown", med_bgr)
 
 
+def is_friend_catch_toast(
+    frame: Frame,
+    *,
+    center_y: int = _TOAST_BADGE_CY,
+) -> bool:
+    """Return True when the left-side gain toast at `center_y` displays a co-op friend's name.
+
+    Verified on 1280x720-normalized real co-op captures (#647):
+    - Self harvest toast: one bright-white (V>205) item line vertically centered on the circular
+      icon (`cy`, spanning ~`cy-8..cy+9`, mean offset ~`+1px`), leaving `cy+10..cy+18` dark.
+    - Friend harvest toast: identical pill/icon height, but the bright-white item name shifts up
+      into the top half (`cy-18..cy`, mean offset ~`-9px`, almost zero bright-white pixels at
+      `>= cy+5`), with a dimmer neutral-grey friend-name sub-line (`V≈135..195`) directly below
+      at `cy+6..cy+18` inside the same dark pill.
+
+    Requires BOTH the upward-shifted main white line AND the dimmer neutral sub-line sitting
+    inside the dark pill so single-line self toasts and slide-up stack transitions do not false-hit.
+    """
+    if not isinstance(frame, np.ndarray) or frame.ndim != 3:
+        return False
+    h, w = frame.shape[:2]
+    if w != 1280 or h != 720:
+        return False
+    cy = int(center_y)
+    if cy - 20 < 0 or cy + 21 > h:
+        return False
+
+    band = frame[cy - 20 : cy + 21, 68:220]
+    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+    sat = hsv[:, :, 1]
+    val = hsv[:, :, 2]
+
+    white = (sat < 55) & (val > 205)
+    white_ys, _ = np.where(white)
+    white_px = int(white_ys.size)
+    if white_px < 35:
+        return False
+
+    rel_wy = white_ys - 20
+    white_mean_y = float(rel_wy.mean())
+    upper_white_px = int((rel_wy <= -6).sum())
+    lower_white_px = int((rel_wy >= 5).sum())
+    left_white_px = int(white[:21, :70].sum())
+
+    shifted_up = (
+        white_mean_y <= -4.5
+        and upper_white_px >= max(25, int(white_px * 0.45))
+        and lower_white_px <= max(8, int(white_px * 0.08))
+        and left_white_px >= 25
+    )
+    if not shifted_up:
+        return False
+
+    pill_bg_v = float(np.percentile(val, 35))
+    sub_sat = sat[26:39, :70]
+    sub_val = val[26:39, :70]
+    # Dark pill backdrop must remain visible around the sub-line glyphs (rejects uniform bright terrain).
+    if float(np.percentile(sub_val, 20)) > pill_bg_v + 30.0:
+        return False
+    sub_v_thresh = max(125.0, min(195.0, pill_bg_v + 40.0))
+    sub_mask = (sub_sat < 65) & (sub_val >= sub_v_thresh) & (sub_val <= 215)
+    left_sub_px = int(sub_mask.sum())
+    return bool(18 <= left_sub_px <= 580)
+
+
+def has_friend_subline_in_toast_slot(
+    hits: Sequence[OCRHit],
+    *,
+    roi: tuple[int, int, int, int],
+    slot_y_min: int,
+    slot_y_max: int,
+    slot_cy: int | None = None,
+    min_main_score: float = CATCH_TOAST_MIN_OCR_SCORE,
+    min_sub_score: float = CATCH_TOAST_FRIEND_SUBLINE_MIN_OCR_SCORE,
+) -> bool:
+    """Return True when OCR hits inside a single toast slot show a friend-name sub-line below the item."""
+    rx, _, rw, rh = roi
+    x_max = rx + rw
+    cy_ref = (
+        int(slot_cy)
+        if slot_cy is not None
+        else (
+            CATCH_TOAST_BOTTOM_BADGE_CY
+            if slot_y_min >= CATCH_TOAST_BOTTOM_ROW_MIN_Y
+            else CATCH_TOAST_UPPER_BADGE_CY
+        )
+    )
+    main_hits: list[tuple[int, float, int]] = []
+    sub_candidates: list[tuple[int, float, int, str]] = []
+
+    for hit in hits:
+        text = str(hit.text or "").strip()
+        if not text:
+            continue
+        score = float(hit.score)
+        bx, by, bw, bh = (int(hit.box[0]), int(hit.box[1]), int(hit.box[2]), int(hit.box[3]))
+        if abs(bw - rw) <= 4 and abs(bh - rh) <= 4 and bh >= 44:
+            continue
+        cx = bx + bw * 0.5
+        cy = by + bh * 0.5
+        if not (rx <= cx <= x_max and slot_y_min <= cy < slot_y_max):
+            continue
+        if (
+            score >= min_main_score
+            and 10 <= bh <= 34
+            and bx <= rx + 48
+            and (cy_ref - 16.0) <= cy <= (cy_ref + 1.0)
+        ):
+            main_hits.append((bx, cy, bh))
+        if (
+            score >= min_sub_score
+            and 7 <= bh <= 24
+            and bx <= rx + 60
+            and by >= (cy_ref - 2)
+            and (cy_ref + 4.0) <= cy <= (cy_ref + 24.0)
+        ):
+            sub_candidates.append((bx, cy, bh, text))
+
+    if not main_hits or not sub_candidates:
+        return False
+
+    for main_bx, main_cy, main_bh in main_hits:
+        for sub_bx, sub_cy, sub_bh, sub_text in sub_candidates:
+            dy = sub_cy - main_cy
+            if not (12.0 <= dy <= 28.0):
+                continue
+            if abs(sub_bx - main_bx) > 36:
+                continue
+            if sub_bh > main_bh + 4:
+                continue
+            if _TRAILING_QTY_RE.fullmatch(sub_text) or is_radiant_catch_text((sub_text,)):
+                continue
+            return True
+    return False
+
+
+def filter_non_friend_toast_hits(
+    hits: Sequence[OCRHit],
+    *,
+    frame: Frame | None = None,
+    roi: tuple[int, int, int, int] = CATCH_TOAST_STACK_ROI,
+    min_score: float = CATCH_TOAST_MIN_OCR_SCORE,
+) -> list[OCRHit]:
+    """Drop OCR hits belonging to any toast slot attributed to a co-op friend."""
+    _, ry, _, rh = roi
+    y_max = ry + rh
+    bottom_friend = (
+        (frame is not None and is_friend_catch_toast(frame, center_y=CATCH_TOAST_BOTTOM_BADGE_CY))
+        or has_friend_subline_in_toast_slot(
+            hits,
+            roi=roi,
+            slot_y_min=CATCH_TOAST_BOTTOM_ROW_MIN_Y,
+            slot_y_max=max(y_max + 1, 460),
+            slot_cy=CATCH_TOAST_BOTTOM_BADGE_CY,
+            min_main_score=min_score,
+        )
+    )
+    upper_friend = (
+        ry < CATCH_TOAST_BOTTOM_ROW_MIN_Y
+        and (
+            (frame is not None and is_friend_catch_toast(frame, center_y=CATCH_TOAST_UPPER_BADGE_CY))
+            or has_friend_subline_in_toast_slot(
+                hits,
+                roi=roi,
+                slot_y_min=ry,
+                slot_y_max=CATCH_TOAST_BOTTOM_ROW_MIN_Y,
+                slot_cy=CATCH_TOAST_UPPER_BADGE_CY,
+                min_main_score=min_score,
+            )
+        )
+    )
+    if not bottom_friend and not upper_friend:
+        return list(hits)
+
+    kept: list[OCRHit] = []
+    for hit in hits:
+        by = int(hit.box[1])
+        bh = int(hit.box[3])
+        cy = by + bh * 0.5
+        is_bottom = cy >= CATCH_TOAST_BOTTOM_ROW_MIN_Y
+        if is_bottom and bottom_friend:
+            continue
+        if (not is_bottom) and upper_friend:
+            continue
+        kept.append(hit)
+    return kept
+
+
 def inspect_catch_toast_rarity(
     toast_frames: Sequence[Frame] = (),
 ) -> tuple[str | None, tuple[int, int, int] | None]:
-    """Return `(rarity, median_bgr)` from the highest-scoring buffered catch toast frame."""
+    """Return `(rarity, median_bgr)` from the highest-scoring buffered self catch toast frame."""
     best_frame: Frame | None = None
     best_score = 0.0
     for frame in toast_frames:
+        if is_friend_catch_toast(frame):
+            continue
         sc = score_catch_toast_frame(frame)
         if sc > best_score:
             best_score = sc
@@ -773,12 +968,23 @@ def recognize_catch_info(
         return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     for frame in toast_frames:
+        if is_friend_catch_toast(frame):
+            continue
         frame_rarity: str | None = None
         if score_catch_toast_frame(frame) > 0.0:
             rarity, _ = classify_catch_toast_rarity(frame)
             if rarity in ("gold", "purple", "normal"):
                 frame_rarity = rarity
         t_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=frame)
+        if has_friend_subline_in_toast_slot(
+            t_hits,
+            roi=CATCH_TOAST_ROI,
+            slot_y_min=CATCH_TOAST_BOTTOM_ROW_MIN_Y,
+            slot_y_max=460,
+            slot_cy=CATCH_TOAST_BOTTOM_BADGE_CY,
+            min_main_score=CATCH_TOAST_MIN_OCR_SCORE,
+        ):
+            continue
         t_texts = filter_catch_ocr_hits(
             t_hits,
             roi=CATCH_TOAST_ROI,
@@ -792,34 +998,50 @@ def recognize_catch_info(
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     # Secondary check on wider stacked-toast ROI (top buffered frame only) in case a 2nd item
-    # shifted the fish toast upward.
+    # (or co-op friend toast) shifted the host's fish toast upward.
     if toast_frames:
-        s_hits = runtime.ocr(roi=CATCH_TOAST_STACK_ROI, frame=toast_frames[0])
-        s_texts = filter_catch_ocr_hits(
+        stack_frame = toast_frames[0]
+        s_hits = runtime.ocr(roi=CATCH_TOAST_STACK_ROI, frame=stack_frame)
+        filtered_s_hits = filter_non_friend_toast_hits(
             s_hits,
+            frame=stack_frame,
+            roi=CATCH_TOAST_STACK_ROI,
+            min_score=CATCH_TOAST_MIN_OCR_SCORE,
+        )
+        s_texts = filter_catch_ocr_hits(
+            filtered_s_hits,
             roi=CATCH_TOAST_STACK_ROI,
             min_score=CATCH_TOAST_MIN_OCR_SCORE,
             single_line=True,
         )
         info = extract_catch_info(s_texts)
-        note_radiant(info, toast_frames[0], toast=True)
+        note_radiant(info, stack_frame, toast=True)
         best_name = _pick_better_catch_name(best_name, info.name)
         if _is_known_fish_name(best_name) and (screenshot_dir is None or is_radiant):
             return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
     if live_fallback and best_name is None:
         live = runtime.capture()
-        l_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=live)
-        l_texts = filter_catch_ocr_hits(
-            l_hits,
-            roi=CATCH_TOAST_ROI,
-            min_score=CATCH_TOAST_MIN_OCR_SCORE,
-            single_line=True,
-        )
-        info = extract_catch_info(l_texts)
-        note_radiant(info, live, toast=True)
-        if _is_known_fish_name(info.name):
-            return CatchOcrResult(name=info.name, is_radiant=is_radiant)
+        if not is_friend_catch_toast(live):
+            l_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=live)
+            if not has_friend_subline_in_toast_slot(
+                l_hits,
+                roi=CATCH_TOAST_ROI,
+                slot_y_min=CATCH_TOAST_BOTTOM_ROW_MIN_Y,
+                slot_y_max=460,
+                slot_cy=CATCH_TOAST_BOTTOM_BADGE_CY,
+                min_main_score=CATCH_TOAST_MIN_OCR_SCORE,
+            ):
+                l_texts = filter_catch_ocr_hits(
+                    l_hits,
+                    roi=CATCH_TOAST_ROI,
+                    min_score=CATCH_TOAST_MIN_OCR_SCORE,
+                    single_line=True,
+                )
+                info = extract_catch_info(l_texts)
+                note_radiant(info, live, toast=True)
+                if _is_known_fish_name(info.name):
+                    return CatchOcrResult(name=info.name, is_radiant=is_radiant)
     return CatchOcrResult(name=best_name, is_radiant=is_radiant)
 
 
@@ -2276,7 +2498,7 @@ class _ReelToastBuffer:
             while self._scored and self._scored[0][0] < cutoff:
                 self._scored.popleft()
             sc = score_catch_toast_frame(img)
-            if sc > 0.0:
+            if sc > 0.0 and not is_friend_catch_toast(img):
                 self._scored.append((ts, sc, img))
         if (ts - self._last_recent_at) >= 0.35:
             self._last_recent_at = ts

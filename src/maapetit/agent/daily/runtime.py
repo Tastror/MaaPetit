@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 import time as _wall_time
 from typing import TYPE_CHECKING, Callable, Generator, Iterable, Sequence
@@ -27,6 +27,7 @@ from maapetit.agent.model_metrics import run_with_metrics
 from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
+from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
@@ -166,6 +167,12 @@ def capture_original_frame(controller: Controller | None, reference: Frame) -> F
     return raw
 
 
+@dataclass
+class PopupCooldowns:
+    failure_times: dict[tuple[str, str], float] = field(default_factory=dict)
+    retry_after: dict[str, float] = field(default_factory=dict)
+
+
 class Runtime:
     display_profile = DisplayProfile.WINDOWED
     frame_viewport: GameViewport | None = None
@@ -188,6 +195,7 @@ class Runtime:
             self.controller.stopped = lambda: self.stopped
         self.game_keys = GameKeys(context)
         self._evidence = session.evidence if session else FailureEvidence()
+        self.popup_cooldowns = PopupCooldowns()
         self._input: ForegroundInput | None = None
         from .ui import GameUI
         self.ui = GameUI(self)
@@ -719,16 +727,16 @@ class Runtime:
         hits = self.ocr(roi=roi, frame=frame, anchor=anchor)
         flags = re.IGNORECASE if ignore_case else 0
         for pattern in pattern_list:
-            if ignore_case and not regex:
-                pattern = pattern.casefold()
             for hit in hits:
                 if regex:
                     if re.search(pattern, hit.text, flags=flags):
                         return hit
+                    if not hit.text.isascii():
+                        norm = normalize_zh_ocr(hit.text)
+                        if norm != hit.text and re.search(pattern, norm, flags=flags):
+                            return hit
                     continue
-                text = hit.text.casefold() if ignore_case else hit.text
-                matches = text == pattern if exact else pattern in text
-                if matches:
+                if zh_text_matches(hit.text, pattern, exact=exact, ignore_case=ignore_case):
                     return hit
         return None
 

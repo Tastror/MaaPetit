@@ -10,9 +10,10 @@ import {
   removeAggregatorItemSubscription,
   toDateTimeLocalValue,
   type AggregatorItemSubscription,
-} from './aggregatorItemSubscriptions';
+} from '@/aggregator/aggregatorItemSubscriptions';
 import { buttonClass, Field, inputClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
+import { useAppStore } from '@/stores/appStore';
 
 export function AggregatorItemSubscriptionsPanel({
   subscriptions,
@@ -28,6 +29,7 @@ export function AggregatorItemSubscriptionsPanel({
   onOpenNotificationSettings: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
   const [itemName, setItemName] = useState(initialItemName);
   const [remindAt, setRemindAt] = useState(() => toDateTimeLocalValue(defaultAggregatorReminderTime()));
   const [favorites, setFavorites] = useState(loadSavedAggregatorFavoriteNames);
@@ -115,7 +117,7 @@ export function AggregatorItemSubscriptionsPanel({
         <div className="flex flex-col gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
           <span>{t('aggregator.subscriptions.itemName')}</span>
           <div id="aggregator-subscription-item-name">
-            <CatalogItemNameInput value={itemName} onChange={setItemName} maxLength={64} ariaLabel={t('aggregator.subscriptions.itemName')} placeholder={t('aggregator.subscriptions.itemPlaceholder')} inputRef={itemNameInputRef} />
+            <CatalogItemNameInput value={itemName} onChange={setItemName} maxLength={64} ariaLabel={t('aggregator.subscriptions.itemName')} placeholder={t('aggregator.subscriptions.itemPlaceholder')} inputRef={itemNameInputRef} source={aggregatorSource} />
           </div>
         </div>
         <Field label={t('aggregator.subscriptions.remindAt')}>
@@ -158,7 +160,10 @@ export function AggregatorItemSubscriptionsPanel({
                 <div className="min-w-0">
                   <h4 className="font-semibold text-sm break-words">{subscription.itemName}</h4>
                   <p className="mt-1 text-xs text-text-muted inline-flex items-center gap-1"><CalendarClock className="w-3 h-3" />{formatReminderTime(subscription.remindAt)}</p>
-                  <p className="mt-1 text-xs font-medium" role="status">{subscription.sentAt ? t('aggregator.subscriptions.sent') : t('aggregator.subscriptions.pending')}</p>
+                  <p className="mt-1 text-xs font-medium" role="status">
+                    {subscription.unconfirmed ? t('notification.deliveryStatus.unknown')
+                      : subscription.sentAt ? t('aggregator.subscriptions.sent') : t('aggregator.subscriptions.pending')}
+                  </p>
                 </div>
               </div>
               <button type="button" className={`${buttonClass} shrink-0 !px-2`} aria-label={t('aggregator.subscriptions.remove')} title={t('aggregator.subscriptions.remove')} onClick={() => remove(subscription.id)}><Trash2 className="w-3.5 h-3.5" /></button>

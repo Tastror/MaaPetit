@@ -5,6 +5,9 @@ export default {
     plusSuffix: "（上級）",
     locateOnIslet: "ハイライト",
     coinsAmount: "{{price}} コイン",
+    creatureAlbum: "ゲーム内図鑑",
+    creatureAlbumHint: "ゲームの標準順でグループ表示します。絞り込み後も元の枠番号とセット全体の進捗を表示します。",
+    otherCreatures: "その他の生き物",
     creatureSearchPlaceholder: "生き物の名前・セット・ピンインで検索",
     creatureColPrice: "売価",
     backTo: "{{label}} に戻る",
@@ -326,6 +329,11 @@ export default {
   },
   aggregator: {
     retrySync: "同期を再試行",
+    viewSellers: "スターコードを見る",
+    publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
+    moreTabs: "その他のタブ",
+    catalogPlanets: "販売中の惑星",
+    catalogSelectHint: "下の「スターコードを見る」から販売中の惑星を表示",
     catalogCategory: {
       furniture: "家具",
       clothing: "服飾",
@@ -448,7 +456,7 @@ export default {
     "openSite": "元のサイトを開く",
     "subscriptions": {
         "title": "購入リマインダー",
-        "hint": "クライアントの起動中に確認し、設定で有効な QQ Bot または Webhook から通知します。初期設定は翌日の 09:00 です。",
+        "hint": "クライアントの起動中に確認し、設定で有効な WeChat、QQ Bot または Webhook から通知します。初期設定は翌日の 09:00 です。",
         "itemName": "アイテム名",
         "itemPlaceholder": "アイテム名を入力または検索",
         "remindAt": "通知時刻",
@@ -473,18 +481,18 @@ export default {
         "notificationNoListings": "現在販売中の出品はありません。",
         "notificationNoStarCodes": "出品は見つかりましたが、星空コードがありません。",
         "notificationStarCodes": "星空コード",
-        "notificationSetupNotice": "リマインダーを送るには、通知設定で外部通知を有効にし、QQ Bot または Webhook を設定してください。",
+        "notificationSetupNotice": "リマインダーを送るには、通知設定で外部通知を有効にし、WeChat、QQ Bot または Webhook を設定してください。",
         "openNotificationSettings": "通知設定を開く"
     },
     "priceSubscriptions": {
         "tabTitle": "価格通知",
         "title": "最高価格アラート",
-        "description": "現在の価格更新期間に、登録した作物または全体で新しい最高値が出たとき、設定済みの QQ Bot または Webhook に通知します。",
+        "description": "現在の価格更新期間に、登録した作物または全体で新しい最高値が出たとき、設定済みの WeChat、QQ Bot または Webhook に通知します。",
         "cropLabel": "作物を選択",
         "addCrop": "この作物の最高値を通知",
         "addAll": "全作物の最高値を通知",
         "refreshHint": "価格データは通常 12:00 と 20:00 に更新されます。クライアントの実行中、通知先が有効な場合に定期確認します。",
-        "notificationSetupHint": "通知設定で QQ Bot または Webhook を有効にすると、価格アラートを受け取れます。",
+        "notificationSetupHint": "通知設定で WeChat、QQ Bot または Webhook を有効にすると、価格アラートを受け取れます。",
         "openNotificationSettings": "通知設定を開く",
         "allCrops": "全作物",
         "cropScope": "現在の価格期間にこの作物の新しい最高値を通知",
@@ -715,6 +723,9 @@ export default {
 },
   // 共通
   common: {
+    retry: "再試行",
+    more: "その他",
+    backToTasks: "タスク一覧に戻る",
     workbenchSaveFailed: 'コレクションの進捗を保存できませんでした。アプリを閉じると今回の変更が失われる可能性があります。',
     confirm: '確定',
     cancel: 'キャンセル',
@@ -779,12 +790,53 @@ export default {
 
   // 設定
   settings: {
+    hotkeyStartDesc: "右側のキー枠をクリックして、割り当てたいキーまたは組み合わせを押してください",
+    hotkeyStopDesc: "実行中のフロータスクを直ちに停止します（開始キーと同じにはできません）",
+    hotkeyToggleDesc: "キーボードキー、組み合わせキー、マウスサイドボタン 1 / 2 / 中央ボタンに対応",
+    pressEscCancel: "Esc でキャンセル",
     title: '設定',
     autoSaveHint: 'すべての変更は自動保存されます',
     appearance: '外観',
     aiAssistant: 'AI アシスタント',
     hotkeys: 'ショートカットキー',
     general: '一般',
+    aggregatorSource: {
+      navLabel: 'マーケット取得元',
+      title: 'コミュニティマーケットのデータ取得元',
+      subtitle: 'コミュニティマーケットで使用するサーバーとデータソースを選択します。切り替えると自動で最新データを取得します。',
+      serverLabel: 'マーケットサーバーを選択',
+      switchTooltip: 'コミュニティマーケットのサーバーを切り替える',
+      publishHint: '「中国サーバー」ではアプリ内から直接投稿できます。gameta.gg（アジア / アメリカ / ヨーロッパ / 台湾・香港・マカオ）を選択時は、「投稿」ボタンでブラウザの gameta.gg ページを開きます。',
+      short: {
+        cn: '中国',
+        gameta_asia: 'アジア',
+        gameta_us: 'アメリカ',
+        gameta_eu: 'ヨーロッパ',
+        gameta_cht: '台港澳',
+      },
+      options: {
+        cn: {
+          name: '中国サーバー（既定）',
+          desc: 'xbgd.sanha2333.cn のデータを使用。アプリ内での直接投稿・いいね・お手伝いに対応。',
+        },
+        gameta_asia: {
+          name: 'アジアサーバー（Asia）',
+          desc: 'gameta.gg のアジアサーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+        gameta_us: {
+          name: 'アメリカサーバー（America）',
+          desc: 'gameta.gg のアメリカサーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+        gameta_eu: {
+          name: 'ヨーロッパサーバー（Europe）',
+          desc: 'gameta.gg のヨーロッパサーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+        gameta_cht: {
+          name: '台湾・香港・マカオ（TW / HK / MO）',
+          desc: 'gameta.gg の台港澳サーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+      },
+    },
     groups: {
       gameEnv: 'ゲーム環境',
       behavior: 'タスク動作',
@@ -929,6 +981,17 @@ export default {
     fishingOverlayPosBottomCenter: '下中央',
     fishingOverlayPosBottomRight: '右下',
     fishingOverlayPosCustom: 'カスタム位置（ゲーム基準 {{x}}, {{y}}）',
+    fishingOverlayDesktopOnlyHint:
+      'デスクトップ配置モード：常時表示ではゲーム未起動・最小化中でもデスクトップに表示され、釣り中のみ表示では自動釣り中のみ表示されます',
+    fishingOverlayPlacementMode: '配置エリア',
+    fishingOverlayPlacementModeHint:
+      '「PCデスクトップ」を選ぶとゲーム画面に重ねず、デスクトップの任意の場所やサブモニターへ自由にドラッグ保存できます（前面のゲーム画面と重なる場合は自動で非表示）',
+    fishingOverlayPlacementGame: 'ゲーム画面に追従',
+    fishingOverlayPlacementDesktop: 'PCデスクトップ（ゲーム外）',
+    fishingOverlayDesktopDragTip:
+      'マルチモニター対応：プレビューまたは表示状態でアイランドをドラッグすると、デスクトップ上の任意の位置を自動保存します',
+    fishingOverlayDesktopPosition: 'デスクトッププリセット（自由ドラッグ可）',
+    fishingOverlayPosDesktopCustom: 'デスクトップカスタム位置（画面座標 {{x}}, {{y}}）',
     fishingOverlayResetPos: '位置をリセット',
     fishingOverlayDefaultState: '表示状態',
     fishingOverlayExpanded: '詳細を展開',
@@ -1098,6 +1161,21 @@ export default {
 
   // タスク項目
   taskItem: {
+    crownCompleted: "完了済み",
+    crownClaimable: "受取可能",
+    crownPending: "挑戦予定",
+    crownDisabled: "未選択",
+    crownSummary: "今期 {{stars}}/{{total}}★ · {{status}}",
+    accountStateFailed: "アカウント状態の読み込みに失敗：{{error}}",
+    accountStateFailedShort: "状態読込失敗",
+    accountSkipHint: "選択を維持したまま今周期は自動スキップし、次周期に自動復帰します。",
+    accountRecheckHint: "実行前にアカウント状態を再確認します。",
+    readonlyWhileRunning: "実行中は設定変更できません（停止後に編集可能）",
+    currentStep: "現在のステップ",
+    queueProgress: "キュー進捗",
+    queueProgressValue: "{{current}} / {{total}} 件目",
+    elapsedDuration: "経過時間",
+    noExtraParams: "{{name}} · 追加オプションなし",
     usageGuide: '使い方',
     options: 'オプション設定',
     noOptions: '設定可能なオプションはありません',
@@ -1207,7 +1285,7 @@ export default {
     remove: '削除',
     seconds: '秒',
     direction: '方向',
-    empty: '手順がないため、帰宅後はその場に留まります。',
+    empty: '手順がありません。「手順を追加」から追加してください。',
     clear: '無効なルートを消去',
   },
   optionEditor: {
@@ -1247,6 +1325,14 @@ export default {
 
   // プリセット
   preset: {
+    fromPreset: "内蔵プリセットから作成",
+    taskItemCount: "{{count}} 件",
+    importToCreate: "設定をインポートして作成",
+    presetHint: "作成後もタスクの追加・削除やパラメータ編集が可能です",
+    emptyFlowsTitle: "フローがまだありません",
+    emptyFlowsDesc: "空のフローを新規作成して自由に編成するか、下の内蔵プリセットからワンクリックで開始できます",
+    resizeQueueHint: "ドラッグでキュー幅を調整、ダブルクリックでリセット",
+    closeMultipleFlowsConfirm: "選択した {{count}} 件のフローを閉じますか？閉じたフローは「最近閉じた項目」から復元できます。",
     title: 'プリセットを選択',
     hint: 'ワンクリックでタスク構成を適用し、すぐに開始できます',
     emptyTitle: 'このインスタンスにはまだタスクがありません',
@@ -1383,6 +1469,7 @@ export default {
     skipped: 'スキップ',
   },
   logs: {
+    resizeHeightHint: "ドラッグでログ高さを調整、ダブルクリックでリセット",
     title: '実行ログ',
     clear: 'クリア',
     autoscroll: '自動スクロール',
@@ -1475,6 +1562,12 @@ export default {
 
   // デバッグ
   debug: {
+    appVersion: "{{name}} バージョン",
+    runtimeEnv: "実行環境",
+    cwdLabel: "作業ディレクトリ",
+    exeDirLabel: "実行ファイルディレクトリ",
+    webview2DirLabel: "WebView2 ディレクトリ",
+    cleanupHint: "不要な旧インストーラーと一時キャッシュを削除します（設定・進捗・ログイン状態には影響しません）",
     logRetention: 'ログファイルの保存期間',
     logRetentionHint: '毎日アイドル時に確認し、ディスク圧迫を防ぐ容量上限保護も常に有効です',
     keepAllLogs: 'すべて保持',
@@ -1531,7 +1624,7 @@ export default {
     openLogDir: 'ログフォルダを開く',
     exportLogs: 'ログをエクスポート',
     exportLogsHint:
-      '24.5 MB 以下の zip 1 つにまとめ、そのまま Issue に添付できます。最新の実行ログと失敗時のスクリーンショットを優先して保持し、古いファイルは同梱のリストに記載します',
+      'ログ ZIP（最大 24.5 MB）にはスクリーンショット、アカウント台帳、クラッシュダンプは含まれません。共有前に個人情報がないか確認してください。',
     exportingLogs: 'ログをエクスポート中...',
     logsExported: 'ログをエクスポートしました',
     exportLogsFailed: 'ログのエクスポートに失敗しました',
@@ -1583,7 +1676,7 @@ export default {
     context: '失敗前後のログ',
     moreLogs: '報告は {{report}} 件。ZIP に含まれる全 {{total}} 件を確認',
     diagnostics: '完全な診断ファイルを添付',
-    diagnosticsHint: '開発者から依頼された場合のみ選択してください。他のタスクのログ、設定、画像が含まれる場合があります。共有前に確認してください。',
+    diagnosticsHint: '依頼された場合のみ選択し、共有前に他のタスクのログを確認してください。',
     largeZip: '保存した ZIP は GitHub の 25 MB 制限を超えています。診断ファイルと画像を分けて添付してください。',
     diagnosticsFailed: '診断付き ZIP を保存できません。ログと保存先を確認するか、チェックを外して再試行してください。',
     addImage: '画像を追加',
@@ -1693,6 +1786,7 @@ export default {
     connect: '接続',
     invalidCode: 'コードが無効か期限切れです',
     unavailable: 'サービスに接続できません',
+    originForbidden: 'このホストまたは接続元は許可されていません。アドレスまたは「LAN アクセスを許可」の設定を確認してください。',
     allowLanAccessHint: '暗号化されない HTTP 通信です。信頼できるネットワーク専用です。',
     lanWarningTitle: 'HTTP での LAN アクセスを許可しますか？',
     lanWarning: '同じネットワーク上の第三者にペアリングコード、セッション、ゲーム画面を傍受され、MaaPetit を操作される恐れがあります。信頼できる家庭内ネットワークでのみ有効にし、インターネットに公開しないでください。',
@@ -1778,12 +1872,17 @@ export default {
 
   // ウェルカムダイアログ
   welcome: {
+    fromSettingsHint: "設定 · 「このアプリについて」から開きました",
     dismiss: '了解しました',
     viewAgain: 'ウェルカムメッセージを表示',
   },
 
   // 新規ユーザーガイド
   onboarding: {
+    sidebarTitle: "フローワークスペース",
+    sidebarMessage: "左サイドバー上部にメインの「フロー」画面、下部にプランナー・図鑑・コミュニティ・常駐アシスト・統計などのページがまとまっています。",
+    startTitle: "タスクを開始",
+    startMessage: "タスクとスケジュールを設定したら、右上の「開始」ボタンでキュー順に自動実行されます。実行中は下部のログドロワーが自動で開きます。",
     title: 'デバイスを接続',
     message:
       '右側の「接続設定」パネルでデバイスを選択し、リソースを読み込めば、タスクを実行する準備が整います。',
@@ -1876,7 +1975,8 @@ export default {
     noDownloadUrl:
       'ダウンロード URL がありません。CDK を入力するか、ネットワーク環境を確認してください',
     platformNoPackage: 'Linux 向けのインストール可能な更新パッケージはまだ公開されていません。ここでの「更新を確認」は上流のバージョン番号を比較するだけです。アップグレードは GitHub Releases の Linux tar.gz ビルドをご確認ください。',
-    platformNoPackageMacOS: 'macOS の「更新を確認」は上流バージョンの比較と通知のみを行います。アップグレードするには GitHub Releases から最新の macOS DMG をダウンロードし、アプリを終了してから MaaPetit.app を置き換えてください（ユーザーデータは保持されます）。',
+    platformNoPackageMacOS: 'タスクを停止してください。GitHub から新版を取得し、検証後に再起動します。',
+    macInstall: '今すぐ更新',
     githubToken: 'GitHub Token（任意）',
     githubTokenPlaceholder: 'ghp_... または github_pat_...',
     githubTokenHint:
@@ -1994,6 +2094,24 @@ export default {
 
   // スケジュール
   schedule: {
+    weekdaysMonToFri: "月〜金",
+    addPolicyBtn: "ルールを追加",
+    clickPolicyHint: "ルールをクリックして編集画面を開く",
+    editPolicyTitle: "スケジュールルールを編集",
+    addPolicyTitle: "スケジュールルールを追加",
+    dialogDesc: "現在のフロー「{{name}}」に適用 · スキップや失敗の記録は実行ログに自動保存されます",
+    deletePolicyBtn: "ルールを削除",
+    savePolicyBtn: "ルールを保存",
+    enablePolicy: "ルールを有効化",
+    multiTimesHint: "複数時刻に対応 ({{tz}})",
+    currentSummary: "現在の概要",
+    shortWeekday0: "日",
+    shortWeekday1: "月",
+    shortWeekday2: "火",
+    shortWeekday3: "水",
+    shortWeekday4: "木",
+    shortWeekday5: "金",
+    shortWeekday6: "土",
     title: 'スケジュール実行',
     button: 'スケジュール',
     addPolicy: 'スケジュールを追加',
@@ -2036,6 +2154,10 @@ export default {
 
   // コンテキストメニュー
   contextMenu: {
+    renameInstance: "名前を変更",
+    duplicateInstance: "フローを複製",
+    rename: "名前を変更",
+    doubleClick: "ダブルクリック",
     // タブのコンテキストメニュー
     newTab: '新しいタブ',
     duplicateTab: 'タブを複製',
@@ -2100,6 +2222,7 @@ export default {
 
   // 権限プロンプト
   permission: {
+    dialogDesc: "選択したコントローラーで画面取得およびキー・マウス入力を行うには管理者権限が必要です",
     title: '管理者権限が必要です',
     message:
       '現在のコントローラーは、対象ウィンドウを操作するために管理者権限が必要です。管理者として再起動してください。',
@@ -2117,6 +2240,9 @@ export default {
 
   // VC++ ランタイム
   vcredist: {
+    missingBadge: "ランタイム不足",
+    downloadingFile: "{{filename}} をダウンロード中",
+    downloadBlockedHint: "ダウンロードに失敗した場合は、下のボタンから再試行するか Microsoft 公式サイトから入手してください。",
     title: 'ランタイム不足またはバージョン不足',
     description: 'MaaFramework を正しく動作させるには、最新版の Microsoft Visual C++ ランタイムが必要です。',
     downloading: 'ランタイムをダウンロード中...',
@@ -2465,6 +2591,7 @@ export default {
 
   // 起動前チェック
   preflight: {
+    dialogDesc: "開始前に確認が必要な設定・環境項目が検出されました",
     title: '開始前の確認',
     onceHint: 'この案内は一度だけ表示され、「続行」を押すと次回以降は表示されません。',
     fixFirst: '先に修正する',
@@ -2599,7 +2726,7 @@ export default {
       capped: '上限を超えたため 99 株として記録しました。{{names}}',
       stock: '上記のつぼみや開花株を倉庫に用意してください。配置前にレイアウト全体の必要数を確認します。1色でも足りない場合は不足数をお知らせし、1株も配置しません。',
       sizeLimit: '現在の配置は {{rows}}×{{cols}} です。自動配置は最大 {{limit}}×{{limit}} まで対応しています。縦と横をそれぞれ {{limit}} マス以内にしてください。',
-      autoLocate: 'まず、ゲーム内で {{rows}}×{{cols}} の空き地を確保し、画面の中央に合わせてください。開始後はゲームを前面に戻し、マウスから手を離してください。アシスタントは真上からの視点と 10 層に調整し、マウスホイールで最大限までズームアウトします。配置前に四隅だけを確認します。緑枠のマスに配置し、赤枠のマスは飛ばして続行します。判別できない場合は停止します。配置済みの花はそのまま残ります。',
+      autoLocate: 'まず、ゲーム内で {{rows}}×{{cols}} の空き地を確保し、画面の中央に合わせてください。開始後はゲームを前面に戻し、マウスから手を離してください。アシスタントは 10 層に合わせ、マウスホイールで最大限までズームアウトしてから、マウスの右ボタンを押したまま下にドラッグして真上からの視点に切り替えます。配置前に四隅だけを確認します。緑枠のマスに配置し、赤枠のマスは飛ばして続行します。判別できない場合は停止します。配置済みの花はそのまま残ります。',
       desktop: 'Windows デスクトップ版と簡体字中国語のゲーム画面が必要です。',
       starting: '接続中です。ゲーム画面に戻ってください。',
       stop: '停止',
@@ -2667,8 +2794,9 @@ export default {
     spaceModeLabel: '空間モード',
     spaceUnbounded: '空間無制限（株数基準）',
     spaceCustom: '自由地形指定',
-    unboundedBanner: '無限草原基準 · 自動で最適・コンパクトに中央配置します。外枠の点線は 1 マス分の空き草地確保の目安です（壁／川に密着させないでください）',
+    unboundedBanner: '無限草原基準 · 自動で中央にまとめて配置します。外枠の点線は 1 マス分の空き草地確保の目安です（壁／川に密着させないでください）',
     toCustomEdit: '自由地形で微調整',
+    customSizeExceeded: '現在の配置は {{size}}×{{size}} を超えているため、自由地形にそのまま移せません。',
     boundaryLabel: '外枠境界',
     boundaryOpenGrass: '開放草原境界',
     boundaryWalled: '閉鎖壁境界',
@@ -2680,6 +2808,15 @@ export default {
     obstacleBadge: '障害物',
     clearObstacles: '障害物を消去',
     reSolveBtn: '制約で再計算',
+    optimizeLayout: '詳細な最適化',
+    optimizingLayout: '最適化中…',
+    cancelOptimization: '最適化を中止',
+    computingLayout: '簡易計算中…',
+    optimizationUnavailable: 'この環境ではバックグラウンドで最適化できないため、簡易計算の結果を使用します。',
+    autoBudgetTooSmall: '選択したレシピには親株が最低 {{count}} 株必要です。上限を上げるか、目標を減らしてください。',
+    optimizationKept: 'より良い配置が見つからなかったため、元の配置を維持しました。',
+    optimizationApplied: 'より良い配置を適用しました。',
+    optimizationTimeout: '最適化がタイムアウトしたため、元の配置を維持しました。',
     manualEditedBadge: '手動微調整済み',
     gardenSize: 'キャンバスサイズ',
     rowsN: '{{n}} 行',
@@ -2700,7 +2837,7 @@ export default {
     plantedAndSlots: '植栽数 / 有効空きマス',
     blockedCount: '遮断された株',
     compactSize: '占有範囲 {{rows}}×{{cols}}',
-    unusedFlowersHint: '現在 {{used}} 株を配置済み、残り {{unused}} 株は未配置です（これ以上置くと空きマスが塞がる、範囲外になる、または目標判定が増えません）。',
+    unusedFlowersHint: '現在の配置では {{used}} 株を使用し、残り {{unused}} 株は未配置です。',
     outcomesTitle: 'この配置で発生し得る交配結果分布',
     targetTag: '目標',
     byproductTag: '副産物',
@@ -2746,7 +2883,7 @@ export default {
     recommendedSplit: 'おすすめ配分：{{nameA}} {{countA}} 株 + {{nameB}} {{countB}} 株',
     recommendedSplitMulti: 'おすすめ配分：{{items}}',
     perTargetYieldTitle: '目標花色ごとの予想日産',
-    unlimitedCustomHint: '無制限モード：自由地形内の全有効マスを使って最大判定数の陣形を自動生成します。',
+    unlimitedCustomHint: '親株の数を制限せず、選択した目標に合わせて指定した地形内に配置します。',
     objectiveLabel: '計算優先度',
     objectiveJudgments: '目標判定数 最大化',
     objectiveExpected: '期待収穫量 最大化',
@@ -2781,6 +2918,14 @@ export default {
 
   // 作物・堆肥プランナーワークベンチ
   cropWorkbench: {
+    durationZero: "0 分",
+    durationHoursMinutes: "{{h}} 時間 {{m}} 分",
+    durationHours: "{{h}} 時間",
+    durationMinutes: "{{m}} 分",
+    rankNormal: "通常",
+    rankGood: "良",
+    rankPurple: "特優(紫)",
+    rankGold: "特等(金)",
     recommendationSafetyNote: '1 回の堆肥に入れられる素材は最大 50 個です。推奨配合には余裕分のスコアを加えており、表示閾値と推計には従来の段階ルールを使うため、実際のゲーム内出力をご確認ください。',
     inputCountBadge: '投入 {{count}} / {{max}} 個',
     inputLimitReached: '1 回の投入上限（最大 {{max}} 個）に達しました',
@@ -2892,6 +3037,13 @@ export default {
 
   // 料理レシピワークベンチ
   cookingWorkbench: {
+    customSlotTitle: "スロット食材選択（原価・コスパを即時計算）",
+    resetDishCustom: "既定に戻す",
+    customOnlyFilter: "カスタム済みのみ ({{count}})",
+    resetAllCustom: "すべてのカスタムをリセット ({{count}})",
+    resetAllCustomTitle: "すべてのカスタムスロットをリセット",
+    resetAllCustomMessage: "全 {{count}} 品のカスタム食材設定を消去して既定の最安基準に戻しますか？（現在の絞り込み範囲外の料理も含まれます）",
+    confirmReset: "リセットを確定",
     pantryExactOnly: "この食材が明示されたレシピのみ",
     customizedBadge: "カスタマイズ済み",
     ingredientCost: "材料費 {{price}} コイン",
@@ -2991,6 +3143,7 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "空のフローを新規作成",
       instances: 'インスタンス',
       planning: 'プランニング',
       communityAndTools: 'コミュニティ＆ツール',
@@ -3004,6 +3157,7 @@ export default {
       settings: '設定',
       expandSidebar: 'サイドバーを展開',
       collapseSidebar: 'サイドバーを折りたたむ',
+      sidebarLabel: 'ナビゲーション',
       newInstance: '新規フロー',
       running: '実行中',
     },
@@ -3182,6 +3336,8 @@ export default {
   },
 
   minimap: {
+    renderError: "ミニマップ描画エラー",
+    retryRender: "描画を再試行",
     toggleTitle: 'ミニマップ',
     open: 'ミニマップを表示（キャプチャ除外・クリック透過）',
     close: 'ミニマップを隠す（バックグラウンド測位は継続）',
@@ -3627,6 +3783,43 @@ export default {
         keptRadiant: '輝色 {{n}} 匹を保持（換金に含めない）',
         unpriced: '未識別/価格未登録の {{n}} 匹は含めていません',
       },
+      compare: {
+        title: 'セッション・バージョン比較',
+        subtitle: '単回自動釣りの記録とアプリバージョンごとに効率・釣果率・失敗率の変化を比較します',
+        tabLabel: '比較ビュー',
+        tabSessions: 'セッション比較',
+        tabVersions: 'バージョン比較',
+        modeFilterLabel: '釣りモードで比較を絞り込む',
+        allModes: 'すべて',
+        emptySessions: 'このモードで比較可能な単回釣り記録はまだありません',
+        emptyVersions: 'このモードでバージョン別に集計できる釣り記録はありません',
+        chartTitle: '直近 {{n}} 回の効率比較（匹/時）',
+        chartHint: '棒をクリックして比較対象 B に設定',
+        avgRateBadge: '加重平均 {{n}} 匹/時',
+        selectA: '基準セッション A を選択',
+        selectB: '比較セッション B を選択',
+        quickPrev: '最新 vs 前回',
+        quickBest: '最良と比較',
+        needTwoSessions: '自動釣りを 2 回以上完了すると、A vs B の詳細比較が利用できます',
+        versionSummary: 'バージョン変化：{{latest}} vs {{prev}}',
+        latestBadge: '最新',
+        bestBadge: '最高効率',
+        versionSample: '{{sessions}} 回 · {{catches}} 匹 · {{duration}}',
+        bestSessionRate: '単回最高効率',
+        singleVersionHint: '別バージョンに更新して釣りを完了すると、バージョン間の効率・失敗率比較が自動で表示されます',
+        legacyVersion: '旧記録（バージョン未記録）',
+        rateShort: '{{n}} 匹/時',
+        catchesShort: '{{n}} 匹',
+        sessionVersionTitle: 'アプリバージョン {{ver}} で記録',
+        metrics: {
+          cph: '釣り効率',
+          catchRatePct: '釣果率',
+          failRatePct: '失敗率',
+          revenuePerHour: '時給目安',
+          catches: '単回釣果',
+          durationMins: '所要時間',
+        },
+      },
       dashboard: {
         scope: {
           label: '集計期間',
@@ -3867,6 +4060,75 @@ export default {
       },
     },
   },
+  framework: {
+    downloadFullPackage: "フルパッケージをダウンロード",
+    loaded: "フレームワークを読み込みました",
+  },
+  confirm: {
+    closeTabTitle: "フローを閉じる",
+  },
+  fishingOverlay: {
+    headerHint: "ヘッダークリックで展開／折りたたみ、ドラッグで移動",
+    title: "釣果日報",
+    unitFish: "匹",
+    perHourShort: "/時",
+    tierGoldShort: "金",
+    tierPurpleShort: "紫",
+    tierNormalShort: "白",
+    radiantShort: "輝き",
+    statusLive: "自動実行中",
+    statusPreview: "プレビュー中",
+    statusConnected: "接続済み",
+    lockTooltipLocked: "全画面クリック透過をロック中（Alt を押しながらヘッダーにカーソルを合わせて解除）",
+    lockTooltipSmart: "スマート透過中（本体透過・クリックで全画面透過をロック）",
+    expandTooltip: "詳細を展開",
+    collapseTooltip: "コンパクト表示に折りたたむ",
+    kpiCatches: "実際の総釣果",
+    sessionsCount: "{{n}} 回",
+    kpiCasts: "キャスト回数",
+    unitCast: "回",
+    avgPerSession: "平均 {{n}} 回/回",
+    kpiEfficiency: "{{mode}}効率",
+    unitPerHour: "匹/時",
+    kpiCatchRate: "ヒット率",
+    escapedTimeouts: "逃げ {{escaped}} · タイムアウト {{timeouts}}",
+    kpiRevenue: "推定収益",
+    currency: "コイン",
+    avgPerFish: "平均 {{n}}/匹",
+    pendingStats: "集計待ち",
+    actualBadge: "実績",
+    prevHourLabel: "前の 1 時間 {{range}}",
+    noRecord: "記録なし",
+    prevHourMeta: "{{catches}} 匹 · 有効 {{mins}} 分 · 1 時間換算",
+    prevHourEmpty: "前の 1 時間は釣果記録がありません",
+    estimateBadge: "推定",
+    curHourLabel: "現在の 1 時間 {{range}}",
+    curHourMeta: "{{catches}} 匹 · 約 {{mins}} 分 · 現時刻サンプル",
+    curHourEmpty: "この 1 時間はまだ釣果がありません",
+    hourlyTitle: "6 時以降の毎時実績 · 匹数 · 匹/時",
+    hourlySince: "{{hour}} 以降 · ",
+    hourlyHours: "{{n}} 時間",
+    rarityLabel: "レア度",
+    goldLabel: "金",
+    purpleLabel: "紫",
+    radiantLabel: "輝き",
+    normalLabel: "通常",
+    todaySpecies: "本日の魚種 {{species}} 種 · {{catches}} 匹",
+    revenueFormula: "収益 = 図鑑最高売価 × 0.8 で推定",
+    emptyToday: "本日の釣果記録はまだありません。釣りを開始するとリアルタイムで更新されます",
+    moreSpeciesHint: "残り {{n}} 種はメイン画面の釣果統計で確認できます",
+    latestBadge: "最新",
+    castNo: "· 第 {{n}} 投",
+    lockedAltHint: "透過ロック中 (Alt で解除)",
+    sinceSixAm: "06:00 以降",
+    minUnit: "{{n}}分",
+    secUnit: "{{n}}秒",
+    modeCoastal: "海岸",
+    modeBazaar: "市場",
+    modeInland: "池",
+    modeSpot: "定点",
+    modeAssist: "常駐",
+  },
   integrity: {
     badge: {
       unofficial: '非公式ビルド',
@@ -3915,7 +4177,11 @@ export default {
     fast: '高速',
     turbo: '最速',
     scopeLabel: '同期範囲',
-    sectionCreature: '生き物（水生 / 陸上 / 海岸）',
+    sectionCreature: '生き物',
+    skipUnchanged: '収集数が一致する生き物のタブをスキップ',
+    skipHint: '上記はローカルの進捗です。名前は照合しません。アカウント変更や手動編集後はオフにしてください。上書き時は無効です。',
+    partialHint: '生き物の一部のタブのみを選択した場合、記録は追加のみで削除されません。',
+    skippedAll: '選択した生き物の収集数が一致したため、スクロールを省略しました。',
     sectionPlant: '植物（作物 / 花）',
     sectionDishes: '料理',
     replace: '今回のスキャンに含まれないローカルチェックを上書き',
@@ -3928,6 +4194,17 @@ export default {
     retry: '前回の結果を再適用',
     retryTip: 'ゲームを再操作せず、前回のスキャンキャッシュを再照合して保存します',
     summaryTitle: '今回の照合結果',
+    rememberChoices: '今回の選択をこの端末に保存し、次回の差分同期で自動適用する',
+    memoryCount: '保存した修正：{{count}} 件（差分同期のみ）',
+    clearMemory: '修正履歴を消去',
+    memoryCleared: '修正履歴を消去しました。収集状況は変わりません。元の結果を再適用できます。',
+    recalled: '保存した修正を {{count}} 件適用しました。',
+    memoryFailed: '修正履歴を更新できませんでした。',
+    reviewTitle: '名前の確認（{{count}}）',
+    reviewApply: '適用して再照合（{{count}}）',
+    reviewFailedHint: 'スキャンが中断されました。選択した項目のみ追加し、進捗は上書きしません。上書きを解除するとキャッシュを再適用できます。',
+    reviewHint: '各行で候補を一つ選択します。不明な場合は空欄にしてください。上書き前に全体の件数を再確認します。',
+    blockedUnmatched: '未一致',
     unmatchedHint: '{{count}} 件の名前を自動照合できませんでした（スキップして残りを保存）：',
     confirmOverwrite: '上書き保存を確定',
     pendingTrigger: '上書き確認待ち',

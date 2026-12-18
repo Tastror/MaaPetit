@@ -38,22 +38,25 @@ class Grid:
         return float(np.hypot(*self.right))
 
 
-def _intersections(red):
+def _intersections(area):
+    # White lines brighten all channels. The weakest channel preserves their
+    # contrast on warm soil as well as grass and suppresses colored overlays.
+    b, g, r = cv2.split(area)[:3]
+    white = cv2.min(cv2.min(b, g), r)
     # Only coarse lines meet in a filled diamond. Thin half-grid lines lack this junction.
     y, x = np.abs(np.indices((15, 15)) - 7)
     cross = (((x+y <= 5) | (x <= 1) | (y <= 1)) * 255).astype(np.uint8)
-    score = cv2.matchTemplate(red, cross, cv2.TM_CCOEFF_NORMED)
+    score = cv2.matchTemplate(white, cross, cv2.TM_CCOEFF_NORMED)
     peaks = (score > .62) & (score == cv2.dilate(score, np.ones((13, 13), np.uint8)))
-    peaks &= red[7:-7, 7:-7] > 68
+    peaks &= white[7:-7, 7:-7] > 68
     row, col = np.nonzero(peaks)
-    windows = np.lib.stride_tricks.sliding_window_view(red, (9, 9))[row+3, col+3].astype(np.int16)
+    windows = np.lib.stride_tricks.sliding_window_view(white, (9, 9))[row+3, col+3].astype(np.int16)
     bright = windows > windows.min(axis=(1, 2), keepdims=True)+38
     filled = bright.sum(axis=(1, 2))
-    keep = filled >= 49
-    if keep.sum() < MIN_GRID_JUNCTIONS:
-        # At full zoom-out a 40 px tile has a smaller diamond. Its 5x5 core
-        # stays bright, unlike the hollow corners of a thin half-grid crossing.
-        keep |= (filled >= 32) & (bright[:, 2:7, 2:7].sum(axis=(1, 2)) >= 22)
+    # A boundary can brighten a whole row without defining a grid. Always
+    # include the smaller solid diamonds visible at full zoom-out.
+    core = bright[:, 2:7, 2:7].sum(axis=(1, 2))
+    keep = (filled >= 49) | ((filled >= 32) & (core >= 22))
     return np.column_stack((col, row))[keep] + 7
 
 
@@ -76,7 +79,7 @@ def grid_near(frame, cursor: Point, vertical_scale=1.0, horizontal_scale=1.0) ->
     area = frame[top:min(y+211, frame.shape[0]), left:x+211]
     if min(area.shape[:2]) < 50:
         return None
-    points = _intersections(area[:, :, 2]) + [left, top]
+    points = _intersections(area) + [left, top]
     if not MIN_GRID_JUNCTIONS <= len(points) <= 150:
         return None
     deltas = points[None, :, :] - points[:, None, :]
@@ -260,8 +263,8 @@ class FlowerVision:
 
     def button(self, frame, name: str) -> Point | None:
         # The construction HUD follows the screen edges, independently of map scale.
-        if name in ("brush", "moon"):
-            # The two unselected toolbar icons are full color and change slots on selection.
+        if name in ("brush", "moon", "items"):
+            # Toolbar icons are full color and change slots when the category or tool changes.
             return self._match(frame[:110, :275], name)
         x1, y1, x2, y2 = {
             "plant": (410, 472, 1100, 590), "flower": (25, 536, 495, 610),
@@ -327,18 +330,47 @@ class FlowerVision:
         bars = [(x, x+w) for x, _, w, h in _rects(mask) if w > 60 and 5 <= h <= 15]
         return max(bars, key=lambda bar: bar[1]-bar[0], default=None)
 
-    def card_boxes(self, frame) -> list[tuple[int, int, int, int]]:
+    def card_shift(self, before, after, direction: int, advance: int, thumb_width: int) -> int | None:
+        """Measure the displacement of an identified stack shared by the two pages."""
+        # The thumb spans the visible fraction of the inventory. Its track has
+        # a 35 px inset on each side. Allow less than half a card for rounding.
+        expected = advance * (1280 - 70*self.sx) / thumb_width
+        edge = sorted(self.card_boxes(before), reverse=direction > 0)
+        current = self.card_boxes(after)
+        for source in edge[:3]:
+            center = source[0] + source[2]//2
+            for target in current:
+                shift = (center - (target[0] + target[2]//2))*direction
+                if abs(shift-expected) >= source[2]/2:
+                    continue
+                # Even different buds can have nearly identical silhouettes.
+                # The atlas index identifies both flower color and growth stage.
+                icon = self._identify(self._card_tile(before, source))
+                if icon is not None and icon == self._identify(self._card_tile(after, target)):
+                    return shift
+        return None
+
+    def card_boxes(self, frame, *, highlighted=False) -> list[tuple[int, int, int, int]]:
         """Full cards only, including flowers whose name or count is unreadable."""
-        mask = _mask(frame[594:], (64, 73, 80), (86, 94, 102))
+        bounds = ((84, 95, 99), (105, 118, 129)) if highlighted else ((64, 73, 80), (86, 94, 102))
+        mask = _mask(frame[594:], *bounds)
+        # A thin horizontal toolbar edge can join adjacent cards after resizing.
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 1), np.uint8))
         return [(x, y+594, w, h) for x, y, w, h in _rects(mask)
                 if 75*self.sx <= w <= 83*self.sx and 76*self.sy <= h <= 84*self.sy]
 
+    @staticmethod
+    def _card_tile(frame, box):
+        x, y, w, h = box
+        return cv2.resize(frame[y:y+h, x:x+w], (80, 80), interpolation=cv2.INTER_LINEAR)
+
     def stacks(self, frame) -> list[Stack]:
         result = []
-        for x, y, w, h in self.card_boxes(frame):
-            tile = cv2.resize(frame[y:y+h, x:x+w], (80, 80), interpolation=cv2.INTER_LINEAR)
+        for box in self.card_boxes(frame):
+            tile = self._card_tile(frame, box)
             match = self._identify(tile)
             if match is not None:
+                x, y, w, h = box
                 result.append(Stack(self.names[match//2], match % 2 == 0,
                                     self._count(tile), (x+w//2, y+h//2)))
         return result

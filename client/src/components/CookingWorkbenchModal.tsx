@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
-import { MobileNavTrigger } from './shell/MobileNavTrigger';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
@@ -646,7 +645,6 @@ export function CookingWorkbenchModal({
         <>
           <header className="mp-page-header">
             <div className="mp-page-header-left">
-              <MobileNavTrigger />
               {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
               <div role="tablist" aria-label={t('cookingWorkbench.title')} className="mp-rail min-w-0">
                 <div className="mp-rail-scroll">
@@ -857,7 +855,7 @@ export function CookingWorkbenchModal({
                       onClick={() => setCustomOnly((prev) => !prev)}
                       className={clsx('mp-dex-chip', customOnly && 'active')}
                     >
-                      仅看已自定义 ({customDishIds.size})
+                      {t('cookingWorkbench.customOnlyFilter', { count: customDishIds.size })}
                     </button>
                   )}
 
@@ -885,7 +883,7 @@ export function CookingWorkbenchModal({
                         className="mp-btn mp-btn-sm mp-btn-ghost"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span>重置全部自定义 ({customDishIds.size})</span>
+                        <span>{t('cookingWorkbench.resetAllCustom', { count: customDishIds.size })}</span>
                       </button>
                     )}
                     <div className="hidden md:block">
@@ -1614,9 +1612,9 @@ export function CookingWorkbenchModal({
       )}
       <ConfirmDialog
         open={showResetAllConfirm}
-        title="重置全部自定义槽位"
-        message={`确定要清除全部 ${customDishIds.size} 道菜品的自定义选材吗？清除后将恢复默认最低价口径（包含当前筛选范围外的菜品）。`}
-        confirmText="确认重置"
+        title={t('cookingWorkbench.resetAllCustomTitle')}
+        message={t('cookingWorkbench.resetAllCustomMessage', { count: customDishIds.size })}
+        confirmText={t('cookingWorkbench.confirmReset')}
         cancelText={t('common.cancel')}
         destructive
         onConfirm={() => {

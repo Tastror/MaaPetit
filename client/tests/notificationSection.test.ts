@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { inspectChannel } from '@/notifications/channel';
 import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
+import { NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
@@ -73,6 +74,10 @@ vi.mock('@/stores/appStore', async () => {
     }),
   };
 });
+
+vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
+  useNotificationHistory: () => ({ status: 'legacy' }),
+}));
 
 function fishingToggle(markup: string): string | undefined {
   return markup.match(
@@ -271,4 +276,39 @@ it('formats QQ Markdown previews with escaped titles and bodies', () => {
     const example = reportPreview('zh-CN', 'detailed', true, event);
     expect(reportMarkdownPreview(example)).toMatch(/\nMaaPetit敬上$/);
   }
+});
+
+it('renders the current history, including empty, pending and omitted states', () => {
+  const empty = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: { automatic: [], tests: [] } }));
+  expect(empty).toContain('notification.historyEmpty');
+  const entry = { requestId: 'auto', source: 'completed' as const, runId: null, startedAt: 1,
+    finishedAt: null, channels: [
+      { type: 'customWebhook' as const, id: 'abcdefgh' },
+      { type: 'qqBot' as const, id: 'qqsample' },
+      { type: 'clawbotLive' as const, id: 'wxsample' },
+      { type: 'other' as const, id: 'fallback' },
+    ], omittedChannels: 3 };
+  const html = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: {
+    automatic: [entry], tests: [{ ...entry, requestId: 'test', source: 'test' }],
+  } }));
+  expect(html).toContain('notification.historyAutomatic');
+  expect(html).toContain('notification.lastSendTest');
+  expect(html).toContain('notification.historyPending');
+  expect(html).toContain('notification.historyOmittedChannels');
+  expect(html).toContain('notification.channelCustomWebhook abcdefgh');
+  expect(html).toContain('notification.channelQqBot qqsample');
+  expect(html).toContain('notification.channelWeixin wxsample');
+  expect(html).toContain('notification.historyOtherChannel fallback');
+});
+
+it('renders Bot query and remote start/stop switches off by default with control gated on queries', () => {
+  const html = renderToStaticMarkup(createElement(NotificationSection));
+  const querySwitch = html.match(/<button[^>]*aria-label="notification\.botCommands"[^>]*>/)?.[0];
+  const controlSwitch = html.match(/<button[^>]*aria-label="notification\.botControl"[^>]*>/)?.[0];
+  expect(querySwitch).toBeTruthy();
+  expect(querySwitch).toContain('aria-checked="false"');
+  expect(querySwitch).not.toContain('disabled=""');
+  expect(controlSwitch).toBeTruthy();
+  expect(controlSwitch).toContain('aria-checked="false"');
+  expect(controlSwitch).toContain('disabled=""');
 });

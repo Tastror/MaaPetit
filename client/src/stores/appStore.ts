@@ -57,6 +57,7 @@ import {
   DEFAULT_MAX_LOGS_PER_INSTANCE,
   DEFAULT_PIN_CLICK_THROUGH_OPACITY,
   defaultAddTaskPanelHeight,
+  defaultAggregatorSource,
   defaultDebugOverlaySettings,
   defaultExternalNotificationSettings,
   defaultFishingOverlaySettings,
@@ -66,6 +67,7 @@ import {
   normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
+  normalizeAggregatorSource,
 } from '@/types/config';
 import type {
   ActionConfig,
@@ -175,6 +177,8 @@ export function normalizeFishingOverlaySettings(
     ? (raw.position as FishingOverlayPosition)
     : defaultPosition;
   const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
+  const placementMode: FishingOverlaySettings['placementMode'] =
+    raw.placementMode === 'desktop' ? 'desktop' : 'game';
   const rawOpacity = Number(raw.opacity);
   const opacity = Number.isFinite(rawOpacity)
     ? Math.max(45, Math.min(95, Math.round(rawOpacity)))
@@ -183,6 +187,14 @@ export function normalizeFishingOverlaySettings(
     typeof raw.customX === 'number' && Number.isFinite(raw.customX) ? Math.round(raw.customX) : undefined;
   const customY =
     typeof raw.customY === 'number' && Number.isFinite(raw.customY) ? Math.round(raw.customY) : undefined;
+  const desktopCustomX =
+    typeof raw.desktopCustomX === 'number' && Number.isFinite(raw.desktopCustomX)
+      ? Math.round(raw.desktopCustomX)
+      : undefined;
+  const desktopCustomY =
+    typeof raw.desktopCustomY === 'number' && Number.isFinite(raw.desktopCustomY)
+      ? Math.round(raw.desktopCustomY)
+      : undefined;
   const islandTheme = (VALID_ISLAND_THEMES as readonly string[]).includes(raw.islandTheme ?? '')
     ? (raw.islandTheme as FishingOverlaySettings['islandTheme'])
     : defaultFishingOverlaySettings.islandTheme;
@@ -199,9 +211,12 @@ export function normalizeFishingOverlaySettings(
   return {
     enabled: Boolean(raw.enabled),
     showMode,
+    placementMode,
     position,
     ...(customX !== undefined ? { customX } : {}),
     ...(customY !== undefined ? { customY } : {}),
+    ...(desktopCustomX !== undefined ? { desktopCustomX } : {}),
+    ...(desktopCustomY !== undefined ? { desktopCustomY } : {}),
     collapsed: Boolean(raw.collapsed),
     clickThroughLocked: Boolean(raw.clickThroughLocked),
     antiCapture: raw.antiCapture !== false,
@@ -601,6 +616,7 @@ export const useAppStore = create<AppState>()(
     backgroundOpacity: 50,
     confirmBeforeDelete: false,
     interfaceMotionEnabled: true,
+    aggregatorSource: defaultAggregatorSource,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
@@ -649,6 +665,7 @@ export const useAppStore = create<AppState>()(
     },
     setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
     setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
+    setAggregatorSource: (source) => set({ aggregatorSource: normalizeAggregatorSource(source) }),
     setMaxLogsPerInstance: (value) => {
       set({
         maxLogsPerInstance: Math.max(100, Math.min(10000, Math.floor(value))),
@@ -1812,6 +1829,7 @@ export const useAppStore = create<AppState>()(
         backgroundOpacity: effectiveBgOpacity,
         confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
         interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
+        aggregatorSource: normalizeAggregatorSource(config.settings.aggregatorSource),
         maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
         autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
         ...resolveLogRetentionPolicy(
@@ -2616,8 +2634,9 @@ export const useAppStore = create<AppState>()(
         fishingOverlay: normalizeFishingOverlaySettings({
           ...state.fishingOverlay,
           position: state.fishingOverlay.uiMode === 'dynamic-island' ? 'top-center' : 'top-right',
-          customX: undefined,
-          customY: undefined,
+          ...(state.fishingOverlay.placementMode === 'desktop'
+            ? { desktopCustomX: undefined, desktopCustomY: undefined }
+            : { customX: undefined, customY: undefined }),
         }),
         fishingOverlayPreviewResetNonce: state.fishingOverlayPreviewResetNonce + 1,
       })),
@@ -3098,6 +3117,7 @@ function generateConfig(): MxuConfig {
           backgroundOpacity: ba?.backgroundOpacity ?? state.backgroundOpacity,
           confirmBeforeDelete: state.confirmBeforeDelete,
           interfaceMotionEnabled: state.interfaceMotionEnabled,
+          aggregatorSource: state.aggregatorSource,
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
           logRetentionDays: state.logRetentionDays,
@@ -3387,6 +3407,7 @@ useAppStore.subscribe(
       }),
       confirmBeforeDelete: state.confirmBeforeDelete,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
+      aggregatorSource: state.aggregatorSource,
       maxLogsPerInstance: state.maxLogsPerInstance,
       autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
       logRetentionDays: state.logRetentionDays,
