@@ -1,16 +1,20 @@
 """Local Windows preview and bounded instant replay of the task controller cache."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, suppress
 import ctypes as ct
 from ctypes import wintypes as wt
 from datetime import datetime
+from functools import cache
 from itertools import chain
 import json
 import os
 from pathlib import Path
+from queue import Empty, Full, Queue
 import sqlite3
 import sys
+from threading import Lock
 from typing import BinaryIO
 
 import cv2
@@ -19,12 +23,21 @@ import numpy as np
 from maapetit.agent import video_annotations
 from maapetit.agent.diagnostics import diagnostic_image
 from maapetit.agent.game_view import parse_game_frame
+from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.paths import app_root
 
 FPS = 6
 SIZE = (960, 540)
 ICON_PATH = app_root() / "resource" / "task-video.ico"
+type PreviewEvent = tuple[int | None, Frame | None] | None
+_EVENT_LOCK = Lock()
+
+
+def _notify(event: str) -> None:
+    # The export and window threads share one line-oriented pipe.
+    with _EVENT_LOCK:
+        print(event, flush=True)
 
 
 def render(frame, step, elapsed, marks):
@@ -48,7 +61,8 @@ def render(frame, step, elapsed, marks):
 def new_buffer() -> sqlite3.Connection:
     # An unnamed SQLite database spills to a temporary file and reuses deleted
     # pages. No unbounded RAM queue and no persistent raw capture after exit.
-    db = sqlite3.connect("", isolation_level=None)
+    # The reader hands a sealed buffer to the exporter and never touches it again.
+    db = sqlite3.connect("", isolation_level=None, check_same_thread=False)
     db.execute("PRAGMA journal_mode=OFF")
     db.execute("CREATE TABLE frames (tick INTEGER PRIMARY KEY, meta TEXT, image BLOB)")
     return db
@@ -105,15 +119,36 @@ def export(db: sqlite3.Connection, folder: Path) -> None:
         notes.unlink(missing_ok=True)
 
 
+@cache
+def _user32():
+    user = ct.WinDLL("user32")
+    user.GetForegroundWindow.argtypes = ()
+    user.GetForegroundWindow.restype = wt.HWND
+    user.SetForegroundWindow.argtypes = (wt.HWND,)
+    user.SetForegroundWindow.restype = wt.BOOL
+    user.FindWindowW.argtypes = (wt.LPCWSTR, wt.LPCWSTR)
+    user.FindWindowW.restype = wt.HWND
+    user.GetSystemMetrics.argtypes = (ct.c_int,)
+    user.GetSystemMetrics.restype = ct.c_int
+    user.GetDpiForWindow.argtypes = (wt.HWND,)
+    user.GetDpiForWindow.restype = wt.UINT
+    user.GetSystemMetricsForDpi.argtypes = (ct.c_int, wt.UINT)
+    user.GetSystemMetricsForDpi.restype = ct.c_int
+    user.LoadImageW.restype = wt.HANDLE
+    user.LoadImageW.argtypes = (wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ct.c_int, ct.c_int, wt.UINT)
+    user.SendMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+    user.SendMessageW.restype = ct.c_ssize_t
+    user.DestroyIcon.argtypes = (wt.HICON,)
+    user.DestroyIcon.restype = wt.BOOL
+    return user
+
+
 def _set_preview_icons(hwnd: int) -> list[int]:
     """Set the caption and taskbar icons on the top-level HighGUI window."""
     if not hwnd or not ICON_PATH.is_file():
         return []
-    user = ct.WinDLL("user32")
-    user.LoadImageW.restype = wt.HANDLE
-    user.LoadImageW.argtypes = (wt.HINSTANCE, wt.LPCWSTR, wt.UINT, ct.c_int, ct.c_int, wt.UINT)
-    user.SendMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
-    dpi = user.GetDpiForWindow(wt.HWND(hwnd)) or 96
+    user = _user32()
+    dpi = user.GetDpiForWindow(hwnd) or 96
     icons: list[int] = []
     # Use the native small/large icon sizes at the window's current DPI.
     for kind, metric in ((0, 49), (1, 11)):  # ICON_SMALL/SM_CXSMICON, ICON_BIG/SM_CXICON
@@ -138,17 +173,25 @@ class Preview:
                 cv2.destroyWindow(self.title)
             self.visible = False
         for icon in self.icons:
-            ct.windll.user32.DestroyIcon(wt.HICON(icon))
+            _user32().DestroyIcon(icon)
         self.icons.clear()
+
+    def pump(self):
+        try:
+            cv2.waitKey(1)
+            if cv2.getWindowProperty(self.title, cv2.WND_PROP_VISIBLE) >= 1:
+                return
+        except cv2.error:
+            pass  # The native window may have been destroyed during waitKey.
+        self.close()
+        self.dismissed = True
 
     def show(self, image):
         if self.dismissed:
             return
         try:
             if not self.visible:
-                user = ct.windll.user32
-                user.GetForegroundWindow.restype = wt.HWND
-                user.FindWindowW.restype = wt.HWND
+                user = _user32()
                 before = user.GetForegroundWindow()
                 cv2.namedWindow(self.title, cv2.WINDOW_NORMAL)
                 self.visible = True
@@ -157,27 +200,43 @@ class Preview:
                 cv2.setWindowProperty(self.title, cv2.WND_PROP_TOPMOST, 1)
                 hwnd = user.FindWindowW(None, self.title)
                 if hwnd and before and user.GetForegroundWindow() == hwnd:
-                    user.SetForegroundWindow(wt.HWND(before))
+                    user.SetForegroundWindow(before)
                 if hwnd:
                     self.icons = _set_preview_icons(hwnd)
-            if cv2.getWindowProperty(self.title, cv2.WND_PROP_VISIBLE) < 1:
-                self.close()
-                self.dismissed = True
-                return
             cv2.imshow(self.title, image)
-            cv2.waitKey(1)
         except (OSError, cv2.error):
             self.close()
             self.dismissed = True
 
 
-def run(stream: BinaryIO, folder: Path) -> None:
-    preview = Preview()
-    preview_id = None
+def _save(db: sqlite3.Connection, folder: Path, clips: int) -> None:
+    with closing(db):
+        export(db, folder)
+    _notify(f"recording-saved:{clips}")
+
+
+def _read(stream: BinaryIO, folder: Path, frames: Queue[PreviewEvent], pool: ThreadPoolExecutor) -> None:
+    """Read complete packets off the UI thread. Only preview frames may be dropped."""
     db = None
+    saving = None
+    clips = 5
+    last_preview = None
     try:
         while header := stream.readline(1024):
             data = json.loads(header)
+            settings = data["settings"]
+            clips = settings["clips"]
+            if not settings["record"] and db is not None:
+                # Bound outstanding exports to one while leaving the window intact.
+                if saving is not None:
+                    saving.result()
+                saving = pool.submit(_save, db, folder, clips)
+                db = None
+            if not settings["preview"] and last_preview is not None:
+                frames.put((None, None))
+                last_preview = None
+            if "width" not in data:
+                continue  # A switch changed while the controller cache was empty.
             width, height = data["width"], data["height"]
             if not (0 < width <= 8192 and 0 < height <= 8192):
                 raise ValueError("Invalid frame dimensions")
@@ -185,7 +244,6 @@ def run(stream: BinaryIO, folder: Path) -> None:
             if len(pixels) != width * height * 3:
                 break
             frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 3)
-            settings = data["settings"]
             elapsed, step = data["elapsed"], data["step"]
             marks = video_annotations.snapshot()
             try:
@@ -193,26 +251,62 @@ def run(stream: BinaryIO, folder: Path) -> None:
             except NavigationError:
                 continue
             if settings["preview"]:
-                if preview_id != data.get("previewId", 0):
-                    preview_id = data.get("previewId", 0)
-                    preview.dismissed = False
-                if not preview.dismissed:
-                    preview.show(image)
-                    if preview.dismissed:
-                        print(f"preview-closed:{preview_id}", flush=True)
-            elif preview.visible or preview.dismissed:
-                preview.close()
-                preview.dismissed = False
+                preview_id = data.get("previewId", 0)
+                item = (preview_id, image)
+                if preview_id != last_preview:
+                    frames.put(item)  # Never displace an earlier close or reopen.
+                    last_preview = preview_id
+                else:
+                    try:
+                        frames.put_nowait(item)
+                    except Full:
+                        with suppress(Empty):
+                            frames.get_nowait()
+                        frames.put_nowait(item)
             if settings["record"]:
                 if db is None:
                     db = new_buffer()
                 meta = {"elapsed": round(elapsed, 3), "step": step, "marks": marks}
                 append(db, image, int(elapsed * FPS), settings["minutes"], meta)
     finally:
-        preview.close()
+        frames.put(None)
+        if saving is not None:
+            saving.result()
         if db is not None:
-            with closing(db):
-                export(db, folder)
+            _save(db, folder, clips)
+
+
+def run(stream: BinaryIO, folder: Path) -> None:
+    preview = Preview()
+    preview_id = None
+    frames: Queue[PreviewEvent] = Queue(maxsize=1)
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="task-video") as pool:
+        reader = pool.submit(_read, stream, folder, frames, pool)
+        try:
+            while True:
+                if preview.visible:
+                    preview.pump()
+                    if preview.dismissed:
+                        _notify(f"preview-closed:{preview_id}")
+                try:
+                    item = frames.get(timeout=0.02 if preview.visible else None)
+                except Empty:
+                    continue
+                if item is None:
+                    break
+                generation, image = item
+                if generation is None:
+                    preview.close()
+                if generation != preview_id:
+                    preview_id = generation
+                    preview.dismissed = False
+                if image is not None and not preview.dismissed:
+                    preview.show(image)
+                    if preview.dismissed:
+                        _notify(f"preview-closed:{preview_id}")
+        finally:
+            preview.close()
+        reader.result()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,6 @@ import { formatStorageBytes } from '@/utils/storagePolicy';
 import { detectPlatform, isTauri, openDirectory } from '@/utils/paths';
 
 type RecordingUsage = {
-  directory: string;
   movies: string[];
   bytes: number;
   freed: number;
@@ -164,7 +163,9 @@ function VideoControls() {
         disabled={!usage}
         className="mp-btn mp-btn-sm disabled:opacity-45 disabled:cursor-not-allowed"
         onClick={() => {
-          if (usage) void openDirectory(usage.directory).catch((error) => toast.error(String(error)));
+          void invoke<string>('task_recording_directory')
+            .then(openDirectory)
+            .catch((error) => toast.error(String(error)));
         }}
       >
         {t('debug.openVideos')}

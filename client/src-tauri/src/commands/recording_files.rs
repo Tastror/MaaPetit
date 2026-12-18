@@ -1,5 +1,8 @@
 //! Enumerate finished capture pairs. Names received from the UI are filters, never paths.
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 fn is_movie(name: &str) -> bool {
     let Some(stamp) = name
@@ -46,12 +49,17 @@ pub(crate) struct Catalog {
     pub freed: u64,
 }
 
-pub(crate) fn ensure_directory(app: &Path) -> io::Result<std::path::PathBuf> {
+pub(crate) fn directory(app: &Path, create: bool) -> io::Result<Option<PathBuf>> {
     let base = app.join("recordings");
     let folder = base.join("task-video");
     for path in [&base, &folder] {
-        fs::create_dir_all(path)?;
-        let meta = fs::symlink_metadata(path)?;
+        if create {
+            fs::create_dir_all(path)?;
+        }
+        let meta = match fs::symlink_metadata(path) {
+            Err(err) if !create && err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
         if !meta.is_dir() || is_link(&meta) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -59,15 +67,21 @@ pub(crate) fn ensure_directory(app: &Path) -> io::Result<std::path::PathBuf> {
             ));
         }
     }
-    Ok(folder)
+    Ok(Some(folder))
+}
+
+pub(crate) fn ensure_directory(app: &Path) -> io::Result<PathBuf> {
+    directory(app, true)?.ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
 pub(crate) fn catalog(app: &Path, clear: &[String]) -> io::Result<Catalog> {
-    let folder = ensure_directory(app)?;
     let mut result = Catalog {
         movies: vec![],
         bytes: 0,
         freed: 0,
+    };
+    let Some(folder) = directory(app, false)? else {
+        return Ok(result);
     };
     for entry in fs::read_dir(&folder)? {
         let entry = entry?;
@@ -117,8 +131,9 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("maapetit-replay-test-{}", std::process::id()));
         fs::create_dir(&root)?;
-        let folder = root.join("recordings/task-video");
         assert_eq!(catalog(&root, &[])?.bytes, 0);
+        assert!(!root.join("recordings").exists());
+        let folder = ensure_directory(&root)?;
         for name in [
             "settings.json",
             "keep.mp4",

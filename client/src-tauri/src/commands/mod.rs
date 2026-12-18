@@ -27,6 +27,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::set_redeem_code_status,
         task_video::task_video_settings,
         task_video::task_recordings,
+        task_video::task_recording_directory,
         core_bridge::get_fishing_stats,
         core_bridge::clear_fishing_stats,
         core_bridge::reset_flick_calibration,
