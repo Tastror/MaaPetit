@@ -23,6 +23,15 @@ _PULSE = struct.Struct("<d")
 _LIMIT = 24
 
 
+def select_channel(tag: str | None) -> None:
+    """Rebind the preview process when its window is reused by another run."""
+    _channel.cache_clear()
+    if tag:
+        os.environ["MAAPETIT_VIDEO_CHANNEL"] = tag
+    else:
+        os.environ.pop("MAAPETIT_VIDEO_CHANNEL", None)
+
+
 @lru_cache(maxsize=1)
 def _channel() -> mmap.mmap | None:
     tag = os.getenv("MAAPETIT_VIDEO_CHANNEL")

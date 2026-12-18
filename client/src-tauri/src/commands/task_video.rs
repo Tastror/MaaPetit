@@ -4,7 +4,6 @@ use maapetit_maa::MaaState;
 use maapetit_storage::{get_exe_directory, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     path::Path,
@@ -88,8 +87,26 @@ impl Encoder {
     }
 }
 
+#[derive(Debug)]
+struct Feed {
+    instance: Option<String>,
+    settings: VideoSettings,
+}
+
+impl Feed {
+    fn new(instance: Option<&str>, mut settings: VideoSettings) -> Self {
+        // Waiting for a task must never create a clip or alter saved preferences.
+        settings.record &= instance.is_some();
+        Self {
+            instance: instance.map(str::to_owned),
+            settings,
+        }
+    }
+}
+
 struct Worker {
-    sender: Option<mpsc::Sender<VideoSettings>>,
+    instance: Option<String>,
+    sender: Option<mpsc::Sender<Feed>>,
     encoder: Arc<Mutex<Encoder>>,
     thread: JoinHandle<()>,
 }
@@ -98,25 +115,51 @@ struct Worker {
 struct Sessions {
     dev_mode: bool,
     settings: VideoSettings,
-    workers: HashMap<String, Worker>,
+    workers: Vec<Worker>,
     stopping: bool,
 }
 
 impl Sessions {
     fn start(
         &mut self,
-        id: &str,
-        run: impl FnOnce(mpsc::Receiver<VideoSettings>, VideoSettings, &Mutex<Encoder>) + Send + 'static,
+        id: Option<&str>,
+        run: impl FnOnce(mpsc::Receiver<Feed>, Feed, &Mutex<Encoder>) + Send + 'static,
     ) -> io::Result<()> {
-        self.workers
-            .retain(|_, worker| !worker.thread.is_finished());
+        self.workers.retain(|worker| !worker.thread.is_finished());
         // Both the desktop and the Web API repeat task-started for an append.
-        if self.stopping || self.workers.get(id).is_some_and(|w| w.sender.is_some()) {
+        if self.stopping
+            || self
+                .workers
+                .iter()
+                .any(|w| w.sender.is_some() && (id.is_none() || w.instance.as_deref() == id))
+        {
             return Ok(());
         }
+        let previous = self
+            .workers
+            .iter()
+            .position(|w| w.instance.as_deref() == id)
+            .map(|i| self.workers.swap_remove(i));
+        // Hand the existing idle window to the first real run. Additional
+        // simultaneous instances still get independent workers and channels.
+        if let Some(idle) = self
+            .workers
+            .iter_mut()
+            .find(|w| w.instance.is_none() && w.sender.is_some())
+        {
+            if previous.is_none()
+                && idle
+                    .sender
+                    .as_ref()
+                    .is_some_and(|tx| tx.send(Feed::new(id, self.settings)).is_ok())
+            {
+                idle.instance = id.map(str::to_owned);
+                return Ok(());
+            }
+            idle.sender = None;
+        }
         let (tx, rx) = mpsc::channel();
-        let initial = self.settings;
-        let previous = self.workers.remove(id);
+        let initial = Feed::new(id, self.settings);
         // A real restart can arrive while the previous clip is still exporting.
         // Serialize those two runs off the event thread, sharing the shutdown handle.
         let encoder = previous
@@ -132,19 +175,32 @@ impl Sessions {
                 }
                 run(rx, initial, &slot);
             })?;
-        self.workers.insert(
-            id.into(),
-            Worker {
-                sender: Some(tx),
-                encoder,
-                thread,
-            },
-        );
+        self.workers.push(Worker {
+            instance: id.map(str::to_owned),
+            sender: Some(tx),
+            encoder,
+            thread,
+        });
         Ok(())
     }
 
     fn finish(&mut self, id: &str) {
-        if let Some(worker) = self.workers.get_mut(id) {
+        let last = self.settings.preview
+            && self.workers.iter().filter(|w| w.sender.is_some()).count() == 1;
+        if let Some(worker) = self
+            .workers
+            .iter_mut()
+            .find(|w| w.instance.as_deref() == Some(id))
+        {
+            if last
+                && worker
+                    .sender
+                    .as_ref()
+                    .is_some_and(|tx| tx.send(Feed::new(None, self.settings)).is_ok())
+            {
+                worker.instance = None;
+                return;
+            }
             // Keep tracking the child until export finishes, including during exit.
             worker.sender = None;
         }
@@ -152,9 +208,9 @@ impl Sessions {
 
     fn broadcast(&mut self, settings: VideoSettings) {
         self.settings = settings;
-        for worker in self.workers.values_mut() {
+        for worker in &mut self.workers {
             if let Some(tx) = &worker.sender {
-                let _ = tx.send(settings);
+                let _ = tx.send(Feed::new(worker.instance.as_deref(), settings));
             }
         }
     }
@@ -242,16 +298,37 @@ impl VideoHub {
             sessions.finish(instance);
             return;
         }
-        let id = instance.to_owned();
-        let state = Arc::downgrade(maa);
-        let handle = app.clone();
-        if let Err(err) = sessions.start(instance, move |rx, initial, slot| {
-            if let Err(err) = record(&handle, &state, &id, rx, initial, slot) {
-                log::warn!("Task video stopped: {err}");
-            }
-        }) {
+        if let Err(err) = Self::start_worker(&mut sessions, app, maa, Some(instance)) {
             log::warn!("Could not start task video worker: {err}");
         }
+    }
+
+    pub(crate) fn show_if_idle(&self, app: &AppHandle) -> Result<(), String> {
+        let mut sessions = self.0.lock().map_err(|err| err.to_string())?;
+        if cfg!(windows) && sessions.dev_mode && sessions.settings.preview {
+            let maa = app.state::<Arc<MaaState>>();
+            Self::start_worker(&mut sessions, app, maa.inner(), None)
+                .map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn start_worker(
+        sessions: &mut Sessions,
+        app: &AppHandle,
+        maa: &Arc<MaaState>,
+        instance: Option<&str>,
+    ) -> io::Result<()> {
+        let state = Arc::downgrade(maa);
+        let handle = app.clone();
+        sessions.start(instance, move |rx, mut feed, slot| {
+            if let Err(err) = record(&handle, &state, rx, &mut feed, slot) {
+                log::warn!("Task video stopped: {err}");
+                if feed.settings.preview {
+                    preview_closed(&handle, feed.settings.preview_id);
+                }
+            }
+        })
     }
 
     pub(crate) fn shutdown(&self) {
@@ -262,7 +339,7 @@ impl VideoHub {
         let workers = {
             let mut sessions = self.0.lock().unwrap_or_else(|e| e.into_inner());
             sessions.stopping = true;
-            for worker in sessions.workers.values_mut() {
+            for worker in &mut sessions.workers {
                 worker.sender = None;
             }
             std::mem::take(&mut sessions.workers)
@@ -271,12 +348,12 @@ impl VideoHub {
         // mutex, and the encoder may be blocking a pipe write or finalizing a clip.
         let wait = |timeout: Duration| {
             let until = Instant::now() + timeout;
-            while workers.values().any(|w| !w.thread.is_finished()) && Instant::now() < until {
+            while workers.iter().any(|w| !w.thread.is_finished()) && Instant::now() < until {
                 thread::sleep(Duration::from_millis(10));
             }
         };
         wait(grace);
-        for worker in workers.values().filter(|w| !w.thread.is_finished()) {
+        for worker in workers.iter().filter(|w| !w.thread.is_finished()) {
             worker
                 .encoder
                 .lock()
@@ -284,7 +361,7 @@ impl VideoHub {
                 .abort();
         }
         wait(Duration::from_millis(500));
-        for worker in workers.into_values() {
+        for worker in workers {
             if worker.thread.is_finished() {
                 let _ = worker.thread.join();
             } else {
@@ -296,6 +373,7 @@ impl VideoHub {
 
 #[tauri::command]
 pub fn task_video_settings(
+    app: AppHandle,
     hub: tauri::State<'_, VideoHub>,
     change: Option<VideoChange>,
     dev_mode: Option<bool>,
@@ -303,11 +381,16 @@ pub fn task_video_settings(
     if let Some(enabled) = dev_mode {
         hub.sync_dev_mode(enabled);
     }
-    hub.inner()
+    let settings = hub
+        .inner()
         .0
         .lock()
         .map_err(|err| err.to_string())?
-        .apply(change)
+        .apply(change)?;
+    if settings.preview {
+        hub.show_if_idle(&app)?;
+    }
+    Ok(settings)
 }
 
 #[derive(Serialize)]
@@ -343,7 +426,7 @@ fn preview_closed(handle: &AppHandle, id: u64) {
     let Ok(mut sessions) = hub.inner().0.lock() else {
         return;
     };
-    if !sessions.close_preview(id) {
+    if sessions.stopping || !sessions.close_preview(id) {
         return;
     }
     if let Err(err) = save_settings(sessions.settings) {
@@ -353,7 +436,7 @@ fn preview_closed(handle: &AppHandle, id: u64) {
     let _ = handle.emit("task-video-preview-closed", ());
 }
 
-fn spawn_encoder(app: &Path, instance: &str) -> io::Result<Child> {
+fn spawn_encoder(app: &Path, language: &str) -> io::Result<Child> {
     super::recording_files::ensure_directory(app)?;
     let python =
         maapetit_maa::resolve_agent_exec_path("./python/python.exe", &app.to_string_lossy());
@@ -368,7 +451,7 @@ fn spawn_encoder(app: &Path, instance: &str) -> io::Result<Child> {
         .current_dir(app)
         .env("MAAPETIT_ROOT", app)
         .env("PYTHONUTF8", "1")
-        .env("MAAPETIT_VIDEO_CHANNEL", MaaState::video_channel(instance))
+        .env("MAAPETIT_VIDEO_LANGUAGE", language)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -464,9 +547,8 @@ fn run_encoder(
 fn record(
     handle: &AppHandle,
     state: &std::sync::Weak<MaaState>,
-    id: &str,
-    rx: mpsc::Receiver<VideoSettings>,
-    mut opts: VideoSettings,
+    rx: mpsc::Receiver<Feed>,
+    feed: &mut Feed,
     slot: &Mutex<Encoder>,
 ) -> io::Result<()> {
     let app = get_exe_directory().map_err(io::Error::other)?;
@@ -474,20 +556,26 @@ fn record(
         // A previous run may have been exporting when this run started and stopped.
         match rx.try_recv() {
             Ok(next) => {
-                opts = next;
+                *feed = next;
                 continue;
             }
             Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
             Err(mpsc::TryRecvError::Empty) => {}
         }
-        if !(opts.preview || opts.record) {
+        if !(feed.settings.preview || feed.settings.record) {
             let Ok(next) = rx.recv() else { return Ok(()) };
-            opts = next;
+            *feed = next;
             continue;
         }
+        let config = handle
+            .state::<Arc<maapetit_config::AppConfigState>>()
+            .snapshot();
+        let language = config.value["settings"]["language"]
+            .as_str()
+            .unwrap_or("system");
         let resume = run_encoder(
             slot,
-            spawn_encoder(&app, id)?,
+            spawn_encoder(&app, language)?,
             |line| {
                 if let Some(id) = line
                     .strip_prefix("preview-closed:")
@@ -503,7 +591,7 @@ fn record(
                     }
                 }
             },
-            |pipe| stream(state, id, &rx, &mut opts, pipe),
+            |pipe| stream(state, &rx, feed, pipe, slot),
         )?;
         if !resume {
             return Ok(());
@@ -513,40 +601,68 @@ fn record(
 
 fn stream(
     state: &std::sync::Weak<MaaState>,
-    id: &str,
-    rx: &mpsc::Receiver<VideoSettings>,
-    opts: &mut VideoSettings,
+    rx: &mpsc::Receiver<Feed>,
+    feed: &mut Feed,
     mut pipe: impl Write,
+    slot: &Mutex<Encoder>,
 ) -> io::Result<bool> {
-    let start = Instant::now();
+    let mut start = Instant::now();
+    let mut reset = true;
     loop {
-        let now = Instant::now();
-        let Some(maa) = state.upgrade() else {
-            return Ok(false);
-        };
-        if let Some((width, height, index, bgr)) = maa.debug_video_frame(id) {
-            // Length-delimited BGR; never pass controller identifiers or raw task payloads.
-            let header = serde_json::json!({
-                "width":width,"height":height,"step":index+1,
-                "elapsed":now.duration_since(start).as_secs_f64(),"settings":opts,
-                "previewId":opts.preview_id,
-            });
-            writeln!(pipe, "{header}")?;
-            pipe.write_all(&bgr)?;
+        let mut control =
+            serde_json::json!({"settings":feed.settings,"previewId":feed.settings.preview_id});
+        if reset {
+            // The opaque channel name changes when the idle window adopts a run.
+            // Never send controller identifiers or raw task payloads to the child.
+            control["channel"] =
+                serde_json::json!(feed.instance.as_deref().map(MaaState::video_channel));
+            start = Instant::now();
         }
-        drop(maa);
-        match rx.recv_timeout(Duration::from_millis(167).saturating_sub(now.elapsed())) {
-            Ok(next) => {
-                *opts = next;
-                if !next.preview && !next.record {
-                    return Ok(true);
+        writeln!(pipe, "{control}")?;
+
+        let next = loop {
+            let timeout = if let Some(id) = feed.instance.as_deref() {
+                let now = Instant::now();
+                let Some(maa) = state.upgrade() else {
+                    return Ok(false);
+                };
+                if let Some((width, height, index, bgr)) = maa.debug_video_frame(id) {
+                    let header = serde_json::json!({
+                        "width":width,"height":height,"step":index+1,
+                        "elapsed":now.duration_since(start).as_secs_f64(),"settings":feed.settings,
+                        "previewId":feed.settings.preview_id,
+                    });
+                    writeln!(pipe, "{header}")?;
+                    pipe.write_all(&bgr)?;
                 }
-                // Controls must reach HighGUI and the recorder even with no cached frame.
-                let header = serde_json::json!({"settings":next,"previewId":next.preview_id});
-                writeln!(pipe, "{header}")?;
+                drop(maa);
+                Duration::from_millis(167).saturating_sub(now.elapsed())
+            } else {
+                // No controller access or image traffic while waiting for a run.
+                Duration::from_millis(500)
+            };
+            match rx.recv_timeout(timeout) {
+                Ok(next) => break next,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(false),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // With no frames, there is no next write to detect a broken pipe.
+                    let mut encoder = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(child) = encoder.child.as_mut() {
+                        if child.try_wait()?.is_none() {
+                            continue;
+                        }
+                    }
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "video process exited",
+                    ));
+                }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(false),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        };
+        reset = next.instance != feed.instance;
+        *feed = next;
+        if !feed.settings.preview && !feed.settings.record {
+            return Ok(true);
         }
     }
 }
@@ -560,9 +676,9 @@ mod tests {
     fn observe(sessions: &mut Sessions, id: &str) -> mpsc::Receiver<VideoSettings> {
         let (tx, rx) = mpsc::channel();
         sessions
-            .start(id, move |changes, _, _| {
+            .start(Some(id), move |changes, _, _| {
                 for change in changes {
-                    if tx.send(change).is_err() {
+                    if tx.send(change.settings).is_err() {
                         break;
                     }
                 }
@@ -631,7 +747,7 @@ mod tests {
         hub.0
             .lock()
             .unwrap()
-            .start("game", move |_, _, slot| {
+            .start(Some("game"), move |_, _, slot| {
                 let child = Command::new(std::env::current_exe().unwrap())
                     .args([TEST, "--nocapture"])
                     .env(STUB, "launcher")
@@ -670,24 +786,131 @@ mod tests {
     #[test]
     fn stopping_recording_keeps_preview_alive_even_without_a_frame() {
         let maa = Arc::new(MaaState::default());
-        let mut opts = VideoSettings {
+        let opts = VideoSettings {
             preview: true,
             record: true,
             ..Default::default()
         };
         let (tx, rx) = mpsc::channel();
-        tx.send(VideoSettings {
-            record: false,
-            ..opts
-        })
+        tx.send(Feed::new(
+            Some("empty"),
+            VideoSettings {
+                record: false,
+                ..opts
+            },
+        ))
         .unwrap();
         drop(tx);
         let mut out = Vec::new();
-        assert!(!stream(&Arc::downgrade(&maa), "empty", &rx, &mut opts, &mut out).unwrap());
-        let header: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        let mut feed = Feed::new(Some("empty"), opts);
+        assert!(!stream(
+            &Arc::downgrade(&maa),
+            &rx,
+            &mut feed,
+            &mut out,
+            &Mutex::default()
+        )
+        .unwrap());
+        let headers = serde_json::Deserializer::from_slice(&out)
+            .into_iter::<serde_json::Value>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers[0]["channel"], MaaState::video_channel("empty"));
+        let header = &headers[1];
         assert_eq!(header["settings"]["preview"], true);
         assert_eq!(header["settings"]["record"], false);
         assert!(header.get("width").is_none());
+    }
+
+    #[test]
+    fn missing_idle_process_is_detected_without_a_controller_or_settings_change() {
+        let (_tx, rx) = mpsc::channel();
+        let mut feed = Feed::new(
+            None,
+            VideoSettings {
+                preview: true,
+                record: true,
+                ..Default::default()
+            },
+        );
+        let mut bytes = Vec::new();
+        let err = stream(
+            &std::sync::Weak::new(),
+            &rx,
+            &mut feed,
+            &mut bytes,
+            &Mutex::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        let packet: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(packet["channel"].is_null());
+        assert_eq!(packet["settings"]["preview"], true);
+        assert_eq!(packet["settings"]["record"], false);
+        assert!(packet.get("width").is_none());
+    }
+
+    #[test]
+    fn idle_preview_reuses_one_window_and_records_only_during_a_run() {
+        let mut sessions = Sessions::default();
+        sessions.settings.preview = true;
+        sessions.settings.record = true;
+        let (tx, rx) = mpsc::channel();
+        sessions
+            .start(None, move |changes, first, _| {
+                tx.send(first).unwrap();
+                for next in changes {
+                    if tx.send(next).is_err() {
+                        break;
+                    }
+                }
+            })
+            .unwrap();
+        let first = rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(first.instance.is_none() && first.settings.preview && !first.settings.record);
+        for id in ["first", "second"] {
+            let other = observe(&mut sessions, id);
+            assert_eq!(other.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+            let running = rx.recv_timeout(TIMEOUT).unwrap();
+            assert_eq!(running.instance.as_deref(), Some(id));
+            assert!(running.settings.preview && running.settings.record);
+            sessions.finish(id);
+            sessions.finish(id);
+            let waiting = rx.recv_timeout(TIMEOUT).unwrap();
+            assert!(
+                waiting.instance.is_none() && waiting.settings.preview && !waiting.settings.record
+            );
+            assert_eq!(sessions.workers.len(), 1);
+        }
+        assert!(sessions.settings.record);
+        assert!(sessions.close_preview(0));
+        let off = rx.recv_timeout(TIMEOUT).unwrap();
+        assert!(!off.settings.preview && !off.settings.record);
+        assert!(sessions.settings.record);
+    }
+
+    #[test]
+    fn only_the_last_finished_instance_returns_to_idle() {
+        let mut sessions = Sessions::default();
+        sessions.settings.preview = true;
+        let first = observe(&mut sessions, "one");
+        let second = observe(&mut sessions, "two");
+        sessions.finish("one");
+        assert_eq!(
+            first.recv_timeout(TIMEOUT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        sessions.finish("two");
+        assert!(second.recv_timeout(TIMEOUT).unwrap().preview);
+        assert_eq!(
+            sessions
+                .workers
+                .iter()
+                .filter(|w| w.instance.is_none())
+                .count(),
+            1
+        );
     }
 
     #[test]

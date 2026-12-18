@@ -371,6 +371,12 @@ pub fn run() {
             ));
             app.manage(std::sync::OnceLock::from(clock));
             app.manage(maa_state);
+            if let Err(err) = app
+                .state::<commands::task_video::VideoHub>()
+                .show_if_idle(app.handle())
+            {
+                log::warn!("Could not open the task preview: {err}");
+            }
 
             // 启动时异步执行两段式完整性校验（先 Fast 秒出结果，再后台 Full 全量校验），不阻塞窗口创建
             let integrity_events = events.clone();
