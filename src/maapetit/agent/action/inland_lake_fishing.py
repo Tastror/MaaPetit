@@ -156,7 +156,11 @@ from maapetit.agent.navigation.controller import (
     is_win32_controller_info,
     relative_camera,
 )
-from maapetit.agent.navigation.inner_bank import InnerBankRoute
+from maapetit.agent.navigation.inner_bank import BankSightings, InnerBankRoute, match_moving_fish
+from maapetit.agent.navigation.inner_bank_cast import bank_targets
+from maapetit.agent.navigation.inner_bank_fishing import (
+    confirm_ring_school, eligible_shadows, paired_bank_scan, position_ring_cast, recent_sighting,
+)
 from maapetit.agent.navigation.line_contour import (
     LineContour2DPlan,
     plan_white_line_contour_2d,
@@ -2080,7 +2084,11 @@ class _ContinuousLinePatrol:
                 # Lost on a bend (overshot it): look round toward the bend. Lost on a straight: progressive sector
                 # sweep instead of alternating left-right head shaking.
                 hint = self.preferred_side_sign
-                if hint != 0:
+                if self.inner_bank is not None and last_pivot is not None and self.missing_ticks == 1:
+                    # The last standing turn may have swept past the island. Look back
+                    # partway before searching either side, without reversing the lap.
+                    peek_dx = max(-SEARCH_STEP_DX, min(SEARCH_STEP_DX, -round(last_pivot[0] / 2)))
+                elif hint != 0 and self.inner_bank is None:
                     peek_dx = hint * SEARCH_STEP_DX
                 else:
                     base_step = (
@@ -2090,6 +2098,8 @@ class _ContinuousLinePatrol:
                     )
                     idx = min(self._missing_search_step, len(_MISSING_SECTOR_SWEEP_STEPS) - 1)
                     peek_dx = _MISSING_SECTOR_SWEEP_STEPS[idx] * base_step
+                    if self.inner_bank is not None and self.inner_bank.inward > 0:
+                        peek_dx = -peek_dx
                     self._missing_search_step += 1
                 self._cam(runtime.controller, peek_dx, 0)
                 runtime.sleep(0.07)
@@ -2115,6 +2125,11 @@ class _ContinuousLinePatrol:
         if plan.reach_px >= 120.0:
             self.turnaround_streak = 0
         self._note_plan(plan)
+        if self.inner_bank is not None:
+            return self._step_inner_bank(
+                runtime, adapter, frame, plan, now=now, align_camera=align_camera,
+                has_fish_candidate=has_fish_candidate, enable_sprint=enable_sprint, tick_s=tick_s,
+            )
         if self.inner_bank is None:
             approach = self._approach_corner(runtime, adapter, frame, plan, now=now, align_camera=align_camera)
             if approach is not None:
@@ -2203,9 +2218,6 @@ class _ContinuousLinePatrol:
         else:
             need_pivot, yaw_dx = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg, scale=self._steer_scale())
             exit_deg = PIVOT_EXIT_DEG if self.cam_px_per_deg is None else PIVOT_EXIT_MEASURED_DEG
-            if self.inner_bank is not None and abs(plan.bearing_deg) > 34.0:
-                # Finish a sharp bend at rest instead of walking out onto the divider.
-                need_pivot, yaw_dx = True, self._finish_turn_dx(plan.bearing_deg)
             if not need_pivot and (self.pivoting or self.at_corner) and abs(plan.bearing_deg) > exit_deg:
                 # Finish the turn standing still instead of walking off diagonally at up to 58 deg; at a corner walked on
                 # to, turn there even when it is not quite that sharp.
@@ -2409,6 +2421,64 @@ class _ContinuousLinePatrol:
         approx_px = 52.0 if self.currently_sprinting else 30.0
         return ("moved", approx_px)
 
+    def _step_inner_bank(
+        self, runtime: Runtime, adapter: ForegroundInput, frame: Frame, plan: LineContour2DPlan,
+        *, now: float, align_camera: bool, has_fish_candidate: bool, enable_sprint: bool, tick_s: float,
+    ) -> tuple[Literal["moved", "pivoted", "corner_needs_camera"], float]:
+        """Re-evaluate each turn against the inner bank, without latching a painted-line pivot."""
+        pivot, yaw = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg, scale=self._steer_scale())
+        # On the inside of a bend, forward motion during the camera
+        # turn can put us on the divider. Finish the turn on the spot.
+        pivot = pivot or abs(plan.bearing_deg) > 34.0
+        if pivot:
+            self.missing_ticks = 0
+            self.stop_walk(adapter)
+            self.straight_ticks = 0
+            self.sync_sprint(runtime, adapter, frame, now, want=False)
+            self.last_bearing_deg = plan.bearing_deg
+            if not align_camera:
+                return ("corner_needs_camera", 0.0)
+            self._last_pivot = (int(yaw), float(plan.bearing_deg), float(plan.dist_to_line_px), True)
+            self._cam(runtime.controller, yaw, 0)
+            runtime.sleep(0.055)
+            return ("pivoted", 0.0)
+        self.missing_ticks = 0
+        self.last_bearing_deg = plan.bearing_deg
+        self.reset_line_search()
+        self.start_walk(adapter)
+        if (abs(plan.bearing_deg) <= 10.0 and abs(plan.preview_bearing_deg) <= 16.0
+                and plan.dist_to_line_px <= 75.0 and plan.reach_px >= 235.0):
+            self.straight_ticks += 1
+        else:
+            self.straight_ticks = 0
+        want = enable_sprint and should_white_line_sprint(
+            walking=self.walking, plan=plan, has_fish_candidate=has_fish_candidate,
+            turn_in_place=False, stall_ticks=0, currently_sprinting=self.currently_sprinting,
+            straight_ticks=self.straight_ticks,
+        )
+        self.sync_sprint(runtime, adapter, frame, now, want=want)
+        if yaw and align_camera:
+            self._cam(runtime.controller, yaw, 0)
+        bounded = has_fish_candidate and (
+            plan.reach_px < 175 or abs(plan.bearing_deg) > 28 or abs(plan.preview_bearing_deg) > 46
+        )
+        duration = 0.22 if bounded else (0.025 if has_fish_candidate else tick_s)
+        try:
+            adapter.wait(duration, restore=False)
+        finally:
+            if bounded:
+                self.stop_walk(adapter)
+        self.walk_seconds += duration
+        return ("moved", 52.0 if self.currently_sprinting else 30.0)
+
+    def walk_bank(self, adapter: ForegroundInput, keys: tuple[str, ...], duration: float) -> None:
+        self.straight_ticks = 0
+        try:
+            _hold_keys_pulse(adapter, keys, duration)
+        finally:
+            video_annotations.publish("path", ())
+        self.walk_seconds += duration
+
     def rejoin_bank(self, runtime: Runtime, adapter: ForegroundInput, frame: Frame, now: float) -> bool:
         """Take one bounded step toward the island, with the next frame deciding again."""
         bank = self.inner_bank
@@ -2505,6 +2575,8 @@ def _confirm_inland_fish(
     *,
     target_quality: str,
     skip_zones: list[SkipZone],
+    sightings: BankSightings | None = None,
+    bank_motion: tuple[Frame, int] | None = None,
     chain_frame_at: float | None = None,
     require_reach: bool = False,
     direct_cast: bool = False,
@@ -2558,6 +2630,13 @@ def _confirm_inland_fish(
         if detect_fish_with_water is not None and water_mask is not None
         else detect_fish(frame2)
     )
+    shift = (0.0, 0.0)
+    if bank_motion is not None:
+        shift = _measure_ground_shift_px(bank_motion[0], frame2)
+        if skip_zones and abs(shift[0]) <= 180 and -35 <= shift[1] * bank_motion[1] <= 255:
+            skip_zones[:] = shift_skip_zones(
+                skip_zones, shift_dx=shift[0], shift_dy=shift[1], now=task_time.monotonic(),
+            )
     fishes2 = filter_castable_inland_fishes(
         detected,
         target_quality=target_quality,
@@ -2576,6 +2655,15 @@ def _confirm_inland_fish(
         max_distance=FISH_CONFIRM_MATCH_PX,
         is_gold=candidate.is_gold,
     )
+    if bank_motion is not None:
+        compensated = match_moving_fish(candidate, fishes2, shift, bank_motion[1])
+        if matched is None or (compensated is not None and shift[1] * bank_motion[1] >= 35):
+            matched = compensated
+    if sightings is not None:
+        if matched is None:
+            sightings.missed(candidate, task_time.monotonic(), moving=bank_motion is not None and bank_motion[1] > 0)
+        else:
+            sightings.observe(fishes2, matched, task_time.monotonic())
     video_annotations.publish_fish(detected, matched, eligible=fishes2)
     if matched is None:
         return None
@@ -4331,7 +4419,34 @@ def _run_confirmed_school_session(
     last_standing_seg: InlandSegResult | None = None
     strict_water_scan = detect_patrol_fish_with_water or detect_fish_with_water
     at_shore_now = approach_res is not None and approach_res.hit_airwall
+    ring: InnerBankRoute | None = getattr(patrol, "inner_bank", None)
     while chained < MAX_CHAINED_SCHOOL_CATCHES:
+        if ring is not None:
+            approached = position_ring_cast(
+                runtime, lambda keys, duration: patrol.walk_bank(adapter, keys, duration),
+                cur_target, cur_frame, ring=ring, segment=segment_frame,
+                water=water_mask if cur_frame is initial_frame else None,
+                detect=detect_patrol_fish_with_water or detect_fish_with_water,
+                skip_zones=skip_zones, expired=lambda: stop_ctrl.timed_stop() is not None,
+                ground_shift=_measure_ground_shift_px,
+                swim=ring.swim if predictive_lead and cur_frame is initial_frame else None,
+            )
+            if approached is None or (
+                direct_cast and not within_pond_cast_reach(approached[0], capture_view_scale(runtime))
+            ):
+                if runtime.stopped:
+                    return ("stopped", next_skip_until)
+                if stop_ctrl.timed_stop() is not None:
+                    return ("stop", next_skip_until)
+                ring.advance_once = True
+                runtime.log("当前站位无法抛竿，沿内岸调整后复查鱼影。", detail=True)
+                return ("continue", next_skip_until)
+            cur_target, cur_frame, cur_water = approached
+            cur_water_frame = cur_frame if cur_water is not None else None
+            if aim_scan_factory is not None:
+                pair = ring.sightings.pair
+                partner = pair[1] if pair is not None and pair[0] is cur_target else None
+                aim_scan_factory = paired_bank_scan(aim_scan_factory, cur_frame, cur_target, partner)
         last_standing_frame = None
         last_standing_seg = None
         outcome = _fish_confirmed_target(
@@ -4453,6 +4568,7 @@ def _run_confirmed_school_session(
                                 detect_fish,
                                 target_quality=target_quality,
                                 skip_zones=skip_zones,
+                                sightings=ring.sightings if ring is not None else None,
                                 require_reach=direct_cast,
                                 direct_cast=direct_cast,
                                 segment_frame=segment_frame,
@@ -4481,6 +4597,8 @@ def _run_confirmed_school_session(
         chained += 1
         patrol.restore_pitch_quick(runtime, adapter)
         if stop_ctrl.check(counters.catches) is not None or stop_ctrl.timed_stop() is not None:
+            break
+        if ring is not None:
             break
         if chained >= MAX_CHAINED_SCHOOL_CATCHES:
             break
@@ -5746,8 +5864,12 @@ def _run_inland_session(
             can_scan_fish = now_t >= skip_fish_until and (bank_plan is None or bank_plan.found)
             with timed("patrol_scan"):
                 detected = detect_patrol_fish(frame, water_mask) if can_scan_fish else []
-                castable = (
-                    filter_castable_inland_fishes(
+                if not can_scan_fish:
+                    castable = []
+                elif bank is not None:
+                    castable = eligible_shadows(detected, target_quality, skip_zones, now_t)
+                else:
+                    castable = filter_castable_inland_fishes(
                         detected,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
@@ -5756,9 +5878,6 @@ def _run_inland_session(
                         water_mask=water_mask,
                         bank_aware=cast_strategy.key == "adaptive_flick",
                     )
-                    if can_scan_fish
-                    else []
-                )
 
             retry = counters.range_retry
             switching_from_retry_target: FishShadow | None = None
@@ -5793,27 +5912,58 @@ def _run_inland_session(
                         else:
                             castable = []
             approaching_fish = counters.range_retry is not None
+            bank_ready: list[FishShadow] = []
+            if bank is not None and can_scan_fish and water_mask is not None:
+                careful = bank.anticipate(detected, now_t)
+                if careful:
+                    patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                adjust = bank.advance_once
+                bank.advance_once = False
+                approaching_fish = approaching_fish or careful or adjust
+                if not adjust:
+                    bank_ready = bank_targets(castable, water_mask, side=bank.side, quality=target_quality)
+                    back = (recent_sighting(bank, water_mask, now_t, bank_ready)
+                            if counters.range_retry is None and not runtime.stopped else None)
+                    if back is not None:
+                        patrol.stop_walk(adapter)
+                        patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                        duration = min(0.55, back.length / 270 + 0.04)
+                        runtime.log(f"后方有鱼影，沿内岸回看 {duration:.2f} 秒后重新识别。", detail=True)
+                        bank.last_reverse = now_t
+                        video_annotations.publish("path", back.path)
+                        patrol.walk_bank(adapter, back.keys, duration)
+                        skip_zones[:] = shift_skip_zones(
+                            skip_zones, shift_dx=-back.dx, shift_dy=-back.dy, now=task_time.monotonic(),
+                        )
+                        continue
             plan: LineContour2DPlan | None = None
             if detected and not castable:
                 video_annotations.publish_fish(detected, eligible=())
             if castable:
-                ready_fishes, plan = _select_ready_inland_fishes(
-                    castable,
-                    frame=frame,
-                    seg_res=seg_res,
-                    water_mask=water_mask,
-                    approach_shore=approach_shore,
-                    bank_aware=cast_strategy.key == "adaptive_flick",
-                    direct_cast=cast_strategy.key == "predictive_flick",
-                    allow_corner_rescue=not patrol.legacy_white_line,
-                    plan_frame=plan_frame,
-                    view_scale=capture_view_scale(runtime),
-                )
+                if bank is not None:
+                    ready_fishes = bank_ready
+                else:
+                    ready_fishes, plan = _select_ready_inland_fishes(
+                        castable,
+                        frame=frame,
+                        seg_res=seg_res,
+                        water_mask=water_mask,
+                        approach_shore=approach_shore,
+                        bank_aware=cast_strategy.key == "adaptive_flick",
+                        direct_cast=cast_strategy.key == "predictive_flick",
+                        allow_corner_rescue=not patrol.legacy_white_line,
+                        plan_frame=plan_frame,
+                        view_scale=capture_view_scale(runtime),
+                    )
                 video_annotations.publish_fish(
                     detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
                 )
                 if ready_fishes:
                     best_fish = ready_fishes[0]
+                    braking = bank is not None and patrol.walking
+                    if bank is not None:
+                        bank.sightings.clear()
+                        bank.sightings.observe(detected, best_fish, task_time.monotonic(), target_quality)
                     video_annotations.publish("path", ())
                     was_walking = patrol.walking
                     patrol.stop_walk(adapter)
@@ -5833,23 +5983,37 @@ def _run_inland_session(
                         confirmed_water_ready = True
                         return seg
 
-                    confirm_with_water = approach_shore or bank is not None or use_pond_aim_scan
-                    with timed("confirm"):
-                        confirmed = _confirm_inland_fish(
-                            runtime,
-                            best_fish,
-                            detect_fish,
-                            target_quality=target_quality,
-                            skip_zones=skip_zones,
-                            require_reach=cast_strategy.key == "predictive_flick" and not approach_shore and not water_edge_patrol,
-                            direct_cast=cast_strategy.key == "predictive_flick",
-                            frame_at=patrol_frame_at,
-                            was_walking=was_walking,
-                            stopped_at=stopped_walk_at,
-                            segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
-                            detect_fish_with_water=detect_patrol_fish if confirm_with_water else None,
-                            bank_aware=cast_strategy.key == "adaptive_flick",
+                    if bank is not None:
+                        locked = confirm_ring_school(
+                            runtime, lambda keys, duration: patrol.walk_bank(adapter, keys, duration),
+                            bank, ready_fishes, moving=braking, initial_frame=frame, segment=segment_water_only,
+                            detect=detect_patrol_fish, quality=target_quality, skip_zones=skip_zones,
                         )
+                        if locked is None:
+                            skip_fish_until = (0.0 if bank.sightings.pending is not None
+                                               else task_time.monotonic() + 0.25)
+                            continue
+                        confirmed = locked[0], locked[1]
+                        confirmed_water = locked[2]
+                        confirmed_water_ready = True
+                    else:
+                        confirm_with_water = approach_shore or use_pond_aim_scan
+                        with timed("confirm"):
+                            confirmed = _confirm_inland_fish(
+                                runtime,
+                                best_fish,
+                                detect_fish,
+                                target_quality=target_quality,
+                                skip_zones=skip_zones,
+                                require_reach=cast_strategy.key == "predictive_flick" and not approach_shore and not water_edge_patrol,
+                                direct_cast=cast_strategy.key == "predictive_flick",
+                                frame_at=patrol_frame_at,
+                                was_walking=was_walking,
+                                stopped_at=stopped_walk_at,
+                                segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
+                                detect_fish_with_water=detect_patrol_fish if confirm_with_water else None,
+                                bank_aware=cast_strategy.key == "adaptive_flick",
+                            )
                     if runtime.stopped:
                         counters.stop_reason = "手动停止"
                         return InlandLakeFishingResult(
