@@ -117,7 +117,7 @@ def _bank_lane(water: Frame, side: str) -> _BankLane | None:
             return ()
         lengths = np.cumsum(np.hypot(*np.diff(pts, axis=0).T))
         end = min(len(pts)-1, int(lengths.searchsorted(100)) + 1)
-        return tuple(bank.screen_xy(p) for p in pts[list(range(0, end, 3)) + [end]])
+        return tuple(map(bank.screen_xy, pts[list(range(0, end, 3)) + [end]]))
 
     forward = arc(path)
     backward = arc(np.roll(path[::-1], 1, axis=0))

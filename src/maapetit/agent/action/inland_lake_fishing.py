@@ -4419,7 +4419,7 @@ def _run_confirmed_school_session(
     last_standing_seg: InlandSegResult | None = None
     strict_water_scan = detect_patrol_fish_with_water or detect_fish_with_water
     at_shore_now = approach_res is not None and approach_res.hit_airwall
-    ring: InnerBankRoute | None = getattr(patrol, "inner_bank", None)
+    ring: InnerBankRoute | None = patrol.inner_bank if hasattr(patrol, "inner_bank") else None
     while chained < MAX_CHAINED_SCHOOL_CATCHES:
         if ring is not None:
             approached = position_ring_cast(
@@ -5881,7 +5881,7 @@ def _run_inland_session(
 
             retry = counters.range_retry
             switching_from_retry_target: FishShadow | None = None
-            if retry is not None:
+            if isinstance(retry, RouteRecast):
                 if retry.expired(patrol.walk_seconds, now_t):
                     runtime.log(f"沿{route_label}未能靠近原鱼影，结束本次越界追踪。", detail=True)
                     skip_zones.append((retry.target.cx, retry.target.cy, now_t + SKIP_ZONE_OUT_OF_RANGE_TTL_S))
