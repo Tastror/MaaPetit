@@ -700,9 +700,9 @@ class Runtime:
         anchor: str = "auto",
         unfiltered: bool = False,
     ) -> list[OCRHit]:
-        image = self.capture() if frame is None else frame
+        source = self.capture() if frame is None else frame
         search = self._search_roi(roi, anchor)
-        image, ocr_roi, scale_back = _desquash_ocr_input(image, search, self.capture_horizontal_scale)
+        image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
         override = {
             "MaaPetit_Daily_OCR": {
                 "roi": ocr_roi,
@@ -719,6 +719,8 @@ class Runtime:
         hits = _extract_ocr_hits(detail, unfiltered=unfiltered)
         if scale_back != 1.0:
             hits = [OCRHit(h.text, _rescale_box(h.box, scale_back), h.score) for h in hits]
+        if hits:
+            video_annotations.publish_frame_boxes(source, (hit.box for hit in hits))
         return hits
 
     def find_text(
