@@ -24,6 +24,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.agent.img_types import Frame
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE
@@ -236,6 +238,9 @@ class CraftingVision:
         if dark_ratio is None:
             return None
         abs_x, abs_y = rx + lx, ry + ly
+        video_annotations.publish_frame_boxes(
+            frame, ((abs_x, abs_y, tw, th),), label=video_annotations.Label.CONFIRM, scores=(cc,),
+        )
         return CraftingHit(
             kind="confirm",
             click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
@@ -296,6 +301,10 @@ class CraftingVision:
             return None
 
         abs_cx, abs_cy = cx + clx, cy + cly
+        video_annotations.publish_frame_boxes(
+            frame, ((tx + tlx, ty + tly, ttw, tth), (abs_cx, abs_cy, ctw, cth)),
+            label=video_annotations.Label.COMPLETE, scores=(title_cc, cont_cc),
+        )
         return CraftingHit(
             kind="complete",
             click_point=(int(abs_cx + ctw // 2), int(abs_cy + cth // 2)),

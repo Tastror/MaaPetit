@@ -671,6 +671,10 @@ class CookingVision:
         # Click directly on `跳过` centered between `[Esc]` right edge and `⏭` left edge.
         click_x = (abs_ex + ew + abs_ix) // 2
         click_y = (abs_ey + eh // 2 + abs_iy + ih // 2) // 2
+        video_annotations.publish_frame_boxes(
+            frame, ((abs_ex, abs_ey, ew, eh), (abs_ix, abs_iy, iw, ih)),
+            label=video_annotations.Label.SKIP, scores=(min(esc_cc, esc_sq), ico_cc),
+        )
         return CookingHit(
             kind="skip",
             click_point=(int(click_x), int(click_y)),
@@ -757,10 +761,13 @@ class CookingVision:
             title = self._match_reward_title(crop, cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), pair)
             if title is not None:
                 ph, pw = pair.continue_gray.shape[:2]
+                video_annotations.publish_frame_boxes(
+                    frame, ((x + dx, y + dy, pw, ph),), label=video_annotations.Label.REWARD, scores=(score,),
+                )
                 return CookingHit("reward", (x + dx + pw // 2, y + dy + ph // 2), title, score)
         return None
 
-    @video_annotations.show_box
+    @video_annotations.show_button
     def detect_cook_button(self, frame: Frame) -> CookStartButton | None:
         """Detect bottom-right `开始烹饪` (normal or HQ-tinted) or disabled `食材不足` button."""
         if not self.menu_ready or frame.ndim != 3:
@@ -836,7 +843,7 @@ class CookingVision:
             kind="insufficient",
         )
 
-    @video_annotations.show_box
+    @video_annotations.show_plus
     def detect_quantity_plus_button(
         self,
         frame: Frame,
@@ -924,7 +931,7 @@ class CookingVision:
 
         return best[2] if best is not None else None
 
-    @video_annotations.show_box
+    @video_annotations.show_slider
     def detect_quantity_slider_knob(
         self,
         frame: Frame,
@@ -1032,6 +1039,9 @@ class CookingVision:
         )
         abs_x = rx + lx
         abs_y = ry + ly
+        video_annotations.publish_frame_boxes(
+            frame, ((abs_x, abs_y, tw, th),), label=video_annotations.Label.BUTTON, scores=(cc,),
+        )
         return CookingHit(
             kind="explore_menu",
             click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
@@ -1281,6 +1291,11 @@ class CookingVision:
         if not matched:
             return None
 
+        if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
+            video_annotations.publish_frame_boxes(
+                frame, ((cx + lx, cy + ly, hq_cancel_gray.shape[1], hq_cancel_gray.shape[0]),),
+                label=video_annotations.Label.WARNING, scores=(cancel_cc,),
+            )
         # Fallback points are calibrated 1280x720 panel coordinates; detected points are
         # already in the frame. Map only the fallbacks so every consumer gets frame-space
         # coordinates and `Runtime.click` stays correct.

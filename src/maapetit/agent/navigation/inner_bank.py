@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
 from maapetit.agent.img_types import Frame, U8Array
 from maapetit.agent.navigation.line_contour import LineContour2DPlan
 
@@ -122,11 +123,17 @@ def _follow(mask: U8Array, inward: int) -> LineContour2DPlan:
     # Reject a sharp turn out onto a spur. A lost bank is never a white-line endpoint.
     if angle * inward < -62 or abs(angle) > 141:
         return _LOST
+    lane = ()
+    if video_annotations.listening():
+        # Sample the very same arc as the two pursuit points, including its mirrored winding.
+        stop = min(360.0, float(lengths[-1]))
+        lane = tuple(sample(d) for d in range(0, int(stop), 16)) + (sample(stop),)
     return LineContour2DPlan(
         found=True, at_dead_end=False, bearing_deg=angle, preview_bearing_deg=bearing(far),
         seed_xy=(float((_X + inward * (path[0, 0] - _X)) * _SCALE), float(path[0, 1] * _SCALE)),
         target_xy=near, preview_xy=far, reach_px=float(lengths[-1]),
         dist_to_line_px=closest * _SCALE,
+        video_lane=lane,
     )
 
 

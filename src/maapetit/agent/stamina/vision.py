@@ -19,6 +19,8 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from maapetit.agent import video_annotations
+
 from maapetit.agent.game_view import horizontal_scale_of, hud_roi, panel_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
@@ -480,6 +482,10 @@ class FoodVision:
                 continue
             if float(np.percentile(patch, 96) - np.percentile(patch, 15)) < 65.0:
                 continue
+            if score > best:
+                video_annotations.publish_frame_boxes(
+                    frame, ((rx + lx, ry + ly, tw, th),), label=video_annotations.Label.LOW_STAMINA, scores=(score,),
+                )
             best = max(best, score)
         return best
 

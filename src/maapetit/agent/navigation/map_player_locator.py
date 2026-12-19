@@ -1195,14 +1195,18 @@ def locate_map_player(
     if hs < 0.999:
         detections = [_squash_detection(det, hs) for det in detections]
     primary = _select_primary(detections, target_name)
-    if (orig_w, orig_h) == (1280, 720):
-        video_annotations.publish("boxes", (
-            box for det in detections for box in (
-                det.nameplate_bbox,
-                det.orange_arrow.bbox if det.orange_arrow else None,
-                det.white_arrow.bbox if det.white_arrow else None,
-            ) if box is not None
-        ))
+    if (orig_w, orig_h) == (1280, 720) and video_annotations.listening():
+        boxes, details = [], []
+        for det in detections:
+            if det.nameplate_bbox is not None:
+                boxes.append(det.nameplate_bbox)
+                label = video_annotations.Label.TARGET if det is primary else video_annotations.Label.MAP
+                details.append((label, det.confidence * 1000))
+            for arrow in (det.orange_arrow, det.white_arrow):
+                if arrow is not None:
+                    boxes.append(arrow.bbox)
+                    details.append((video_annotations.Label.ARROW, arrow.confidence * 1000))
+        video_annotations.publish("boxes", boxes, details=details)
     state = primary.state if primary is not None else MapPlayerLocateState.NOT_FOUND
     return MapPlayerLocateFrameResult(
         state=state,

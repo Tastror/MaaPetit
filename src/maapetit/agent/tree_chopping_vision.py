@@ -1884,7 +1884,9 @@ def observe_forward_view(
                 x1=x1,
             )
         )
-    video_annotations.publish_frame_boxes(frame, tile_boxes)
+    video_annotations.publish_frame_boxes(
+        frame, tile_boxes, label=video_annotations.Label.TILE, scores=(t.area_px for t in tiles),
+    )
     tiles.sort(key=lambda t: abs(t.dy))
 
     # 4. Road within about one row of the feet further out than the neighbor cells (hidden-corner evidence).

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import heapq
 import math
 
@@ -120,6 +120,7 @@ class LineContour2DPlan:
     staircase_like: bool = False
     line_heading_deg: float | None = None
     signed_lateral_px: float = 0.0
+    video_lane: tuple[tuple[float, float], ...] = field(default=(), compare=False, repr=False)
 
 
 def _mask_hud_and_player(mask: Frame) -> Frame:

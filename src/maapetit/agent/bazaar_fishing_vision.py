@@ -269,7 +269,7 @@ def analyze_bazaar_bridge(
     )
 
 
-@video_annotations.show_boxes
+@video_annotations.show_fish
 def detect_bazaar_canal_fish(
     bgr: Frame,
     *,

@@ -1772,7 +1772,7 @@ class FishingVision:
                 )
         return best
 
-    @video_annotations.show_box
+    @video_annotations.show_hook
     @timed_fn("recognition")
     def detect_bite(self, frame: Frame) -> BiteHit | None:
         """Multi-scale shape + color match for the golden hook bite icon.
@@ -2698,6 +2698,13 @@ def run_reel_loop(
         final_outcome: str | None = None,
         force: bool = False,
     ) -> None:
+        if red_seg is not None:
+            x1, y1, x2, y2 = red_seg
+            video_annotations.publish_focus(video_annotations.Focus.DANGER, (x1, y1), (x2, y2))
+        elif line_state == "done":
+            video_annotations.publish("focus", ())
+        else:
+            video_annotations.publish("focus", ((video_annotations.Focus.REEL, 0),))
         if not debug_hud.is_active():
             return
         elapsed_now = max(0.0, now_fn() - reel_start)

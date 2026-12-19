@@ -28,6 +28,7 @@ from maapetit.agent.game_keys import key_label
 from maapetit.agent.game_view import parse_game_frame
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.models import NavigationError
+from maapetit.agent.video_annotations import Focus, Input, Label
 from maapetit.agent.video_caption import CaptionPin, api, canvas
 from maapetit.paths import app_root
 
@@ -51,25 +52,193 @@ def _notify(event: str) -> None:
         print(event, flush=True)
 
 
+_GREEN = (80, 247, 103)
+_AMBER = (40, 178, 255)
+_CYAN = (255, 223, 71)
+_INK = (23, 31, 18)
+_FONT = cv2.FONT_HERSHEY_SIMPLEX
+
+
+def _arrow(image, start, end, color):
+    for stroke, width in ((_INK, 10), (color, 5)):
+        cv2.arrowedLine(image, start, end, stroke, width, cv2.LINE_AA, tipLength=0.19)
+    cv2.circle(image, start, 6, (255, 255, 255), -1, cv2.LINE_AA)
+
+
+def _draw_guidance(image, marks):
+    focus = marks.get("focus", [])
+    if focus and focus[0][0] == Focus.REEL:
+        return "REEL"
+    if len(focus) >= 2:
+        (kind, value), point = focus[:2]
+        target = focus[2] if len(focus) > 2 else None
+        if kind == Focus.APPROACH and target:
+            _arrow(image, point, target, _CYAN)
+            return f"APPROACH   {value} ms"
+        if kind == Focus.DANGER and target:
+            for end in (point, target):
+                cv2.circle(image, end, 12, (0, 210, 255), 3, cv2.LINE_AA)
+            return "REEL   red line"
+        color = {Focus.RED: (84, 88, 255), Focus.HIT: _GREEN}.get(kind, _CYAN)
+        if target:
+            cv2.line(image, point, target, color, 2, cv2.LINE_AA)
+            cv2.circle(image, target, 8, color, 3, cv2.LINE_AA)
+        for stroke, width in ((_INK, 6), (color, 3)):
+            cv2.drawMarker(image, point, stroke, cv2.MARKER_CROSS, 30, width, cv2.LINE_AA)
+        if kind == Focus.FLOAT:
+            return "BITE   float"
+        status = {Focus.HIT: "hit", Focus.RED: "red"}.get(kind, "tracking")
+        return f"AIM   {status}" + (f"   {value / 1000:.3f}" if 0 <= value <= 1000 else "")
+
+    path = marks.get("path", [])
+    if len(path) >= 2:
+        lane = marks.get("lane") or path
+        if len(lane) > 1:
+            points = np.asarray(lane, dtype=np.int32)
+            for stroke, width in ((_INK, 9), (_GREEN, 5)):
+                cv2.polylines(image, [points], False, stroke, width, cv2.LINE_AA)
+        _arrow(image, path[0], path[1], (40, 204, 255))
+        return "ROUTE" if len(path) > 2 or "lane" in marks else "MOVE"
+    return ""
+
+
+def _label_origin(box, text, occupied):
+    """Keep labels on the game canvas, away from the footer and nearby labels."""
+    bx, by, bw, bh = box
+    (w, h), base = cv2.getTextSize(text, _FONT, 0.82, 2)
+    xs = tuple(dict.fromkeys(min(max(5, x), 1274 - w) for x in (bx, bx + bw - w, bx + (bw - w) // 2)))
+    above, below = by - base - 6, by + bh + 9 + h
+    for i in range(4):
+        for y in (above - i * (h + base + 8), below + i * (h + base + 8)):
+            if not h + 4 <= y <= 677 - base:
+                continue
+            for x in xs:
+                if all(
+                    x + w + 5 < left or x > right + 5 or y + base + 3 < top or y - h > bottom + 3
+                    for left, top, right, bottom in occupied
+                ):
+                    occupied.append((x, y - h, x + w, y + base))
+                    return x, y
+    return None
+
+
+def _draw_boxes(image, marks):
+    boxes, labels = marks.get("boxes", []), marks.get("labels", [])
+    items = []
+    for i, box in enumerate(boxes):
+        kind, score = labels[i] if i < len(labels) else (Label.MATCH, -1)
+        name = Label(kind).name.lower().replace("_", " ") if kind in Label else "match"
+        selected = kind in (
+            Label.SELECTED, Label.HOOK, Label.TARGET, Label.START, Label.START_HQ, Label.MARKED, Label.MARKED_WARNING,
+        )
+        color = _GREEN if selected else _AMBER
+        if kind == Label.FILTERED:
+            color = (194, 197, 201)
+        elif kind in (Label.DISABLED, Label.INSUFFICIENT, Label.SOLD_OUT, Label.UNDONATED, Label.LOW_STAMINA, Label.WARNING):
+            color = (97, 119, 255)
+        if kind == Label.INGREDIENT and score >= 0:
+            text = f"{name}  MAE {score / 1000:.2f}"
+        elif score >= 0 and kind in (Label.PLAYER, Label.TILE, Label.PLUS):
+            metric = {Label.PLAYER: "rank", Label.TILE: "area", Label.PLUS: "contrast"}[kind]
+            text = f"{name}  {metric} {score}"
+        else:
+            text = f"{score / 1000:.3f} {name}" if 0 <= score <= 1000 else name
+        if kind in (Label.SLOT, Label.MARKED, Label.UNDONATED, Label.MARKED_WARNING) and len(boxes) >= 8:
+            # A four-column inventory leaves no room between icons for long captions.
+            x, y, w, h = box
+            cv2.rectangle(image, (x, y), (x + w, y + h), color, 2)
+            if kind == Label.MARKED_WARNING:
+                cv2.circle(image, (x + w, y), 6, (97, 119, 255), -1, cv2.LINE_AA)
+            if 0 <= score <= 1000:
+                text = f"{score / 1000:.3f}"
+                width = cv2.getTextSize(text, _FONT, 0.54, 1)[0][0]
+                left = max(2, min(x + (w - width) // 2, 1278 - width))
+                bottom = min(677, y + h + 4)
+                cv2.rectangle(image, (left - 2, bottom - 14), (left + width + 2, bottom + 3), _INK, -1)
+                cv2.putText(image, text, (left, bottom), _FONT, 0.54, color, 1, cv2.LINE_AA)
+            continue
+        items.append((selected, box, color, text))
+    # Draw selected outlines last and place their labels first in crowded scenes.
+    items.sort(key=lambda item: item[0], reverse=True)
+    occupied = [
+        (x - 18, y - 18, x + 18, y + 18)
+        for x, y in (*marks.get("path", []), *marks.get("focus", [])[1:], *marks.get("click", []))
+    ]
+    for _, (x, y, w, h), color, _ in reversed(items):
+        cv2.rectangle(image, (x, y), (x + w, y + h), color, 4)
+        occupied.append((x, y, x + w, y + h))
+    for _, box, color, text in items:
+        if origin := _label_origin(box, text, occupied):
+            for stroke, width in ((_INK, 5), (color, 2)):
+                cv2.putText(image, text, origin, _FONT, 0.82, stroke, width, cv2.LINE_AA)
+
+
+def _draw_input(image, marks):
+    for x, y, w, h in marks.get("selection", []):
+        cv2.rectangle(image, (x - 3, y - 3), (x + w + 3, y + h + 3), _GREEN, 2)
+    events = marks.get("input", [])
+    if not events:
+        return ""
+    kind, code = events[0]
+    if kind in (Input.TAP, Input.MOUSE, Input.HOLD, Input.HOLD_MOUSE):
+        action = "Tap" if kind in (Input.TAP, Input.MOUSE) else "Hold"
+        key = key_label("mouse" if kind in (Input.MOUSE, Input.HOLD_MOUSE) else "key", code)
+        return f"{action}  {key}"
+    if kind == Input.SWIPE:
+        return f"Swipe  {code} ms"
+    if len(events) > 1:
+        x, y = events[1]
+        cv2.drawMarker(image, (x, y), _CYAN, cv2.MARKER_CROSS, 22, 2, cv2.LINE_AA)
+        if kind == Input.SCROLL:
+            return f"Scroll  {code:+d}"
+        return f"Move  {x},{y}"
+    return ""
+
+
 def render(frame, step, elapsed, marks):
     # Normalize first so the UID mask also covers letterboxed and pillarboxed frames.
     viewport, raw = parse_game_frame(frame)
     image, _ = diagnostic_image(viewport.normalize(raw))
-    for x, y, w, h in marks.get("boxes", []):
-        cv2.rectangle(image, (x, y), (x + w, y + h), (0, 165, 255), 3)
-    path = marks.get("path", [])
-    for start, end in zip(path, path[1:]):
-        cv2.arrowedLine(image, start, end, (255, 230, 10), 3, cv2.LINE_AA, tipLength=0.2)
+    kinds = {kind for kind, _ in marks.get("labels", [])}
+    stage = _draw_guidance(image, marks)
+    _draw_boxes(image, marks)
+    action = _draw_input(image, marks)
+    if Label.HOOK in kinds:
+        stage = "HOOK"
+    elif not stage and Label.SELECTED in kinds:
+        stage = "PATROL   target"
+    elif not stage and (Label.FISH in kinds or Label.FILTERED in kinds):
+        stage = "PATROL   scan"
+    elif not stage and kinds.intersection((Label.SLOT, Label.UNDONATED, Label.MARKED_WARNING)):
+        marked = sum(kind in (Label.MARKED, Label.MARKED_WARNING) for kind, _ in marks["labels"])
+        warnings = sum(kind in (Label.UNDONATED, Label.MARKED_WARNING) for kind, _ in marks["labels"])
+        stage = f"SHOP   {len(marks['boxes'])} slots   {marked} marked"
+        if warnings:
+            stage += f"   {warnings} warnings"
+    elif not stage and marks.get("boxes"):
+        kind = marks.get("labels", [(Label.MATCH, -1)])[0][0]
+        name = Label(kind).name.replace("_", " ") if kind in Label else "MATCH"
+        stage = f"{name}   {len(marks['boxes'])}"
     for point in marks.get("click", []):
         cv2.circle(image, point, 16, (80, 240, 255), 3, cv2.LINE_AA)
         cv2.drawMarker(image, point, (80, 240, 255))
+        action = f"Click  {point[0]},{point[1]}"
     cv2.rectangle(image, (0, 682), (1279, 719), (31, 22, 10), -1)
     label = f"PREVIEW     Task {step}     {int(elapsed // 60):02}:{int(elapsed % 60):02}"
     cv2.putText(image, label, (18, 709), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+    right = 1262
     if keys := marks.get("keys"):
         held = "Held  " + " + ".join(key_label("mouse" if kind else "key", code) for kind, code in keys)
         (width, _), _ = cv2.getTextSize(held, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
         cv2.putText(image, held, (1262 - width, 709), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (80, 240, 255), 2, cv2.LINE_AA)
+        right -= width + 26
+    if action:
+        width = cv2.getTextSize(action, _FONT, 0.8, 2)[0][0]
+        if right - width >= 465:
+            cv2.putText(image, action, (right - width, 709), _FONT, 0.8, (80, 240, 255), 2, cv2.LINE_AA)
+            right -= width + 26
+    if stage and 465 + cv2.getTextSize(stage, _FONT, 0.8, 2)[0][0] <= right:
+        cv2.putText(image, stage, (465, 709), _FONT, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
     return image
 
 

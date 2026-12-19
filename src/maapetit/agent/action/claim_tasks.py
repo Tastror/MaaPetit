@@ -154,7 +154,9 @@ def _match_template_center(
     if float(max_val) < threshold:
         return None
     x, y = rx + int(max_loc[0]), ry + int(max_loc[1])
-    video_annotations.publish_frame_boxes(frame, ((x, y, tw, th),))
+    video_annotations.publish_frame_boxes(
+        frame, ((x, y, tw, th),), label=video_annotations.Label.TEMPLATE, scores=(max_val,),
+    )
     return (x + tw // 2, y + th // 2)
 
 

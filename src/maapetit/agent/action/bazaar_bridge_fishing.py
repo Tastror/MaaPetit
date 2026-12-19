@@ -34,6 +34,7 @@ from typing import NotRequired, TypedDict, assert_never
 from maa.custom_action import CustomAction
 
 from maapetit.agent.img_types import Frame
+from maapetit.agent import video_annotations
 from maapetit.agent.bazaar_fishing_vision import (
     BAZAAR_RED_LINE_ROI,
     BazaarBridgeLocalizer,
@@ -771,6 +772,7 @@ class BazaarBridgeFishingAction(CustomAction):
             if bobber_xy is None:
                 return False
             bx, by = bobber_xy
+            video_annotations.publish_focus(video_annotations.Focus.FLOAT, (bx, by))
             live_fish = [
                 f
                 for f in detect_bazaar_canal_fish(frame, water_mask=water_b, active_side=active_side)
@@ -1043,6 +1045,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     bazaar_cast_ellipse_ratio(f.cx, f.cy),
                 )
             )
+            video_annotations.publish_fish(fishes1, candidates[0] if candidates else None, eligible=candidates)
             if not candidates:
                 runtime.log(f"{spot_label}当前近半河道无可抛竿鱼影，切换下一个点位。", detail=True)
                 return counters.done()
@@ -1074,6 +1077,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 if not refreshed:
                     continue
                 target = refreshed[0]
+                video_annotations.publish_fish(refreshed, target)
                 target_frame = slide_frame
             elif bazaar_cast_ellipse_ratio(target.cx, target.cy) > 1.14:
                 skip_zones.append((target.cx, target.cy, task_time.monotonic() + 10.0))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from maa.custom_action import CustomAction
 
+from maapetit.agent import video_annotations
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.registration import agent_action
@@ -37,7 +38,11 @@ class ClickRecognizedAction(CustomAction):
         runtime = Runtime(context)
         x, y, width, height = argv.box
         runtime._foreground_guard()
-        return bool(runtime.controller.post_click(x + width // 2, y + height // 2).wait().succeeded)
+        point = (x + width // 2, y + height // 2)
+        succeeded = bool(runtime.controller.post_click(*point).wait().succeeded)
+        if succeeded:
+            video_annotations.publish("click", (point,))
+        return succeeded
 
 
 @agent_action("PressConfiguredKeyAction")

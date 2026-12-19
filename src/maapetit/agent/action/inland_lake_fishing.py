@@ -689,6 +689,15 @@ def _estimate_shore_pulse_s(shore_dist_px: float | None, *, pulse_idx: int) -> f
     return max(SHORE_APPROACH_MIN_PULSE_S, min(cap, overhead + gap_px / SHORE_APPROACH_WALK_PX_PER_S))
 
 
+def _show_approach(keys: tuple[str, ...], duration: float) -> None:
+    if video_annotations.listening():
+        x, y = PLAYER_TILE_CENTER_XY
+        dx, dy = _shore_move_dir_unit(keys)
+        video_annotations.publish_focus(
+            video_annotations.Focus.APPROACH, (x, y), (x + 135 * dx, y + 135 * dy), duration_ms=duration * 1000,
+        )
+
+
 def _approach_water_bank_side(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -732,6 +741,7 @@ def _approach_water_bank_side(
                 None, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask
             )
         dur = SHORE_APPROACH_FIRST_PULSE_S if pulse_idx == 0 else SHORE_APPROACH_PULSE_S
+        _show_approach(keys, dur)
         _hold_keys_pulse(adapter, keys, dur)
         runtime.sleep(SHORE_APPROACH_SETTLE_S)
         cur_frame = runtime.capture()
@@ -791,6 +801,7 @@ def _approach_water_bank_side(
     if matched is None and fishes:
         ready = [f for f in fishes if is_ready_to_cast_inland(f)]
         matched = ready[0] if ready else fishes[0]
+    video_annotations.publish_fish(detected_fishes, matched, eligible=fishes)
     return _ShoreApproachResult(
         matched, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask
     )
@@ -819,6 +830,7 @@ def _approach_shore_airwall(
     already_close_no_mask = init_shore_dist is None and target.dist_to_player <= SHORE_APPROACH_CLOSE_FISH_PX
     if already_at_edge or already_close_no_mask:
         if any(k in ("left", "right", "backward") for k in keys):
+            _show_approach(keys, SHORE_FACE_TURN_PULSE_S)
             _hold_keys_pulse(adapter, keys, SHORE_FACE_TURN_PULSE_S)
             runtime.sleep(SHORE_APPROACH_SETTLE_S)
             turned_frame = runtime.capture()
@@ -854,6 +866,7 @@ def _approach_shore_airwall(
                     max_distance=185.0,
                     is_gold=target.is_gold,
                 )
+                video_annotations.publish_fish(detected, matched, eligible=fishes)
                 if matched is not None:
                     target = matched
                 return _ShoreApproachResult(
@@ -882,6 +895,7 @@ def _approach_shore_airwall(
                 None, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask
             )
         dur = _estimate_shore_pulse_s(cur_shore_dist, pulse_idx=pulse_idx)
+        _show_approach(keys, dur)
         _hold_keys_pulse(adapter, keys, dur)
         runtime.sleep(SHORE_APPROACH_SETTLE_S)
         cur_frame = runtime.capture()
@@ -1002,6 +1016,7 @@ def _approach_shore_airwall(
                 f for f in fishes if not is_fish_separated_by_land_barrier(f, cur_water_mask, bank_aware=bank_aware)
             ]
             matched = unblocked[0] if unblocked else fishes[0]
+    video_annotations.publish_fish(detected_fishes, matched, eligible=fishes)
     return _ShoreApproachResult(
         matched, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask
     )
@@ -2346,8 +2361,9 @@ def _confirm_inland_fish(
     frame2 = runtime.capture()
     if frame2 is None:
         return None
+    detected = detect_fish(frame2)
     fishes2 = filter_castable_inland_fishes(
-        detect_fish(frame2),
+        detected,
         target_quality=target_quality,
         skip_zones=skip_zones,
         now=task_time.monotonic(),
@@ -2358,6 +2374,7 @@ def _confirm_inland_fish(
         max_distance=FISH_CONFIRM_MATCH_PX,
         is_gold=candidate.is_gold,
     )
+    video_annotations.publish_fish(detected, matched, eligible=fishes2)
     if matched is None:
         return None
     return (matched, frame2)
@@ -2697,6 +2714,7 @@ def _make_inland_escape_checker(
         if ref_xy is None:
             return False
         dx0, dy0 = ref_xy
+        video_annotations.publish_focus(video_annotations.Focus.FLOAT, (dx0, dy0))
         if confirming and water_mask is not None and detect_weak_fish is not None:
             # Replace (not repeat) this frame's normal model pass. Weak detections
             # may veto an escape locally, but must never supply distant evidence.
@@ -2751,6 +2769,9 @@ def _make_inland_escape_checker(
 
         empty_streak = 0
         nearest_dist = min(math.hypot(f.cx - dx0, f.cy - dy0) for f in detected)
+        if video_annotations.listening():
+            nearby = min(detected, key=lambda f: math.hypot(f.cx - dx0, f.cy - dy0))
+            video_annotations.publish_focus(video_annotations.Focus.FLOAT, (dx0, dy0), (nearby.cx, nearby.cy))
         stale = elapsed >= ESCAPE_STALE_CHECK_AFTER_S and not gold_target
         eff_radius = ESCAPE_STALE_RADIUS_PX if stale else ESCAPE_CHECK_RADIUS_PX
         if nearest_dist <= eff_radius:
@@ -4032,6 +4053,7 @@ def _run_confirmed_school_session(
                         if is_ready_to_cast_inland(f, water_mask=alt_water, bank_aware=bank_aware)
                     ]
                     if alt_ready:
+                        video_annotations.publish_fish(alt_ready, alt_ready[0])
                         with timed("confirm"):
                             alt_confirmed = _confirm_inland_fish(
                                 runtime,
@@ -4089,6 +4111,7 @@ def _run_confirmed_school_session(
                 else None
             )
             break
+        video_annotations.publish_fish(nearby_ready, nearby_ready[0])
         chain_confirm_detect = (
             (lambda img: detect_patrol_fish_with_water(img, after_water))
             if (after_water is not None and detect_patrol_fish_with_water is not None)
@@ -4826,7 +4849,12 @@ def _update_inland_patrol_hud(
     patrol: _ContinuousLinePatrol,
     counters: _SessionCounters,
 ) -> None:
-    video_annotations.publish_route(PLAYER_TILE_CENTER_XY, plan.target_xy, plan.preview_xy, found=plan.found)
+    lane = plan.video_lane
+    if not lane and plan.seed_xy != (0, 0):
+        lane = tuple(p for p in (plan.seed_xy, plan.target_xy, plan.preview_xy, plan.far_preview_xy) if p != (0, 0))
+    video_annotations.publish_route(
+        PLAYER_TILE_CENTER_XY, plan.target_xy, plan.preview_xy, found=plan.found, lane=lane,
+    )
     if not debug_hud.is_active():
         return
     geom_tag = ""
@@ -5255,9 +5283,10 @@ def _run_inland_session(
                 continue
             can_scan_fish = now_t >= skip_fish_until and (bank_plan is None or bank_plan.found)
             with timed("patrol_scan"):
+                detected = detect_patrol_fish(frame, water_mask) if can_scan_fish else []
                 castable = (
                     filter_castable_inland_fishes(
-                        detect_patrol_fish(frame, water_mask),
+                        detected,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
                         now=now_t,
@@ -5300,6 +5329,8 @@ def _run_inland_session(
                             castable = []
             approaching_fish = counters.range_retry is not None
             plan: LineContour2DPlan | None = None
+            if detected and not castable:
+                video_annotations.publish_fish(detected, eligible=())
             if castable:
                 ready_fishes, plan = _select_ready_inland_fishes(
                     castable,
@@ -5310,6 +5341,9 @@ def _run_inland_session(
                     bank_aware=cast_strategy.key == "adaptive_flick",
                     allow_corner_rescue=not patrol.legacy_white_line,
                     plan_frame=plan_frame,
+                )
+                video_annotations.publish_fish(
+                    detected, ready_fishes[0] if ready_fishes else None, eligible=ready_fishes,
                 )
                 if ready_fishes:
                     best_fish = ready_fishes[0]

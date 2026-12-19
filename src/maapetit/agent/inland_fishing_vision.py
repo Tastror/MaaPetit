@@ -150,7 +150,7 @@ def _normalize_water_for_fish_det(bgr: Frame, *, is_warm_sunset: bool) -> Frame:
     return np.clip(f * 1.42 + 14.0, 0.0, 255.0).astype(np.uint8)
 
 
-@video_annotations.show_boxes
+@video_annotations.show_fish
 def detect_inland_fish_shadows(
     bgr: Frame,
     *,

@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Protocol
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.agent.fishing_vision import is_radiant_catch_text
 from maapetit.agent.glen_sell_plan import canonicalize_known_fish
 from maapetit.agent.img_types import F32Array, Frame
@@ -277,6 +279,19 @@ def detect_grid_slots(
                     selected_badge_roi=badge_roi,
                 )
             )
+    if frame.shape[:2] == (720, 1280) and video_annotations.listening():
+        def details():
+            for slot in slots:
+                kind = video_annotations.Label.SLOT
+                if slot.is_selected and slot.has_undonated_warn:
+                    kind = video_annotations.Label.MARKED_WARNING
+                elif slot.is_selected:
+                    kind = video_annotations.Label.MARKED
+                elif slot.has_undonated_warn:
+                    kind = video_annotations.Label.UNDONATED
+                yield kind, slot.score * 1000
+
+        video_annotations.publish("boxes", ((s.cx - 27, s.cy - 27, 54, 54) for s in slots), details=details())
     return slots
 
 

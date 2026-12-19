@@ -973,7 +973,7 @@ class DialogueDetector:
         # Return choice pills first so Exploration can click or pause per user setting.
         pills = self._find_choice_pills(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
         if pills:
-            video_annotations.publish_frame_boxes(frame, pills)
+            video_annotations.publish_frame_boxes(frame, pills, label=video_annotations.Label.DIALOGUE)
             return DialogueHit(
                 "choice",
                 f"choice_{len(pills)}",

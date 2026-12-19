@@ -11,7 +11,7 @@ Pure vision / OCR state machine reusing existing repository primitives:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from typing import Any, Callable, Literal, Sequence
 
@@ -173,6 +173,7 @@ class ChoiceItem:
     text: str
     box: tuple[int, int, int, int]
     is_pill: bool = True
+    video_score: float | None = field(default=None, repr=False, compare=False)
 
 
 ChoiceAction = Literal[
@@ -553,7 +554,7 @@ def _detector_choice_pills(detector, frame) -> tuple[tuple[int, int, int, int], 
     return ()
 
 
-@video_annotations.show_boxes
+@video_annotations.show_dialogue
 def collect_dialogue_choices(
     runtime,
     detector,
@@ -570,7 +571,7 @@ def collect_dialogue_choices(
     matched_pills: set[int] = set()
     seen_keys: set[tuple[str, int]] = set()
 
-    def _append_unique(text: str, box: tuple[int, int, int, int], *, is_pill: bool) -> None:
+    def _append_unique(text: str, box: tuple[int, int, int, int], *, is_pill: bool, parts: Sequence[Any]) -> None:
         cleaned = str(text or "").strip()
         compact = _compact_text(cleaned)
         if not compact:
@@ -583,7 +584,10 @@ def collect_dialogue_choices(
             if _compact_text(existing.text) == compact and _point_in_box(cx, cy, existing.box, pad=12):
                 return
         seen_keys.add(dedupe_key)
-        items.append(ChoiceItem(text=cleaned, box=box, is_pill=is_pill))
+        # A choice may span multiple OCR fragments. Show the weakest measured score.
+        scores = (getattr(part, "video_score", None) for part in parts)
+        score = min((s for s in scores if isinstance(s, (float, int))), default=None)
+        items.append(ChoiceItem(text=cleaned, box=box, is_pill=is_pill, video_score=score))
 
     for idx, pill in enumerate(pills_by_y):
         hits = runtime.ocr(roi=_padded_roi(pill), frame=frame)
@@ -591,7 +595,7 @@ def collect_dialogue_choices(
         combined = "".join(str(h.text).strip() for h in ordered_hits if str(h.text).strip())
         if combined:
             matched_pills.add(idx)
-            _append_unique(combined, pill, is_pill=True)
+            _append_unique(combined, pill, is_pill=True, parts=ordered_hits)
 
     need_fallback = allow_roi_fallback and (
         not items
@@ -617,19 +621,19 @@ def collect_dialogue_choices(
                 if owner not in matched_pills:
                     unmatched_buckets.setdefault(owner, []).append(hit)
             else:
-                loose_hits.append((text, hbox))
+                loose_hits.append((text, hbox, hit))
 
         for idx, bucket in unmatched_buckets.items():
             ordered = sorted(bucket, key=lambda h: (int(h.box[1]), int(h.box[0])))
             combined = "".join(str(h.text).strip() for h in ordered if str(h.text).strip())
             if combined:
                 matched_pills.add(idx)
-                _append_unique(combined, pills_by_y[idx], is_pill=True)
+                _append_unique(combined, pills_by_y[idx], is_pill=True, parts=ordered)
 
         # 未命中胶囊形状时仅采信聊天/一级入口/退出关键词，避免把背景 HUD 文字当成回复选项。
-        for text, hbox in loose_hits:
+        for text, hbox, hit in loose_hits:
             if _is_chat_text(text) or _is_submenu_text(text) or _is_exit_text(text):
-                _append_unique(text, hbox, is_pill=False)
+                _append_unique(text, hbox, is_pill=False, parts=(hit,))
 
     items.sort(key=lambda item: (item.box[1], item.box[0]))
     return items

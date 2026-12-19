@@ -4,6 +4,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+from maapetit.agent import video_annotations
 from .recipe_inventory import SLOT_QUALITY
 
 
@@ -82,6 +84,9 @@ class IngredientAtlas:
         # Never eliminate an out-of-recipe lookalike before comparing scores.
         margin = scores[b] - scores[a]
         if (scores[a] < 16 and margin > 3) or (scores[a] < 20 and margin > 8):
+            video_annotations.publish_frame_boxes(
+                frame, ((x - 28, y - 28, 57, 57),), label=video_annotations.Label.INGREDIENT, scores=(scores[a],),
+            )
             return self.names[a]
         # Slender fish leave much of the background visible. Require the
         # same global winner after subtracting the rarity colour as well.
@@ -92,6 +97,9 @@ class IngredientAtlas:
             similarity = (np.einsum("ij,kj->ik", templates, samples) / np.maximum(1, lengths)).max(axis=1)
             best, second = np.argsort(similarity)[-2:][::-1]
             if best == a and similarity[a] > .93 and similarity[a]-similarity[second] > .045:
+                video_annotations.publish_frame_boxes(
+                    frame, ((x - 28, y - 28, 57, 57),), label=video_annotations.Label.INGREDIENT, scores=(scores[a],),
+                )
                 return self.names[a]
         return None
 

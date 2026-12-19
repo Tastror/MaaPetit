@@ -16,6 +16,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 
@@ -122,6 +124,7 @@ class ToolCatchVision:
             return None
         crop = frame[ry : ry + rh, rx : rx + rw]
         best_score = 0.0
+        best_box = None
 
         for px0, py0, px1, py1 in boxes:
             sub = crop[py0:py1, px0:px1]
@@ -130,15 +133,20 @@ class ToolCatchVision:
                 if sub.shape[0] < sh or sub.shape[1] < sw:
                     continue
                 cc_map = cv2.matchTemplate(sub, tpl_bgr, cv2.TM_CCOEFF_NORMED, mask=tpl_mask)
-                _, max_val, _, _ = cv2.minMaxLoc(cc_map)
+                _, max_val, _, (dx, dy) = cv2.minMaxLoc(cc_map)
                 if not np.isfinite(max_val):
                     continue
                 score = float(max_val)
                 if score > best_score:
                     best_score = score
+                    best_box = (rx + px0 + dx, ry + py0 + dy, sw, sh)
 
         if best_score < CATCH_ICON_THRESHOLD:
             return None
+        if best_box is not None:
+            video_annotations.publish_frame_boxes(
+                frame, (best_box,), label=video_annotations.Label.CATCH, scores=(best_score,),
+            )
         return CatchHit(icon_score=best_score)
 
 

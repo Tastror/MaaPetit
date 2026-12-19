@@ -2407,7 +2407,13 @@ def plan_coastal_contour_2d(
 
     tx_full, ty_full = _march_arc(eff_look_px)
     px_far, py_far = _march_arc(max(eff_look_px, float(preview_px)))
-    video_annotations.publish_route(player_xy, (tx_full, ty_full), (px_far, py_far))
+    def preview_lane():
+        count = len(pts) if is_closed else len(pts) - i0
+        for j in range(0, count, max(1, round(16 * scale))):
+            x, y = pts[(i0 + j) % len(pts)]
+            yield float(x) / scale, float(y) / scale
+
+    video_annotations.publish_route(player_xy, (tx_full, ty_full), (px_far, py_far), lane=preview_lane())
 
     bearing_deg = math.degrees(math.atan2(tx_full - float(player_xy[0]), float(player_xy[1]) - ty_full))
     preview_bearing_deg = math.degrees(math.atan2(px_far - float(player_xy[0]), float(player_xy[1]) - py_far))
@@ -2557,7 +2563,7 @@ def _has_nearby_bullseye_beacon(
 
 
 @timed_fn("recognition")
-@video_annotations.show_boxes
+@video_annotations.show_fish
 def detect_fish_shadows(
     bgr: Frame,
     *,
@@ -5513,6 +5519,12 @@ def _refresh_phase_from_scan(
         else:
             next_phase = _ApproachTarget(target=snap_miss_updated, clamped_streak=prev_clamped)
 
+    if video_annotations.listening():
+        tracked = _phase_target(next_phase)
+        fresh = tracked if tracked is not None and tracked.last_seen_at == now_t else None
+        video_annotations.publish_fish(all_fishes, fresh.detection if fresh is not None else None, eligible=fishes)
+        _publish_aim_focus(ret, fresh)
+
     # Never extrapolate from an occluded shadow.
     if isinstance(next_phase, (_ApproachTarget, _MicroProbing)):
         return replace(next_phase, target=next_phase.target.after_scan(now_t))
@@ -6877,9 +6889,18 @@ def _record_flick_input(
     )
 
 
+def _publish_aim_focus(ret: CastReticle, cur_target: _TrackedFish | None) -> None:
+    kind = {"hit": video_annotations.Focus.HIT, "red": video_annotations.Focus.RED}.get(
+        ret.state, video_annotations.Focus.AIM
+    )
+    target = (cur_target.x, cur_target.y) if cur_target is not None else None
+    video_annotations.publish_focus(kind, (ret.cx, ret.cy), target, score=getattr(ret, "score", None))
+
+
 def _show_aim_reticle(
     ret: CastReticle, cur_target: _TrackedFish | None, now_t: float, aim_started_at: float, timeout_s: float,
 ) -> None:
+    _publish_aim_focus(ret, cur_target)
     if debug_hud.is_active():
         debug_hud.update_fishing(
             phase="aiming",
@@ -6900,6 +6921,7 @@ def _show_aim_reticle(
 
 
 def _show_missing_reticle(missing_ret_streak: int, max_missing: int, elapsed: float, timeout_s: float) -> None:
+    video_annotations.publish("focus", ())
     if debug_hud.is_active():
         debug_hud.update_fishing(
             phase="aiming",

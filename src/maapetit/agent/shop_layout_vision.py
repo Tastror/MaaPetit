@@ -119,7 +119,8 @@ def detect_coin_centers(
     # 抑制同一金币在相邻像素/不同缩放下的重复峰值。
     accepted: list[tuple[int, int, int]] = []
     boxes = []
-    for _score, cx, cy, radius, box in sorted(candidates, key=lambda item: item[0], reverse=True):
+    scores = []
+    for score, cx, cy, radius, box in sorted(candidates, key=lambda item: item[0], reverse=True):
         if any(
             (cx - ax) ** 2 + (cy - ay) ** 2 <= max(radius, ar) ** 2
             for ax, ay, ar in accepted
@@ -127,7 +128,8 @@ def detect_coin_centers(
             continue
         accepted.append((cx, cy, radius))
         boxes.append(box)
-    video_annotations.publish_frame_boxes(frame, boxes)
+        scores.append(score)
+    video_annotations.publish_frame_boxes(frame, boxes, label=video_annotations.Label.COIN, scores=scores)
     return sorted(((cx, cy) for cx, cy, _ in accepted), key=lambda point: (point[1], point[0]))
 
 

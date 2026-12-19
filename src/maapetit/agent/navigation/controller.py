@@ -10,6 +10,7 @@ import random
 import re
 import time as wall_time
 from typing import Protocol, TypedDict, TypeVar, cast
+from maapetit.agent import video_annotations
 from maapetit.agent.task_control import task_time as time
 
 from .models import GameWindowClosed, NavigationError
@@ -318,6 +319,8 @@ class ForegroundInput:
         binding = self.bindings.get(key)
         self._down(binding)
         try:
+            kind = video_annotations.Input.HOLD_MOUSE if binding.kind == "mouse" else video_annotations.Input.HOLD
+            video_annotations.publish_input(kind, binding.code)
             # Split the wait, not the input: keep the key down between chunks.
             while seconds > _MAX_WAIT_SECONDS:
                 self.wait(_MAX_WAIT_SECONDS)

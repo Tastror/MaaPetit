@@ -9,6 +9,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.agent.img_types import Frame
 from maapetit.agent.game_view import hud_roi, scale_bottom_anchored_roi
 
@@ -139,6 +141,9 @@ def has_jump_prompt(
                 and _COMPACT_FILL_RANGE[0] <= fill <= _COMPACT_FILL_RANGE[1]
                 and enclosing_ratio >= _COMPACT_MIN_ENCLOSING_RATIO
             ):
+                video_annotations.publish_frame_boxes(
+                    frame, ((rx + raw_x, ry + raw_y, raw_width, raw_height),), label=video_annotations.Label.JUMP,
+                )
                 return True
             continue
         # Larger disc (the current button): require a clean, round, solid body and the
@@ -152,5 +157,8 @@ def has_jump_prompt(
             and solidity >= 0.85
             and _has_glyph_cue(hsv, contour)
         ):
+            video_annotations.publish_frame_boxes(
+                frame, ((rx + raw_x, ry + raw_y, raw_width, raw_height),), label=video_annotations.Label.JUMP,
+            )
             return True
     return False

@@ -429,7 +429,10 @@ def detect_map_player_poses(
         )
     # Panorama coordinates cannot be drawn on the live game frame.
     if apply_ui_mask is not False:
-        video_annotations.publish_frame_boxes(bgr, (pose.bbox for pose in poses))
+        video_annotations.publish_frame_boxes(
+            bgr, (pose.bbox for pose in poses), label=video_annotations.Label.PLAYER,
+            scores=(pose.score for pose in poses),
+        )
     return poses
 
 

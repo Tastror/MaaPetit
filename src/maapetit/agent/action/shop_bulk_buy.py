@@ -344,7 +344,10 @@ class ShopBulkBuyVision:
 
         if best_match is not None:
             if best_box is not None:
-                video_annotations.publish_frame_boxes(frame, (best_box,))
+                video_annotations.publish_frame_boxes(
+                    frame, (best_box,), scores=(best_match.score,),
+                    label=video_annotations.Label.SOLD_OUT if best_match.sold_out else video_annotations.Label.ITEM,
+                )
             return best_match
 
         # Fallback: direct multi-scale grid search in case yellow highlight border merged the footer
@@ -372,7 +375,10 @@ class ShopBulkBuyVision:
             return None
 
         sold_out = float(local_patch.mean()) < 162.0
-        video_annotations.publish_frame_boxes(frame, ((gx0 + tcx - tw // 2, gy0 + tcy - th // 2, tw, th),))
+        video_annotations.publish_frame_boxes(
+            frame, ((gx0 + tcx - tw // 2, gy0 + tcy - th // 2, tw, th),), scores=(t_score,),
+            label=video_annotations.Label.SOLD_OUT if sold_out else video_annotations.Label.ITEM,
+        )
         return CardMatch(
             item_key=item_key,
             center_xy=(gx0 + tcx, gy0 + tcy),
@@ -555,7 +561,7 @@ class ShopBulkBuyVision:
         hw_roi = max(20, min(fw_img - hx0, int(round(0.44 * mw))))
         hh_roi = max(16, min(fh - hy_roi, int(round(0.12 * mh))))
 
-        video_annotations.publish_frame_boxes(frame, (best_bbox,))
+        video_annotations.publish_frame_boxes(frame, (best_bbox,), label=video_annotations.Label.MODAL)
         return PurchaseModal(
             bbox=best_bbox,
             slider_left_xy=(int(round(x0 + 0.558 * mw)), int(round(y0 + 0.552 * mh))),

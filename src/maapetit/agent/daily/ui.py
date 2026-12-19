@@ -55,7 +55,10 @@ class GameUI:
         image = self.runtime.capture() if frame is None else frame
         detail = self.runtime.context.run_recognition("MaaPetit_MainDetected", image)
         if detail and detail.hit and (box := getattr(detail, "box", None)) is not None:
-            video_annotations.publish_frame_boxes(image, (box,))
+            video_annotations.publish_frame_boxes(
+                image, (box,), label=video_annotations.Label.HUD,
+                scores=(getattr(getattr(detail, "best_result", None), "score", None),),
+            )
         return bool(detail and detail.hit)
 
     def is_phone_open(self, frame: Frame | None = None) -> bool:

@@ -96,7 +96,7 @@ from maapetit.agent.coastal_vision import (
 )
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent import debug_hud
+from maapetit.agent import debug_hud, video_annotations
 from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of
 from maapetit.agent.network_recovery import (
     NetworkFatal,
@@ -944,6 +944,7 @@ class CoastalFishingAction(CustomAction):
             nonlocal no_nearby_fish_streak, last_escape_check_at
             if drop_xy is None:
                 return False
+            video_annotations.publish_focus(video_annotations.Focus.FLOAT, drop_xy)
             if last_escape_check_at is None:
                 last_escape_check_at = bite_start
             # Real bites on hooked fish arrive in ~4.5-7.5s. If >= 7.5s pass and no fish shadow
@@ -4268,7 +4269,9 @@ class CoastalFishingAction(CustomAction):
                         else:
                             closer = range_retry.observe(castable, walk_clock.elapsed)
                             castable = [closer] if closer is not None else []
+                    video_annotations.publish_fish(raw_fishes, castable[0] if castable else None, eligible=castable)
                     if castable:
+                        video_annotations.publish("path", ())
                         _sync_sprint(frame, now, want=False)
                         best_fish = castable[0]
                         debug_hud.update_fishing(

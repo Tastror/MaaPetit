@@ -24,6 +24,8 @@ from typing import Any, Iterable
 
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 
 @dataclass(frozen=True)
 class ShopOcrBox:
@@ -313,6 +315,8 @@ def recognize_shop_item(runtime: Any, frame: Any = None) -> ShopItemRecognition:
     # 分支 1：优先识别黄色选中卡片。
     yellow = detect_yellow_selection_box(image)
     if yellow is not None:
+        if (height, width) == (720, 1280):
+            video_annotations.publish("selection", (yellow,))
         hits = runtime.ocr(roi=yellow, frame=image, anchor="world")
         boxes = _boxes_from_hits(hits)
         name = extract_selected_card_item_name(boxes)

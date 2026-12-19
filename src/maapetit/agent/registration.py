@@ -243,7 +243,11 @@ def agent_recognition(name: str) -> Callable[[type[_RecognitionT]], type[_Recogn
                             if not session or generation == session.generation:
                                 box = result.box if isinstance(result, CustomRecognition.AnalyzeResult) else result
                                 if box is not None:
-                                    video_annotations.publish_frame_boxes(argv.image, (box,))
+                                    meta = result.detail if isinstance(result, CustomRecognition.AnalyzeResult) else {}
+                                    score = meta.get("score", meta.get("confidence")) if isinstance(meta, dict) else None
+                                    label = (video_annotations.Label.TEMPLATE if name == "maapetit.ui_template"
+                                             else video_annotations.Label.MATCH)
+                                    video_annotations.publish_frame_boxes(argv.image, (box,), label=label, scores=(score,))
                                 return result
                             captured = session.controller.post_screencap().wait()
                             if not captured.succeeded:

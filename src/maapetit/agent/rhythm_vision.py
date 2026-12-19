@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING, Protocol
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.game_view import REFERENCE_SIZE, scale_vertical_roi
@@ -302,8 +304,13 @@ class RhythmVision:
         for phase, roi, template in candidates:
             if template is None:
                 continue
-            score = self._match_masked_roi(frame, self._banner_roi(roi, scale), template)
+            banner = self._banner_roi(roi, scale)
+            score = self._match_masked_roi(frame, banner, template)
             if score >= BANNER_MATCH_THRESHOLD:
+                video_annotations.publish_frame_boxes(
+                    frame, (banner,), label=video_annotations.Label.PLAY if phase == "PLAY" else video_annotations.Label.LISTEN,
+                    scores=(score,),
+                )
                 return BannerHit(phase)
         return None
 

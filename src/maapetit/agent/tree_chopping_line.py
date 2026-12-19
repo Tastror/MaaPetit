@@ -958,6 +958,14 @@ def _observe_line_route(
     elif resume_ahead is not None:
         hidden_ahead = True
 
+    if ahead > 0:
+        y = oy - min(ahead, 140)
+        video_annotations.publish_route(
+            (ox, oy), (leg_x(y), y), (leg_x(oy - ahead), oy - ahead),
+            lane=((leg_x(oy), oy), (leg_x(oy - ahead), oy - ahead)),
+        )
+    else:
+        video_annotations.publish("path", ())
     return LineRouteView(
         rail_x=float(leg_x(oy)),
         skew_deg=_skew_from_slope(b),
@@ -1107,7 +1115,9 @@ def _task_tiles(
         x0 = int(stats[i, 0])
         tile_boxes.append(stats[i, :4])
         out.append(ForwardChopTile((cx, cy), cx - float(ox), cy - float(oy), side, area, x0, x0 + int(stats[i, 2])))
-    video_annotations.publish_frame_boxes(hsv, tile_boxes)
+    video_annotations.publish_frame_boxes(
+        hsv, tile_boxes, label=video_annotations.Label.TILE, scores=(t.area_px for t in out),
+    )
     return tuple(sorted(out, key=lambda t: t.dy))
 
 
