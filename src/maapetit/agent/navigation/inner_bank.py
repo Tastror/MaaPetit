@@ -46,22 +46,12 @@ class BankSightings:
         self.lost_lock = False
 
     def observe(
-        self, fishes: list[FishShadow], active: FishShadow | None, now: float, quality: str = "all",
+        self, fishes: list[FishShadow], active: FishShadow, now: float, quality: str,
     ) -> None:
         candidates = [
             f for f in select_fish_shadows(fishes, target_quality=quality)
             if f.peak_contrast >= 48 and max(f.box[2:]) <= 155
         ]
-        if active is None:
-            # During reeling only extend a previously verified track, never infer
-            # another fish from the hooked fish or a splash alone.
-            if self.pending is not None and 0 <= now - self.seen_at < 1.2:
-                next_fish = match_fish_shadow(candidates, (self.pending.cx, self.pending.cy),
-                                              max_distance=75, is_gold=self.pending.is_gold)
-                if next_fish is not None:
-                    self.pending, self.seen_at = next_fish, now
-                    self.lost_lock = False
-            return
         others = [f for f in candidates if math.hypot(f.cx-active.cx, f.cy-active.cy)
                   >= max(76, 0.5*(max(active.box[2:]) + max(f.box[2:])))]
         self.pair = (active, others[0]) if len(others) == 1 and others[0].is_gold == active.is_gold else None
@@ -95,26 +85,6 @@ class BankSightings:
         self.pending, self.seen_at = fish, now
         self.lost_lock = True
         return True
-
-    def missed(self, fish: FishShadow, now: float, *, moving: bool) -> None:
-        self.remember_passed(fish, now, moving=moving)
-
-
-def match_moving_fish(
-    old: FishShadow, fishes: list[FishShadow], shift: tuple[float, float], direction: int,
-) -> FishShadow | None:
-    """Match after a stride. Featureless water can leave phase correlation without a peak."""
-    dx, dy = shift
-    candidates = [
-        f for f in fishes if f.is_gold == old.is_gold and (f.cx - 640) * (old.cx - 640) >= 0
-        and -35 <= (f.cy - old.cy) * direction <= 255 and abs(f.cx - old.cx) <= 180
-        and min(old.peak_contrast, f.peak_contrast) >= 35 and 0.28 * old.area_px <= f.area_px <= 3.5 * old.area_px
-    ]
-    if 12 <= dy * direction <= 255 and abs(dx) <= 180:
-        aligned = [f for f in candidates if math.hypot(f.cx - old.cx - dx, f.cy - old.cy - dy) <= 72]
-        if len(aligned) == 1:
-            return aligned[0]
-    return candidates[0] if len(candidates) == 1 else None
 
 
 @dataclass(frozen=True)

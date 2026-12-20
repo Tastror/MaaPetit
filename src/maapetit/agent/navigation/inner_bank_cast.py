@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 import math
 
@@ -127,10 +126,10 @@ def _bank_lane(water: Frame, side: str) -> _BankLane | None:
     return _BankLane(origin, ground, points, len(backward)-1, bank.inward)
 
 
-def _bank_indices(
-    fish: FishShadow, water: Frame, lane: _BankLane, *, relocate: bool,
+def _bank_index(
+    fish: FishShadow, water: Frame, lane: _BankLane, *,
     velocity: tuple[float, float] = (0.0, 0.0),
-) -> Iterator[int]:
+) -> int | None:
     """Minimize the tangent component of the cast on the connected shore."""
     points, start, origin, sign = lane.points, lane.start, lane.origin, lane.sign
     # The tangent at our bank supports the inner island. Keep candidate
@@ -151,28 +150,23 @@ def _bank_indices(
             continue
         fx, fy = fish.cx-x, fish.cy-y
         travel = math.dist(origin, (x, y))
-        if not relocate:
-            # Compare shoreline points at the time we could walk to each one.
-            # Never extrapolate past the next stride and camera update.
-            arrival = min(0.72, travel / POND_WALK_PX_PER_SEC)
-            fx += velocity[0]*arrival
-            fy += velocity[1]*arrival
+        # Compare shoreline points at the time we could walk to each one.
+        # Never extrapolate past the next stride and camera update.
+        arrival = min(0.72, travel / POND_WALK_PX_PER_SEC)
+        fx += velocity[0]*arrival
+        fy += velocity[1]*arrival
         normal = sign * (fx*ty - fy*tx) / span
         along = abs(fx*tx + fy*ty) / span
         if normal < 36 or math.hypot(fx, fy) > 550 or lane.ground[y, x]:
             continue
-        if relocate and (abs(i-start) < 6 or math.dist(origin, (x, y)) < 78):
-            continue
-        if not relocate:
-            # Several segments can have a perpendicular through the same fish.
-            # Prefer the short normal, with a slight bias toward less walking.
-            score = math.hypot(fx, fy) + 0.22*along + 0.035*travel
-        else:
-            score = along + 0.16*normal + abs(i-start) + (12 if relocate and i < start else 0)
+        # Several segments can have a perpendicular through the same fish.
+        # Prefer the short normal, with a slight bias toward less walking.
+        score = math.hypot(fx, fy) + 0.22*along + 0.035*travel
         options.append((score, i))
     for _, i in sorted(options):
         if not is_fish_separated_by_land_barrier(fish, water, player_xy=points[i]):
-            yield i
+            return i
+    return None
 
 
 def bank_targets(
@@ -212,7 +206,7 @@ def order_along_bank(
         # after a reverse step. Project all fish on one shared contour.
         priority = gold_first and not f.is_gold
         if lane is not None:
-            index = next(_bank_indices(f, water, lane, relocate=False), None)
+            index = _bank_index(f, water, lane)
             if index is not None:
                 return priority, float(index - lane.start), -f.cy
         return priority, (450 - f.cy)/12, -f.cy
@@ -253,32 +247,27 @@ def scan_behind(water: Frame, side: str) -> BankPosition | None:
 
 def bank_position(
     fish: FishShadow, water: Frame, side: str, *,
-    relocate: bool = False, velocity: tuple[float, float] = (0.0, 0.0),
+    velocity: tuple[float, float] = (0.0, 0.0),
 ) -> BankPosition | None:
     """Project the fish onto the same directed shoreline used for target selection."""
     lane = _bank_lane(water, side)
     if lane is None:
         return None
     points, start, origin, ground = lane.points, lane.start, lane.origin, lane.ground
-    for i in _bank_indices(fish, water, lane, relocate=relocate, velocity=velocity):
-        point = points[i]
-        if (not relocate and i < start and abs(fish.cy-origin[1]) <= 60
-                and abs(fish.cx-origin[0]) >= 145 and math.dist(origin, points[start]) < 85
-                and bank_cast_in_range(fish, water)):
-            # At a divider a second normal can lie across the grass strip.
-            # Stay on this side when the fish is already abeam.
-            return BankPosition((origin, points[start]))
-        arc = points[start:i+1] if i >= start else points[i:start+1][::-1]
-        path = (origin,) + arc
-        if (not relocate and abs(i-start) <= 3 and math.dist(origin, point) < 85
-                and bank_cast_in_range(fish, water)):
+    i = _bank_index(fish, water, lane, velocity=velocity)
+    if i is None:
+        return None
+    point = points[i]
+    if (i < start and abs(fish.cy-origin[1]) <= 60
+            and abs(fish.cx-origin[0]) >= 145 and math.dist(origin, points[start]) < 85
+            and bank_cast_in_range(fish, water)):
+        # At a divider a second normal can lie across the grass strip.
+        # Stay on this side when the fish is already abeam.
+        return BankPosition((origin, points[start]))
+    arc = points[start:i+1] if i >= start else points[i:start+1][::-1]
+    path = (origin,) + arc
+    if abs(i-start) <= 7 and bank_cast_in_range(fish, water):
+        xy = (fish.cx, fish.cy)
+        if (abs(i-start) <= 3 and math.dist(origin, point) < 85) or math.dist(origin, xy) - math.dist(point, xy) < 10:
             return BankPosition(path)
-        approaching = not relocate
-        if approaching and abs(i-start) <= 7 and bank_cast_in_range(fish, water):
-            xy = (fish.cx, fish.cy)
-            if math.dist(origin, xy) - math.dist(point, xy) < 10:
-                return BankPosition(path)
-        plan = _stride(path, ground, approach=fish if approaching else None)
-        if not relocate or plan.length >= 54:
-            return plan
-    return None
+    return _stride(path, ground, approach=fish)

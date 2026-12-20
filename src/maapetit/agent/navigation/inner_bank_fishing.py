@@ -107,14 +107,13 @@ FishScan = Callable[[Frame], list[FishShadow]]
 
 
 def paired_bank_scan(
-    factory: Callable[[], FishScan], frame: Frame, target: FishShadow, partner: FishShadow | None,
-) -> Callable[[], FishScan]:
+    frame: Frame, target: FishShadow, partner: FishShadow | None,
+) -> Callable[[FishScan], FishScan]:
     """Keep the patrol choice through a two-shadow camera pan on rod lift."""
     armed = True
 
-    def make_scan() -> FishScan:
+    def wrap(scan: FishScan) -> FishScan:
         nonlocal armed
-        scan = factory()
         if not armed:
             return scan  # a recast has its own target and camera
         armed = False
@@ -125,7 +124,8 @@ def paired_bank_scan(
         def detect(image: Frame) -> list[FishShadow]:
             nonlocal current, other, paired, decided
             hits = scan(image)
-            if not hits or (decided and not paired):
+            # Predictive aim can sample the pre-lift frame for velocity first.
+            if image is frame or not hits or (decided and not paired):
                 return hits
             decided = True
             pair = [f for f in hits if f.is_gold == current.is_gold and f.source == current.source]
@@ -165,7 +165,7 @@ def paired_bank_scan(
 
         return detect
 
-    return make_scan
+    return wrap
 
 
 def _show_stance(step: BankPosition | None, fish: FishShadow) -> None:
@@ -276,7 +276,7 @@ def _ring_face_keys(fish: FishShadow) -> tuple[str, ...]:
 def position_ring_cast(
     runtime: Runtime, move: Move, target: FishShadow, frame: Frame, *,
     ring: InnerBankRoute, segment: Segment, water: Frame | None,
-    detect: Detect, skip_zones: list[SkipZone], expired: Callable[[], bool],
+    detect: Detect, target_quality: str, skip_zones: list[SkipZone], expired: Callable[[], bool],
     ground_shift: Callable[[Frame, Frame], tuple[float, float]], swim: CoastalSwim | None = None,
 ) -> tuple[FishShadow, Frame, Frame] | None:
     """Walk the inner bank, then identify the same fish after the camera settles."""
@@ -346,7 +346,7 @@ def position_ring_cast(
                     dx, dy = landmarks
                     shift_known = True
             candidates = [
-                f for f in detect(fresh, water)
+                f for f in select_fish_shadows(detect(fresh, water), target_quality)
                 if f.source == target.source and 0.32*target.area_px <= f.area_px <= 3*target.area_px
                 and f.dist_to_player <= POND_TRACK_DISTANCE and not is_fish_separated_by_land_barrier(f, water)
             ]
@@ -371,7 +371,7 @@ def position_ring_cast(
                 # commanded step if it also comes first on the current bank.
                 if len(nearby) == 1 and nearby[0] is not matched and (
                     matched is None or bank_targets(
-                        [matched, nearby[0]], water, side=side, quality="all", tracking=True,
+                        [matched, nearby[0]], water, side=side, quality=target_quality, tracking=True,
                     )[:1] == nearby
                 ):
                     matched = nearby[0]
@@ -380,10 +380,11 @@ def position_ring_cast(
             if matched is not None:
                 swim.observe_shifted(fresh, matched.cx, matched.cy, task_time.monotonic(),
                                      (dx, dy) if shift_known else None)
-                ring.sightings.observe(candidates, matched, task_time.monotonic())
+                ring.sightings.observe(candidates, matched, task_time.monotonic(), target_quality)
                 frame, target = fresh, matched
                 break
-        skip_zones[:] = shift_skip_zones(skip_zones, shift_dx=dx, shift_dy=dy, now=task_time.monotonic())
+        if shift_known:
+            skip_zones[:] = shift_skip_zones(skip_zones, shift_dx=dx, shift_dy=dy, now=task_time.monotonic())
         if matched is None:
             return None
         if not step.length:
@@ -410,7 +411,7 @@ def recent_sighting(
 ) -> BankPosition | None:
     """Expose the trailing water once, then scan again before choosing a target."""
     lost_lock = ring.sightings.lost_lock
-    last = ring.sightings.take(task_time.monotonic())
+    last = ring.sightings.take(now)
     if last is None or (not lost_lock and last.cy < 510) or now - ring.last_reverse < 4:
         return None
     if ready:

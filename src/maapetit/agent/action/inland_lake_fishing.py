@@ -156,7 +156,7 @@ from maapetit.agent.navigation.controller import (
     is_win32_controller_info,
     relative_camera,
 )
-from maapetit.agent.navigation.inner_bank import BankSightings, InnerBankRoute, match_moving_fish
+from maapetit.agent.navigation.inner_bank import BankSightings, InnerBankRoute
 from maapetit.agent.navigation.inner_bank_cast import bank_targets
 from maapetit.agent.navigation.inner_bank_fishing import (
     confirm_ring_school, eligible_shadows, paired_bank_scan, position_ring_cast, recent_sighting,
@@ -2107,7 +2107,11 @@ class _ContinuousLinePatrol:
             runtime.sleep(0.06)
             return ("pivoted", 0.0)
 
-        if self.missing_ticks > 0 or self._non_progress_search_ticks > 0:
+        if self.inner_bank is not None:
+            # A valid inner bank can require a large standing turn. Reacquisition
+            # ends the search before the white-line bearing budget is checked.
+            self.reset_line_search()
+        elif self.missing_ticks > 0 or self._non_progress_search_ticks > 0:
             if abs(plan.bearing_deg) <= MISSING_LINE_STABLE_BEARING_DEG:
                 self._missing_recovery_streak += 1
                 if self._missing_recovery_streak >= MISSING_LINE_RESET_STREAK:
@@ -2431,7 +2435,6 @@ class _ContinuousLinePatrol:
         # turn can put us on the divider. Finish the turn on the spot.
         pivot = pivot or abs(plan.bearing_deg) > 34.0
         if pivot:
-            self.missing_ticks = 0
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -2442,9 +2445,7 @@ class _ContinuousLinePatrol:
             self._cam(runtime.controller, yaw, 0)
             runtime.sleep(0.055)
             return ("pivoted", 0.0)
-        self.missing_ticks = 0
         self.last_bearing_deg = plan.bearing_deg
-        self.reset_line_search()
         self.start_walk(adapter)
         if (abs(plan.bearing_deg) <= 10.0 and abs(plan.preview_bearing_deg) <= 16.0
                 and plan.dist_to_line_px <= 75.0 and plan.reach_px >= 235.0):
@@ -2576,7 +2577,6 @@ def _confirm_inland_fish(
     target_quality: str,
     skip_zones: list[SkipZone],
     sightings: BankSightings | None = None,
-    bank_motion: tuple[Frame, int] | None = None,
     chain_frame_at: float | None = None,
     require_reach: bool = False,
     direct_cast: bool = False,
@@ -2630,13 +2630,6 @@ def _confirm_inland_fish(
         if detect_fish_with_water is not None and water_mask is not None
         else detect_fish(frame2)
     )
-    shift = (0.0, 0.0)
-    if bank_motion is not None:
-        shift = _measure_ground_shift_px(bank_motion[0], frame2)
-        if skip_zones and abs(shift[0]) <= 180 and -35 <= shift[1] * bank_motion[1] <= 255:
-            skip_zones[:] = shift_skip_zones(
-                skip_zones, shift_dx=shift[0], shift_dy=shift[1], now=task_time.monotonic(),
-            )
     fishes2 = filter_castable_inland_fishes(
         detected,
         target_quality=target_quality,
@@ -2655,15 +2648,11 @@ def _confirm_inland_fish(
         max_distance=FISH_CONFIRM_MATCH_PX,
         is_gold=candidate.is_gold,
     )
-    if bank_motion is not None:
-        compensated = match_moving_fish(candidate, fishes2, shift, bank_motion[1])
-        if matched is None or (compensated is not None and shift[1] * bank_motion[1] >= 35):
-            matched = compensated
     if sightings is not None:
         if matched is None:
-            sightings.missed(candidate, task_time.monotonic(), moving=bank_motion is not None and bank_motion[1] > 0)
+            sightings.remember_passed(candidate, task_time.monotonic())
         else:
-            sightings.observe(fishes2, matched, task_time.monotonic())
+            sightings.observe(fishes2, matched, task_time.monotonic(), target_quality)
     video_annotations.publish_fish(detected, matched, eligible=fishes2)
     if matched is None:
         return None
@@ -3282,6 +3271,7 @@ def _fish_confirmed_target(
     target_frame: Frame,
     aim_scan_factory: Callable[[], FishDetectorFn] | None = None,
     make_locked_aim_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
+    wrap_aim_scan: Callable[[FishDetectorFn], FishDetectorFn] | None = None,
     detect_fish: FishDetectorFn,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
@@ -3404,6 +3394,14 @@ def _fish_confirmed_target(
                 detail=True,
             )
         with timed("aim"):
+            aim_fish_detector = detect_fish
+            if aim_engine != "independent":
+                if aim_scan_factory is not None:
+                    aim_fish_detector = aim_scan_factory()
+                elif make_locked_aim_detector is not None:
+                    aim_fish_detector = make_locked_aim_detector(cur_water_frame, cur_water)
+            if wrap_aim_scan is not None:
+                aim_fish_detector = wrap_aim_scan(aim_fish_detector)
             if aim_engine == "independent":
                 from maapetit.agent.cast_aim_entry import aim_and_cast_reticle_v2
 
@@ -3418,7 +3416,7 @@ def _fish_confirmed_target(
                     ocean_side=ocean_side,
                     cancel_direction=cancel_dir,
                     target_quality=target_quality,
-                    fish_detector=detect_fish,
+                    fish_detector=aim_fish_detector,
                     abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
                     verify_fish_before_release=verify_fish_before_release,
                     predictive_lead=predictive_lead,
@@ -3429,12 +3427,6 @@ def _fish_confirmed_target(
                     adaptive_predict=adaptive_predict,
                 )
             else:
-                if aim_scan_factory is not None:
-                    aim_fish_detector = aim_scan_factory()
-                elif make_locked_aim_detector is not None:
-                    aim_fish_detector = make_locked_aim_detector(cur_water_frame, cur_water)
-                else:
-                    aim_fish_detector = detect_fish
                 aim_res = aim_and_cast_reticle(
                     runtime,
                     adapter,
@@ -4421,12 +4413,13 @@ def _run_confirmed_school_session(
     at_shore_now = approach_res is not None and approach_res.hit_airwall
     ring: InnerBankRoute | None = patrol.inner_bank if hasattr(patrol, "inner_bank") else None
     while chained < MAX_CHAINED_SCHOOL_CATCHES:
+        wrap_aim_scan = None
         if ring is not None:
             approached = position_ring_cast(
                 runtime, lambda keys, duration: patrol.walk_bank(adapter, keys, duration),
                 cur_target, cur_frame, ring=ring, segment=segment_frame,
                 water=water_mask if cur_frame is initial_frame else None,
-                detect=detect_patrol_fish_with_water or detect_fish_with_water,
+                detect=strict_water_scan, target_quality=target_quality,
                 skip_zones=skip_zones, expired=lambda: stop_ctrl.timed_stop() is not None,
                 ground_shift=_measure_ground_shift_px,
                 swim=ring.swim if predictive_lead and cur_frame is initial_frame else None,
@@ -4443,10 +4436,9 @@ def _run_confirmed_school_session(
                 return ("continue", next_skip_until)
             cur_target, cur_frame, cur_water = approached
             cur_water_frame = cur_frame if cur_water is not None else None
-            if aim_scan_factory is not None:
-                pair = ring.sightings.pair
-                partner = pair[1] if pair is not None and pair[0] is cur_target else None
-                aim_scan_factory = paired_bank_scan(aim_scan_factory, cur_frame, cur_target, partner)
+            pair = ring.sightings.pair
+            partner = pair[1] if pair is not None and pair[0] is cur_target else None
+            wrap_aim_scan = paired_bank_scan(cur_frame, cur_target, partner)
         last_standing_frame = None
         last_standing_seg = None
         outcome = _fish_confirmed_target(
@@ -4468,6 +4460,7 @@ def _run_confirmed_school_session(
             motion_lead=motion_lead,
             aim_scan_factory=aim_scan_factory,
             make_locked_aim_detector=make_locked_aim_detector,
+            wrap_aim_scan=wrap_aim_scan,
             detect_fish=detect_fish,
             segment_frame=segment_frame,
             detect_fish_with_water=detect_fish_with_water,

@@ -1,5 +1,7 @@
 """Synthetic segmented ponds and integration with the existing fishing loop."""
 
+from dataclasses import replace
+from itertools import count
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -9,6 +11,7 @@ import numpy as np
 import pytest
 
 from maapetit.agent.action import inland_lake_fishing as pond
+from maapetit.agent.coastal_vision import INLAND_CAST_STRATEGY_SPECS
 from maapetit.agent.inland_ai import InlandSegResult
 from maapetit.agent.navigation.inner_bank import InnerBankRoute
 from maapetit.agent.task_control import TaskStopped
@@ -308,6 +311,23 @@ def test_inner_bank_resumes_walking_after_one_sharp_turn():
     assert results == [("pivoted", False)] + [("moved", True)] * 3
 
 
+def test_reacquired_bank_can_turn_even_at_the_search_limit():
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=Mock())
+    patrol.inner_bank = InnerBankRoute(inward=1)
+    patrol.missing_ticks = pond.MAX_MISSING_LINE_TICKS
+    patrol._non_progress_search_ticks = pond.MAX_NON_PROGRESS_SEARCH_TICKS
+    runtime, adapter = Mock(stopped=False), Mock()
+    with patch.object(patrol, "sync_sprint"):
+        for i, angle in enumerate((90, 70, 50, 10)):
+            plan = pond.LineContour2DPlan(True, False, bearing_deg=angle, reach_px=350)
+            status, _ = patrol.step(
+                runtime, adapter, _pools(), plan, now=i*0.1, align_camera=True,
+                loop_at_end=False, has_fish_candidate=False, enable_sprint=False,
+            )
+            assert status == ("pivoted" if angle > 34 else "moved")
+            assert patrol.missing_ticks == patrol._non_progress_search_ticks == 0
+
+
 @pytest.mark.parametrize("sign", [1, -1])
 def test_recess_uses_the_same_hull_chord_for_walking_and_approach(sign):
     from maapetit.agent.navigation.inner_bank_cast import _bank_lane
@@ -395,7 +415,7 @@ def test_inner_bank_faces_the_current_fish_and_verifies_it_again(sign, visible, 
         result = fishing.position_ring_cast(
             runtime, move, start if reverse else close, frame, ring=route, water=water,
             segment=lambda _: Mock(water_px=200000, water_mask=water), detect=detect,
-            skip_zones=[], expired=lambda: False, ground_shift=Mock(),
+            target_quality="all", skip_zones=[], expired=lambda: False, ground_shift=Mock(),
         )
     expected = [("backward",), (route.side,)] if reverse else [(route.side,)]
     assert [call.args[0] for call in move.call_args_list] == expected
@@ -404,6 +424,50 @@ def test_inner_bank_faces_the_current_fish_and_verifies_it_again(sign, visible, 
         assert result is not None and result[0] is fresh
     else:
         assert result is None
+
+
+@pytest.mark.parametrize("quality", ["all", "gold_priority", "gold_only"])
+@pytest.mark.parametrize("reliable", [True, False])
+def test_approach_filters_sightings_and_shifts_zones_only_with_measured_motion(quality, reliable):
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+    from maapetit.agent.navigation.inner_bank_cast import BankPosition
+
+    route = InnerBankRoute(inward=1)
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    runtime = Mock(stopped=False)
+    runtime.capture.return_value = frame
+    start = replace(_school_fish(448, 286), is_gold=True)
+    goal = replace(_school_fish(448, 418), is_gold=True)
+    ordinary = _school_fish(448, 540)
+    step = BankPosition(((640, 450), (640, 318)), ("forward",), 0, -132)
+    zones = [(300, 240, 100)]
+    # A spurious sideways shift misses the target. Only the stride can associate it.
+    shift = (0, 132) if reliable else (20, 0)
+    with (patch.object(fishing, "bank_position", side_effect=[step, None]),
+          patch.object(fishing, "coastal_background_shift", side_effect=[shift, (0, 0)]),
+          patch.object(fishing, "_landmark_shift", return_value=None),
+          patch.object(fishing.task_time, "monotonic", side_effect=count(1, 0.2))):
+        result = fishing.position_ring_cast(
+            runtime, Mock(), start, frame, ring=route, water=water,
+            segment=lambda _: Mock(water_px=200000, water_mask=water),
+            detect=lambda *_: [ordinary, goal], target_quality=quality,
+            skip_zones=zones, expired=lambda: False, ground_shift=Mock(),
+        )
+    assert result is not None and result[0] is goal
+    assert zones == [(300, 372 if reliable else 240, 100)]
+    assert route.sightings.pending is (None if quality == "gold_only" else ordinary)
+
+
+def test_recent_sighting_uses_the_patrol_timestamp_for_expiry():
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+
+    ring = InnerBankRoute(inward=1)
+    ring.sightings.remember_passed(_school_fish(420, 535), 10.0)
+    with patch.object(fishing, "scan_behind") as back, patch.object(fishing.task_time, "monotonic", return_value=25.1):
+        assert fishing.recent_sighting(ring, _pools(), 24.9, []) is back.return_value
+        assert fishing.recent_sighting(ring, _pools(), 24.9, []) is None
 
 
 @pytest.mark.parametrize("sign", [1, -1])
@@ -421,16 +485,69 @@ def test_lift_keeps_the_same_shadow_when_the_other_moves_onto_its_old_pixel(sign
     later = fish(716, 328)
     pair = [neighbour, moved] if reverse else [moved, neighbour]
     sightings = BankSightings()
-    sightings.observe([target, other], target, 1.0)
+    sightings.observe([target, other], target, 1.0, "all")
     assert sightings.pair == (target, other)
     detector = Mock(side_effect=[pair, [fish(732, 318)], [fish(541, 219)], [fish(548, 215), later], pair])
-    factory = paired_bank_scan(lambda: detector, frame, target, other)
-    scan = factory()
-    assert scan(frame) == [moved]
-    assert scan(frame)[0].cy == 318
-    assert not scan(frame)
-    assert scan(frame) == [later]
-    assert factory()(frame) == pair  # a recast starts with a fresh selection
+    wrap = paired_bank_scan(frame, target, other)
+    scan = wrap(detector)
+    lifted = frame.copy()
+    assert scan(lifted) == [moved]
+    assert scan(lifted)[0].cy == 318
+    assert not scan(lifted)
+    assert scan(lifted) == [later]
+    assert wrap(detector)(lifted) == pair  # a recast starts with a fresh selection
+
+
+@pytest.mark.parametrize("key", INLAND_CAST_STRATEGY_SPECS)
+def test_all_inland_strategies_pair_at_lift_and_start_fresh_on_target_switch(key):
+    from maapetit.agent import cast_aim_entry
+    from maapetit.agent.navigation import inner_bank_fishing as fishing
+
+    strategy = INLAND_CAST_STRATEGY_SPECS[key]
+    runtime = Mock(stopped=False, capture_horizontal_scale=1.0, capture_vertical_scale=1.0)
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    runtime.capture.return_value = frame
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :588] = 255
+    start = [_school_fish(462, 405), _school_fish(350, 352)]
+    lifted = [_school_fish(554, 442), _school_fish(442, 389)]
+    scan = Mock(return_value=lifted[::-1])
+    adaptive, locked = Mock(return_value=scan), Mock(return_value=scan)
+    independent = strategy.aim_engine == "independent"
+    raw = scan if independent else Mock(side_effect=AssertionError)
+    selected = []
+
+    def aim(*args, initial_target, fish_detector, **kwargs):
+        selected.append(initial_target)
+        if key == "predictive_flick":
+            # The unzoomed velocity sample must preserve the full school.
+            assert fish_detector(frame) == lifted[::-1]
+        assert fish_detector(frame.copy()) == [lifted[len(selected)-1]]
+        return pond.AimResult("cancelled" if len(selected) == 1 else "stopped", frame)
+
+    with (patch.object(fishing, "bank_position", return_value=None),
+          patch.object(fishing, "coastal_background_shift", return_value=(0, 0)),
+          patch.object(pond, "aim_and_cast_reticle", side_effect=aim),
+          patch.object(cast_aim_entry, "aim_and_cast_reticle_v2", side_effect=aim)):
+        status, _ = pond._run_confirmed_school_session(
+            runtime, Mock(), Mock(inner_bank=InnerBankRoute(inward=1)),
+            initial_target=start[0], initial_frame=frame, water_mask=water, approach_shore=False,
+            segment_frame=lambda _: Mock(water_px=200000, water_mask=water), plan_frame=Mock(),
+            aim_scan_factory=adaptive if key == "adaptive_flick" else None,
+            make_locked_aim_detector=locked if key != "adaptive_flick" else None,
+            detect_fish=raw, detect_fish_with_water=lambda *_: start,
+            c_vision=Mock(), f_vision=Mock(), detector=Mock(), fd_vision=Mock(), adaptive_tracker=Mock(),
+            stop_ctrl=Mock(**{"check.return_value": None, "timed_stop.return_value": None}),
+            net_guard=Mock(), tracker=Mock(), harvest_counts=Mock(), counters=pond._SessionCounters(),
+            skip_zones=[], target_quality="all", cast_strategy_key=key, verify_fish_before_release=True,
+            predictive_lead=strategy.predictive_lead, direct_first_move=strategy.direct_first_move,
+            bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
+            footprints_vision=None, footprints_state=Mock(),
+        )
+    assert status == "stopped" and selected == start
+    assert adaptive.call_count == (2 if key == "adaptive_flick" else 0)
+    assert locked.call_count == (0 if independent or key == "adaptive_flick" else 2)
+    assert all(call.args[0] is frame and call.args[1] is water for call in locked.call_args_list)
 
 
 def test_inner_bank_single_shadow_and_ambiguous_pair_pass_through():
@@ -439,8 +556,8 @@ def test_inner_bank_single_shadow_and_ambiguous_pair_pass_through():
     frame = np.zeros((720, 1280, 3), np.uint8)
     target = _school_fish(810, 320)
     for hits in ([target], [target, _school_fish(706, 322)]):
-        scan = paired_bank_scan(lambda: lambda _: hits, frame, target, None)()
-        assert scan(frame) is hits
+        scan = paired_bank_scan(frame, target, None)(lambda _: hits)
+        assert scan(frame.copy()) is hits
 
 
 def test_stance_arrow_starts_at_end_of_bank_path_and_points_to_fish():
