@@ -81,6 +81,17 @@ describe('fish selection and reserves', () => {
 });
 
 describe('stock that was not read', () => {
+  it('distinguishes an unscanned fish from a confirmed zero in a partial inventory', () => {
+    const soup = recipe('时鱼汤');
+    const [a, b] = slotCandidates(soup)[0];
+    const read = { ...stock({ [a]: [0, 0, 0] }), coverage: 'partial' as const };
+    expect(reserveStock(read, b, undefined)).toBeNull();
+    expect(reserveStock(read, a, undefined)?.usable).toBe(0);
+    expect(estimateServings(soup, read, {}, [b, b])).toBeNull();
+    expect(estimateServings(soup, read, {}, [[a, b], b])).toBeNull();
+    expect(estimateServings(soup, read, {}, [a, b])).toBe(0);
+  });
+
   it('estimates servings from the counts read only', () => {
     const soup = recipe('时鱼汤');
     const read = stock({ 41002: [2, 0, 0] });

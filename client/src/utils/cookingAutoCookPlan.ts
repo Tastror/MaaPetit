@@ -113,6 +113,11 @@ export const DEFAULT_EXPLORE_PLAN: AutoCookPlan = { ...DEFAULT_AUTO_COOK_PLAN, m
 const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]));
 const QUALITY_RANK: Record<AutoCookQuality, number> = { white: 0, blue: 1, purple: 2, gold: 3 };
 
+/** 只看本次读到的材料，空记录和明确读到的零分开处理。 */
+export function hasStockReading(inventory: CuisineInventory | null, id: string): boolean {
+  return !!inventory?.items[id]?.length;
+}
+
 /** 一种食材所有星级合计的库存 */
 export function totalStock(inventory: CuisineInventory | null, id: string): number {
   return (inventory?.items[id] ?? []).reduce((sum, count) => sum + count, 0);
@@ -184,7 +189,7 @@ export function reserveStock(
   value: ReserveValue | undefined,
   limits: StockLimits = {},
 ): ReserveStock | null {
-  if (!inventory || id === ALL_FISH) return null;
+  if (!hasStockReading(inventory, id) || id === ALL_FISH) return null;
   const quality = cookingItems[id]?.quality;
   const qualityOut = limits.maxQuality !== undefined && quality !== undefined && quality > QUALITY_RANK[limits.maxQuality];
   const legacy = isLegacyReserve(value) ? value : 0;
@@ -454,7 +459,7 @@ export function autoCookParams(plan: AutoCookPlan, explore = false): Record<stri
  * 做得出 k 份当且仅当任取几格，它们能用的食材库存合计都不少于 k × 格数，所以最多能做的份数是
  * 每组槽位「能用的食材库存合计 ÷ 格数」向下取整的最小值。槽位最多 4 格，只有 15 组，
  * 结果是精确的（不会像逐份贪心那样低估几格共用的食材），也不随库存和候选数指数增长。
- * 先去掉库存为 0 的候选，有一格没有可用的食材时直接返回 0。
+ * 部分盘点时只用已读数估算；若做不出一份且瓶颈可能来自未读材料，则不显示估算。
  */
 export function estimateServings(
   recipe: CuisineRecipe,
@@ -475,25 +480,31 @@ export function estimateServings(
     }
     return count;
   };
+  const missing = new Set<number>();
   const slots = detail.map((candidates, index) => {
     const chosen = materials[index];
-    return [...new Set(chosen ? slotIds(chosen) : candidates)].filter((id) => usable(id) > 0);
+    const ids = [...new Set(chosen ? slotIds(chosen) : candidates)];
+    if ((inventory.coverage === 'partial' || inventory.unresolved?.length)
+        && ids.some((id) => !hasStockReading(inventory, id))) missing.add(index);
+    return ids.filter((id) => usable(id) > 0);
   });
-  if (slots.some((slot) => slot.length === 0)) return 0;
   let servings = cap;
   for (let group = 1; group < 1 << slots.length; group += 1) {
     const ids = new Set<string>();
     let size = 0;
+    let incomplete = false;
     slots.forEach((slot, index) => {
       if (!(group & (1 << index))) return;
       size += 1;
+      if (missing.has(index)) incomplete = true;
       for (const id of slot) ids.add(id);
     });
     let total = 0;
     for (const id of ids) total += usable(id);
+    if (total < size && !incomplete) return 0;
     servings = Math.min(servings, Math.floor(total / size));
   }
-  return servings;
+  return servings === 0 && missing.size > 0 ? null : servings;
 }
 
 /** 托盘最多放几份食材：自由烹饪和「探索菜肴」页一样是 4 份（菜谱的格数上限） */

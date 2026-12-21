@@ -186,6 +186,26 @@ describe('the plan list as a controlled component', () => {
     expect(setPlanMaterial(manual, soup.id, 0, null)[0].materials).toEqual([null, otherFish]);
   });
 
+  it('omits unread fish counts and shortages but shows a measured zero', async () => {
+    const inventory = { ...record({ [otherFish]: [0, 0, 0] }).inventory!, coverage: 'partial' as const };
+    await render(React.createElement(AutoCookPlanList, {
+      entries: entries.slice(0, 1), statusById, inventory, limits: {}, onChange: vi.fn(), emptyText: 'empty',
+    }));
+    await click(find('data-autocook-slot', '0').elements('button')[0]);
+    const unread = find('data-autocook-fish', fish).textContent;
+    expect(unread).toBeTruthy();
+    expect(unread).not.toContain('autoCookMaterialStock');
+    expect(find('data-autocook-fish', otherFish).textContent).toContain('count=0');
+    expect(html()).not.toContain('autoCookMaterialShort');
+    await render(React.createElement(AutoCookReserveList, {
+      entries: entries.slice(0, 1), reserve: { [fish]: { keep: { 1: 10 } } }, inventory, onChange: vi.fn(),
+    }));
+    const row = find('data-autocook-reserve-item', fish);
+    expect(row.textContent).not.toContain('autoCookReserveHave');
+    expect(row.textContent).not.toContain('autoCookStockUnknown');
+    expect(row.getAttribute('data-autocook-reserve-flag')).toBeNull();
+  });
+
   it('matches only identical candidate sets and uses the nearest earlier match', () => {
     const slots = [['a', 'b'], ['a'], ['b', 'a'], ['a', 'b']];
     expect(slots.map((_, i) => previousMatchingSlot(slots, i))).toEqual([-1, -1, 0, 2]);

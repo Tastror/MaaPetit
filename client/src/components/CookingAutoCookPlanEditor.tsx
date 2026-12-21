@@ -33,6 +33,7 @@ import {
   addReserve,
   estimateServings,
   explorable,
+  hasStockReading,
   materialShortages,
   movePlanEntry,
   previousMatchingSlot,
@@ -261,7 +262,7 @@ function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
   const slots = slotCandidates(recipe);
   if (!slots.length) return null;
   const stock = (id: string) => usableStock(inventory, id, limits);
-  const shortages = inventory ? materialShortages(entry, stock) : [];
+  const shortages = materialShortages(entry, stock).filter(({ id }) => hasStockReading(inventory, id));
   return (
     <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[54px] text-caption text-text-secondary">
       {slots.map((candidates, slot) => {
@@ -275,7 +276,7 @@ function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
               const name = itemName(id);
               return {
                 value: id,
-                label: inventory ? t('cookingWorkbench.autoCookMaterialStock', { name, count: stock(id) }) : name,
+                label: hasStockReading(inventory, id) ? t('cookingWorkbench.autoCookMaterialStock', { name, count: stock(id) }) : name,
               };
             }),
         ];
@@ -411,7 +412,7 @@ export function AutoCookPlanList({
                 )}
               </span>
             )}
-            {(servings !== null || showStockUnknown) && (
+            {(servings !== null || (showStockUnknown && !inventory)) && (
               <div className={clsx('shrink-0 text-caption tabular-nums', short ? 'text-warning' : 'text-text-secondary')}>
                 {servings === null
                   ? t('cookingWorkbench.autoCookStockUnknown')
@@ -596,7 +597,7 @@ function ReserveRow({
           className={clsx('ml-auto whitespace-nowrap text-caption tabular-nums', zero ? 'font-semibold text-error' : 'text-text-secondary')}
           data-autocook-reserve-usable={stock ? stock.usable : 'unknown'}
         >
-          {group ? null : stock
+          {group || (inventory && !stock) ? null : stock
             ? t('cookingWorkbench.autoCookReserveUsable', { count: stock.usable })
             : t('cookingWorkbench.autoCookStockUnknown')}
         </span>
@@ -674,10 +675,10 @@ export function AutoCookReserveList({
   const options = candidates.map((id) => {
     if (id === ALL_FISH) return { value: id, label: t('cookingWorkbench.autoCookAllFish') };
     const name = itemName(id);
-    return { value: id, label: inventory ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
+    return { value: id, label: hasStockReading(inventory, id) ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
   });
   return (
-    <div className="mp-card space-y-2 p-3 text-xs text-text-secondary" data-autocook-reserve>
+    <div className="mp-card space-y-2 px-3 py-2 text-xs text-text-secondary" data-autocook-reserve>
       {(label || candidates.length > 0) && (
         <div className="flex flex-wrap items-center gap-2">
           {label && <span className="font-semibold text-text-primary">{label}</span>}
