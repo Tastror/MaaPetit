@@ -4,40 +4,58 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown } from 'lucide-react';
 import { useDropdownPosition } from './ui/SelectDropdown';
-import { slotIds } from '@/utils/cookingAutoCookPlan';
+import { FOLLOW_PREVIOUS, slotIds } from '@/utils/cookingAutoCookPlan';
 import type { SlotMaterial } from '@/utils/cookingPlanOption';
 
-export function CookingFishPicker({ value, options, ariaLabel, onChange, disabled }: {
-  value: SlotMaterial;
+type MaterialPickerProps = {
   options: { value: string; label: string }[];
   ariaLabel: string;
-  onChange: (value: SlotMaterial) => void;
   disabled: boolean;
-}) {
+} & (
+  | { mode: 'fish'; value: SlotMaterial; onChange: (value: SlotMaterial) => void }
+  | { mode: 'reserve'; onChange: (id: string) => void }
+);
+
+export function CookingMaterialPicker(props: MaterialPickerProps) {
+  const { options, ariaLabel, disabled } = props;
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  // 打开时确定置顶项，连续勾选或取消时不移动鼠标下的行。
+  const [pinned, setPinned] = useState<ReadonlySet<string> | null>(null);
+  const open = pinned !== null;
   const [query, setQuery] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const close = useCallback(() => {
-    setOpen(false);
+    setPinned(null);
     setQuery('');
   }, []);
   useEffect(() => { if (disabled) close(); }, [disabled, close]);
   const { position, portalZClass } = useDropdownPosition({
     open, triggerRef, menuRef, onClose: close, minWidth: 225, maxMenuHeight: 320, align: 'start',
   });
-  const selected = slotIds(value);
+  const selected = props.mode === 'fish' ? slotIds(props.value) : [];
+  const search = query.trim().toLowerCase();
+  const visible = pinned
+    ? options.filter((option) => !option.value || option.label.toLowerCase().includes(search))
+      .sort((a, b) => Number(pinned.has(b.value)) - Number(pinned.has(a.value)))
+    : [];
   const labels = selected.map((key) => options.find((option) => option.value === key)?.label ?? key);
+  const placeholder = options.find((option) => !option.value)?.label ?? ariaLabel;
   const toggle = (key: string) => {
-    if (!key) {
-      onChange(null);
+    if (props.mode === 'reserve') {
+      props.onChange(key);
       close();
       return;
     }
-    const next = selected.includes(key) ? selected.filter((item) => item !== key) : [...selected, key];
-    onChange(next.length > 1 ? next : next[0] ?? null);
+    if (!key || key === FOLLOW_PREVIOUS) {
+      props.onChange(key || null);
+      close();
+      return;
+    }
+    const current = selected.includes(FOLLOW_PREVIOUS) ? [] : selected;
+    const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key];
+    props.onChange(next.length > 1 ? next : next[0] ?? null);
   };
   return (
     <>
@@ -45,9 +63,9 @@ export function CookingFishPicker({ value, options, ariaLabel, onChange, disable
         type="button" ref={triggerRef} disabled={disabled} aria-label={ariaLabel}
         className="mp-select-trigger mp-control-sm inline-flex max-w-60 items-center gap-2"
         aria-expanded={open} aria-controls={open ? id : undefined} data-mp-tooltip={labels.join('、') || undefined}
-        onClick={() => open ? close() : setOpen(true)}
+        onClick={() => open ? close() : setPinned(new Set(selected.length ? selected : ['']))}
       >
-        <span className="truncate">{labels.slice(0, 2).join('、') || options[0].label}</span>
+        <span className={clsx('truncate', props.mode === 'reserve' && 'text-text-muted')}>{labels.slice(0, 2).join('、') || placeholder}</span>
         {labels.length > 2 && <span className="tabular-nums">+{labels.length - 2}</span>}
         <ChevronDown className="h-3.5 w-3.5 shrink-0" />
       </button>
@@ -63,15 +81,18 @@ export function CookingFishPicker({ value, options, ariaLabel, onChange, disable
             onChange={(event) => setQuery(event.target.value)}
           />
           <div className="overflow-y-auto">
-            {options.filter((option) => !option.value || option.label.toLowerCase().includes(query.trim().toLowerCase())).map((option) => {
+            {!visible.length && <p className="px-2 py-1.5 text-text-muted">{t('cookingWorkbench.noMatch')}</p>}
+            {visible.map((option) => {
               const checked = option.value ? selected.includes(option.value) : !selected.length;
               return (
                 <button
-                  key={option.value} type="button" aria-pressed={checked} data-autocook-fish={option.value}
+                  key={option.value} type="button" aria-pressed={props.mode === 'fish' ? checked : undefined}
+                  data-autocook-fish={props.mode === 'fish' ? option.value : undefined}
+                  data-autocook-reserve-option={props.mode === 'reserve' ? option.value : undefined}
                   className={clsx('flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-bg-hover', checked ? 'bg-accent/10 text-accent' : 'text-text-primary')}
                   onClick={() => toggle(option.value)}
                 >
-                  {option.label}
+                  <span className="min-w-0 break-words">{option.label}</span>
                   {checked && <Check className="h-4 w-4 shrink-0" />}
                 </button>
               );

@@ -87,7 +87,7 @@ from maapetit.agent.next.l3 import (
     StoveMacros,
     Used,
 )
-from maapetit.agent.next.l3.cooking_budget import KEEP_ALL
+from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
@@ -537,9 +537,9 @@ def _reserve(where: str, value: Any, starred: bool, errors: list[str]) -> Reserv
             return None
         count = KEEP_ALL if raw in (KEEP_ALL, "-1") else _keep_count(raw)
         if count is None:
-            errors.append(f"{where}{_level(level)}的数量「{raw}」不是 0 或正整数")
+            errors.append(f"{where}{_level(level)}的数量「{raw}」应为 -1、0 或正整数")
             return None
-        keep[level] = count
+        keep[level] = higher_keep(keep[level], count)
     return Reserve((keep[0], keep[1], keep[2], keep[3]), stars)
 
 
@@ -574,7 +574,7 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
                 continue
             reserve = _reserve(f"保留数量里「{name}」", value, name in recipes.starred, errors)
             if reserve is not None and not reserve.empty:
-                keep[name] = reserve
+                keep[name] = keep.get(name, NO_RESERVE).with_minimum(reserve)
         if group is not None and not group.empty:
             for name in recipes.tags:
                 if recipes.is_fish(name):
@@ -593,7 +593,7 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
             elif name is None or match is None:
                 notes.append(f"保留数量里的「{part}」认不出是哪种食材，已忽略")
             elif count := _keep_count(match["count"]):
-                keep[name] = Reserve(total=count)
+                keep[name] = keep.get(name, NO_RESERVE).with_minimum(Reserve(total=count))
     return keep, notes
 
 

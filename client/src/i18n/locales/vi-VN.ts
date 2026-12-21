@@ -3296,12 +3296,13 @@ export default {
 
   // Cooking Recipe Workbench
   cookingWorkbench: {
-    autoCookReserveStars: "Phạm vi sao của {{name}}",
-    autoCookReserveStarsHint: "Ô chọn nguyên liệu này chỉ dùng các mức sao đã chọn; không chọn mức nào thì theo cài đặt sao chung",
-    autoCookReserveStarsGlobal: "Theo cài đặt chung",
     autoCookReserveLevel: "{{level}} giữ",
     autoCookReserveLevelNone: "Giữ",
     autoCookAllFish: "Tất cả các loài cá",
+    autoCookFollowPrevious: "Giống lựa chọn trước ({{material}})",
+    autoCookClearConfirm: "Xóa toàn bộ {{count}} món trong kế hoạch nấu ăn?",
+    exploreClearConfirm: "Xóa toàn bộ {{count}} món trong danh sách khám phá?",
+    autoCookReserveCountHint: "Nhập số lượng cần giữ lại. 0 cho phép dùng hết. -1 hiển thị là ∞ và giữ lại tất cả.\nNếu các quy tắc trùng hoặc mâu thuẫn, ưu tiên giá trị giữ lại nhiều nguyên liệu nhất.",
     autoCookReserveLevelCount: "Số {{name}} {{level}} cần giữ",
     autoCookReserveNoStars: "Không sao",
     autoCookReserveHave: "Kho {{count}}",

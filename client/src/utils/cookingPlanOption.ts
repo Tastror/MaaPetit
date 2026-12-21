@@ -7,9 +7,9 @@
  * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，
  *   portions 为 0 表示做到食材用完，target 只在「自动探索」页签发起时出现（另带 explore: true）。
  *   任务选项里旧版留下的 target 'unlock'、0 份的条目，智能体去掉不做，编辑器和摘要也不算；
- * - 保留数量：`{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，按星级填：
- *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「食材星级范围」），keep 是每个星级至少留几个
- *   （0～999，缺的星级按 0）；没有星级的食材只用 `"0"` 这一级，不设 stars。都是 0 又没有 stars 的一项不起作用
+ * - 保留数量：`{"材料 id": {"keep": {"1": 4, "2": 0, "3": -1}}}`，按星级填：
+ *   keep 是每个星级至少留几个（0～999，-1 全部保留，缺的星级按 0）。旧 stars 只能缩小全局范围，
+ *   未选星级转为 -1。没有星级的食材只用 `"0"` 这一级。都是 0 又没有 stars 的一项不起作用
  *   （留在列表里方便再改，智能体忽略）。旧格式 `{"材料 id": 0～999}`（所有星级合计）也能读，智能体照旧遵守。
  * 空文本按空清单处理。
  *
@@ -30,6 +30,7 @@ export interface PlanOptionItem {
   recipe: string;
   portions: number;
   materials?: SlotMaterial[];
+  followPrevious?: number[];
   target?: 'cook' | 'unlock';
 }
 
@@ -52,10 +53,12 @@ const isCount = (value: unknown): value is number =>
 
 function isPlanItem(item: unknown): item is PlanOptionItem {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-  const { recipe, portions, materials, target } = item as Record<string, unknown>;
+  const { recipe, portions, materials, target, followPrevious } = item as Record<string, unknown>;
   return (
     typeof recipe === 'string' &&
     isCount(portions) &&
+    (followPrevious === undefined || (Array.isArray(followPrevious) &&
+      followPrevious.every((index) => Number.isInteger(index) && index > 0 && Array.isArray(materials) && index < materials.length))) &&
     (materials === undefined ||
       (Array.isArray(materials) && materials.every((id) => id === null || typeof id === 'string' ||
         (Array.isArray(id) && id.length > 0 && id.every((item) => typeof item === 'string' && item.length > 0))))) &&

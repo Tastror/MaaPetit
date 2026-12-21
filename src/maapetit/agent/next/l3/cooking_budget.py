@@ -28,13 +28,18 @@ STAR_LEVELS = (1, 2, 3)
 KEEP_ALL = -1
 
 
+def higher_keep(left: int, right: int) -> int:
+    """KEEP_ALL outranks any finite reserve."""
+    return KEEP_ALL if KEEP_ALL in (left, right) else max(left, right)
+
+
 @dataclass(frozen=True)
 class Reserve:
     """What to leave of one ingredient, and the star levels its chosen slots may use.
 
     ``keep`` gives the units to leave of each star level, indexed 0 to 3 (0 is a material without
-    star levels). ``stars`` are the star levels its chosen slots may use; None leaves that to the
-    task's 食材星级范围. ``total`` is the old format: units to leave of every star level and
+    star levels). A legacy ``stars`` list can further restrict the task's 食材星级范围.
+    ``total`` is the old format: units to leave of every star level and
     quality together. It may coexist with a per-level fish minimum."""
 
     keep: tuple[int, int, int, int] = (0, 0, 0, 0)
@@ -42,12 +47,16 @@ class Reserve:
     total: int = 0
 
     def with_minimum(self, minimum: Reserve) -> Reserve:
-        """Combine independent per-level floors. KEEP_ALL outranks any finite count."""
+        """Intersect legacy ranges and keep the larger minimum at each level and overall."""
         def higher(level: int) -> int:
-            pair = self.kept(level), minimum.kept(level)
-            return KEEP_ALL if KEEP_ALL in pair else max(pair)
+            return higher_keep(self.kept(level), minimum.kept(level))
 
-        return replace(self, keep=(higher(0), higher(1), higher(2), higher(3)))
+        stars = self.stars
+        if stars is None:
+            stars = minimum.stars
+        elif minimum.stars is not None:
+            stars = tuple(level for level in stars if level in minimum.stars)
+        return Reserve((higher(0), higher(1), higher(2), higher(3)), stars, max(self.total, minimum.total))
 
     @property
     def by_star(self) -> bool:
@@ -60,18 +69,12 @@ class Reserve:
         return not self.by_star and self.total <= 0
 
     def allows(self, stars: int, max_stars: int = 3) -> bool:
-        """A stack showing ``stars`` may go into a slot chosen for the ingredient. Without settings
-        per star level the task's range (``max_stars``) decides, and a stack showing no stars
-        always may, as before. With them, the ingredient's own range decides (the task's when it
-        has none), and a stack showing no stars may only when no star level has a reserve: its
-        level cannot be told, so it could be one meant to be kept."""
-        if self.kept(stars) == KEEP_ALL:
+        """Only use levels within both ranges. An unread level could be one to keep."""
+        if stars > max_stars or self.kept(stars) == KEEP_ALL:
             return False
-        if not self.by_star:
-            return stars <= max_stars
         if stars == NO_STARS:
             return self.stars is None and not any(self.keep[1:])
-        return stars in self.stars if self.stars is not None else stars <= max_stars
+        return self.stars is None or stars in self.stars
 
     def kept(self, stars: int) -> int:
         """Units to leave of star level ``stars``."""

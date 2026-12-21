@@ -24,7 +24,7 @@ export type ReserveLevelKey = '0' | '1' | '2' | '3';
 
 /**
  * 一种食材的保留数量（交给智能体的格式，见 cookingPlanOption.ts）：
- * - stars：指定了这种食材的槽位只用这几个星级；没有这一项时按全局的「食材星级范围」。没有星级的食材不设。
+ * - stars：兼容旧方案。读取时将未选星级转成全部保留，已选星级也受全局上限约束。
  * - keep：每个星级做完后至少留几个，键是星级（"1"～"3"，没有星级的食材用 "0"），缺的星级按 0。
  */
 export interface ReserveEntry {
@@ -44,6 +44,8 @@ export interface AutoCookPlanEntry {
   portions: number;
   /** 每个槽位指定的食材（材料 id），null 表示用游戏自动放的 */
   materials: SlotMaterial[];
+  /** 跟随前一个同类槽位的下标。materials 始终保留实际选项，供估算和执行使用。 */
+  followPrevious?: number[];
   /** 'unlock' 只用在「自动探索」的清单：先探索，0 份；自动做菜只做学会了的菜，都是 'cook' */
   target?: AutoCookTarget;
 }
@@ -132,11 +134,11 @@ function levelCounts(inventory: CuisineInventory | null, id: string): [ReserveLe
   return reserveLevels(id).map((level) => [level, 0]);
 }
 
-/** 这个星级能不能用：没有星级的总能用；有星级的按这种食材自己的星级范围，没设时按全局上限 */
+/** 食材的旧星级设置只能缩小全局范围。 */
 function levelAllowed(level: ReserveLevel, value: ReserveValue | undefined, maxStars: AutoCookStars = 3): boolean {
   if (level === NO_STAR_LEVEL) return true;
   const own = value !== undefined && !isLegacyReserve(value) ? value.stars : undefined;
-  return own?.length ? own.includes(level) : level <= maxStars;
+  return level <= maxStars && (!own?.length || own.includes(level));
 }
 
 export function isLegacyReserve(value: ReserveValue | undefined): value is number {
@@ -148,11 +150,6 @@ export function reserveActive(value: ReserveValue | undefined): boolean {
   if (value === undefined) return false;
   if (isLegacyReserve(value)) return value > 0;
   return Boolean(value.stars?.length) || Object.values(value.keep).some((count) => count !== 0);
-}
-
-/** 指定了这种食材的槽位能用的星级：它自己的星级范围，没设时按全局上限；没有星级的食材只有 0 */
-export function reserveStars(id: string, value: ReserveValue | undefined, maxStars: AutoCookStars = 3): ReserveLevel[] {
-  return reserveLevels(id).filter((level) => levelAllowed(level, value, maxStars));
 }
 
 /** 一个星级的库存、保留和还能用的 */
@@ -198,12 +195,12 @@ export function reserveStock(
     const local = typeof value === 'object' ? value.keep[key] ?? 0 : 0;
     const global = defaults?.keep[key] ?? 0;
     const keep = local === KEEP_ALL || global === KEEP_ALL ? KEEP_ALL : Math.max(local, global);
-    const inside = levelAllowed(level, value, limits.maxStars);
+    const inside = !qualityOut && levelAllowed(level, value, limits.maxStars);
     return { level, have, keep, allowed: inside, usable: inside && keep !== KEEP_ALL ? Math.max(0, have - keep) : 0, over: keep > have };
   });
   let usable = levels.reduce((sum, level) => sum + level.usable, 0);
   if (legacy > 0) usable = Math.max(0, Math.min(usable, levels.reduce((sum, level) => sum + level.have, 0) - legacy));
-  return { levels, usable: qualityOut ? 0 : usable, qualityOut };
+  return { levels, usable, qualityOut };
 }
 
 /**
@@ -248,6 +245,19 @@ export function slotCandidates(recipe: CuisineRecipe): string[][] {
   return (cookingDetails[recipe.name]?.slotItems ?? []).map((slot) => [...new Set(slot)]);
 }
 
+/** 仅在选择器里使用，不能写入食材 id 列表。 */
+export const FOLLOW_PREVIOUS = '@previous';
+
+export function previousMatchingSlot(slots: string[][], index: number): number {
+  const current = slots[index];
+  if (!current?.length) return -1;
+  for (let i = index - 1; i >= 0; i--) {
+    const earlier = slots[i];
+    if (current.length === earlier.length && current.every((id) => earlier.includes(id))) return i;
+  }
+  return -1;
+}
+
 /**
  * 指定了食材的菜要做的份数超过可用库存（`stockOf`，范围内、扣掉保留数量后）时，列出不够的食材
  * （同一种食材用在两格要两倍）。智能体开始做这道菜时会按游戏里的实际库存拒绝；
@@ -272,7 +282,7 @@ function clampReserve(raw: unknown): number | null {
   return Number.isFinite(count) ? Math.min(AUTO_COOK_MAX_RESERVE, Math.max(0, count)) : null;
 }
 
-/** 一种食材按星级的保留：只留它有的星级，个数取 0 到 999 的整数；星级范围只留 1～3，空的去掉（按全局） */
+/** 把旧方案排除的星级显示为 ∞，避免移除星级按钮后留下无法编辑的限制。 */
 export function sanitizeReserveEntry(id: string, value: unknown): ReserveEntry {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const levels = reserveLevels(id);
@@ -286,7 +296,12 @@ export function sanitizeReserveEntry(id: string, value: unknown): ReserveEntry {
   const stars = id !== ALL_FISH && Array.isArray(raw.stars) && levels[0] !== NO_STAR_LEVEL
     ? AUTO_COOK_STARS.filter((level) => (raw.stars as unknown[]).includes(level))
     : [];
-  return stars.length ? { stars, keep } : { keep };
+  if (stars.length) {
+    for (const level of AUTO_COOK_STARS) {
+      if (!stars.includes(level)) keep[level] = KEEP_ALL;
+    }
+  }
+  return { keep };
 }
 
 /** 保留数量：只留认识的食材；旧格式的一个数保留原样（取 0 到 999 的整数），其余按 sanitizeReserveEntry */
@@ -306,10 +321,12 @@ export function sanitizeReserve(value: unknown): Record<string, ReserveValue> {
   return reserve;
 }
 
-function sanitizeMaterials(recipe: CuisineRecipe, value: unknown): SlotMaterial[] {
+function sanitizeMaterials(
+  recipe: CuisineRecipe, value: unknown, links: unknown,
+): Pick<AutoCookPlanEntry, 'materials' | 'followPrevious'> {
   const slots = slotCandidates(recipe);
   const raw = Array.isArray(value) ? value : [];
-  return slots.map((candidates, index) => {
+  const materials = slots.map((candidates, index) => {
     const id = raw[index];
     if (Array.isArray(id) && candidates.every(isFish)) {
       const ids = [...new Set(id.filter((item): item is string => typeof item === 'string' && candidates.includes(item)))];
@@ -317,6 +334,18 @@ function sanitizeMaterials(recipe: CuisineRecipe, value: unknown): SlotMaterial[
     }
     return typeof id === 'string' && candidates.includes(id) ? id : null;
   });
+  const followPrevious: number[] = [];
+  if (Array.isArray(links)) {
+    // 只向前查找，按槽位顺序更新，连续跟随时一次就能传到最后一格。
+    for (let index = 1; index < slots.length; index++) {
+      if (!links.includes(index)) continue;
+      const source = previousMatchingSlot(slots, index);
+      if (source < 0) continue;
+      materials[index] = materials[source];
+      followPrevious.push(index);
+    }
+  }
+  return followPrevious.length ? { materials, followPrevious } : { materials };
 }
 
 /** 校验从本机读回或外部传入的方案：去掉不认识或找不到的菜、重复的菜和越界的轮数 */
@@ -330,7 +359,7 @@ export function sanitizePlan(
   const entries: AutoCookPlanEntry[] = [];
   for (const item of Array.isArray(raw.entries) ? raw.entries : []) {
     if (!item || typeof item !== 'object') continue;
-    const fields = item as { recipe?: unknown; portions?: unknown; rounds?: unknown; materials?: unknown; target?: unknown };
+    const fields = item as Record<string, unknown>;
     if (typeof fields.recipe !== 'string') continue;
     const found = recipeById.get(fields.recipe);
     if (!found || !accept(found) || entries.some((entry) => entry.recipe === fields.recipe)) continue;
@@ -339,7 +368,7 @@ export function sanitizePlan(
     entries.push({
       recipe: fields.recipe,
       portions: clampPortions(portions),
-      materials: sanitizeMaterials(found, fields.materials),
+      ...sanitizeMaterials(found, fields.materials, fields.followPrevious),
       target: fields.target === 'unlock' ? 'unlock' : 'cook',
     });
     if (entries.length >= AUTO_COOK_MAX_DISHES) break;
@@ -386,14 +415,14 @@ export function planParam(entries: readonly AutoCookPlanEntry[]): AutoCookPlanPa
 /** 保留非零数量，包括全部保留的 -1。 */
 export function reserveParam(reserve: Readonly<Record<string, ReserveValue>>): Record<string, ReserveValue> {
   const sent: Record<string, ReserveValue> = {};
-  for (const [id, value] of Object.entries(reserve)) {
+  for (const [id, value] of Object.entries(sanitizeReserve(reserve))) {
     if (!reserveActive(value)) continue;
     if (isLegacyReserve(value)) {
       sent[id] = value;
       continue;
     }
     const keep = Object.fromEntries(Object.entries(value.keep).filter(([, count]) => count !== 0));
-    sent[id] = value.stars?.length ? { stars: [...value.stars], keep } : { keep };
+    sent[id] = { keep };
   }
   return sent;
 }
@@ -418,8 +447,7 @@ export function autoCookParams(plan: AutoCookPlan, explore = false): Record<stri
 
 /**
  * 按库存记录估算最多能做几份：每份给每个槽位各取一个候选食材。
- * 只算品质和星级范围内、这次读到的、扣掉保留数量后的库存（见 usableStock：每种食材按它自己的星级范围，
- * 每个星级不碰保留线）；指定了食材的槽位只用选中的食材。
+ * 只算品质和星级范围内、这次读到的、扣掉保留数量后的库存；指定了食材的槽位只用选中的食材。
  * 没有库存记录或没有槽位资料时返回 null。
  *
  * 做 k 份就是每格要 k 个、每种食材最多给出它的库存，这是一个小规模的流量问题。按 Hall 定理，
@@ -602,10 +630,14 @@ export function setPlanMaterial(
   slot: number,
   material: SlotMaterial,
 ): AutoCookPlanEntry[] {
-  return updateEntry(entries, recipe, (entry) => {
-    const materials = [...entry.materials];
-    materials[slot] = material;
-    return { ...entry, materials };
+  const found = recipeById.get(recipe);
+  if (!found) return [...entries];
+  return updateEntry(entries, recipe, ({ materials, followPrevious = [], ...entry }) => {
+    const next = [...materials];
+    const links = followPrevious.filter((index) => index !== slot);
+    if (material === FOLLOW_PREVIOUS) links.push(slot);
+    else next[slot] = material;
+    return { ...entry, ...sanitizeMaterials(found, next, links) };
   });
 }
 
@@ -640,20 +672,6 @@ export function setReserveKeep(
   return { ...reserve, [material]: { ...entry, keep } };
 }
 
-/**
- * 设一种食材的星级范围；空数组表示不单独设，按全局的「食材星级范围」。
- * 旧格式的一项一改就换成按星级，各星级保留先填 0。
- */
-export function setReserveStars(
-  reserve: Readonly<Record<string, ReserveValue>>,
-  material: string,
-  stars: readonly AutoCookStars[],
-): Record<string, ReserveValue> {
-  const entry = entryOf(reserve[material]);
-  const chosen = AUTO_COOK_STARS.filter((level) => stars.includes(level));
-  return { ...reserve, [material]: chosen.length ? { stars: chosen, keep: entry.keep } : { keep: entry.keep } };
-}
-
 /*
  * 自动流任务选项里的清单和保留数量（JSON 文本，形状见 cookingPlanOption.ts）和编辑组件之间的换算。
  * 读的时候按方案的规则去掉认不出的菜和食材；写回的形状和 autoCookParams 交给智能体的一样。
@@ -672,7 +690,9 @@ export function reserveFromOption(value: string): Record<string, ReserveValue> |
 }
 
 export function planOptionValue(entries: readonly AutoCookPlanEntry[]): string {
-  return JSON.stringify(planParam(asCookPlan(sanitizePlan({ entries })).entries));
+  const cooked = asCookPlan(sanitizePlan({ entries })).entries;
+  return JSON.stringify(cooked.map(({ recipe, portions, materials, followPrevious }) =>
+    ({ recipe, portions, materials, followPrevious })));
 }
 
 /** 和 autoCookParams 的 reserve 一样，只是留着 0 和不起作用的项：编辑时把个数清空，这一行不会消失 */

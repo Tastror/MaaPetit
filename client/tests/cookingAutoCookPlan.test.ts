@@ -5,6 +5,7 @@ import { cookingDetails, cookingItems } from '@/utils/handbookCooking';
 import {
   AUTO_COOK_MAX_DISHES,
   AUTO_COOK_PLAN_KEY,
+  FOLLOW_PREVIOUS,
   autoCookParams,
   estimateServings,
   loadAutoCookPlan,
@@ -19,7 +20,6 @@ import {
   reserveStock,
   sanitizeReserve,
   setReserveKeep,
-  setReserveStars,
   totalStock,
   usableStock,
 } from '@/utils/cookingAutoCookPlan';
@@ -40,6 +40,28 @@ const recipe = (name: string) => CUISINE_RECIPES.find((entry) => entry.name === 
 const stock = (items: Record<string, number[]>) => ({ items, source: 'manual' as const, updated_at: null });
 
 describe('fish selection and reserves', () => {
+  it('persists a link across app restarts and counts both slots against the same stock', async () => {
+    const soup = recipe('时鱼汤');
+    const [a, b] = slotCandidates(soup)[0];
+    const { useAutoCookPlanStore } = await import('@/stores/cookingAutoCookPlanStore');
+    const store = useAutoCookPlanStore.getState();
+    store.add(soup.id);
+    store.setMaterial(soup.id, 1, FOLLOW_PREVIOUS);
+    expect(loadAutoCookPlan().entries[0]).toMatchObject({ materials: [null, null], followPrevious: [1] });
+    vi.resetModules();
+    const restored = (await import('@/stores/cookingAutoCookPlanStore')).useAutoCookPlanStore.getState();
+    restored.setMaterial(soup.id, 0, [a, b]);
+    const saved = loadAutoCookPlan();
+    const entry = saved.entries[0];
+    expect(entry.materials).toEqual([[a, b], [a, b]]);
+    expect(estimateServings(soup, stock({ [a]: [6, 0, 0], [b]: [4, 0, 0] }), {}, entry.materials)).toBe(5);
+    expect(autoCookParams(saved).plan).toEqual([{ recipe: soup.id, portions: entry.portions, materials: entry.materials }]);
+    restored.setMaterial(soup.id, 1, null);
+    restored.setMaterial(soup.id, 0, b);
+    expect(loadAutoCookPlan().entries[0].materials).toEqual([b, null]);
+    expect(loadAutoCookPlan().entries[0]).not.toHaveProperty('followPrevious');
+  });
+
   it('keeps slot selections and combines each level without adding the two reserves', () => {
     const soup = recipe('时鱼汤');
     const [a, b, c] = slotCandidates(soup)[0];
@@ -133,7 +155,7 @@ describe('auto-cook plan', () => {
       max_quality: 'purple',
       max_stars: 2,
       // A row of zeros stays on the tab but keeps nothing back; an old-format count goes as it was.
-      reserve: { [fish]: { stars: [1], keep: { 1: 4 } }, 41002: 3 },
+      reserve: { [fish]: { keep: { 1: 4, 2: -1, 3: -1 } }, 41002: 3 },
       auto_max_batch: true,
       stop_when_daily_full: false,
     });
@@ -163,7 +185,7 @@ describe('auto-cook plan', () => {
         ['时鱼汤', 12, [null, fish]],
       ]);
     expect(JSON.parse(values.get(AUTO_COOK_PLAN_KEY)!))
-      .toMatchObject({ maxQuality: 'gold', maxStars: 1, reserve: { [fish]: { stars: [1], keep: { 1: 6 } } } });
+      .toMatchObject({ maxQuality: 'gold', maxStars: 1, reserve: { [fish]: { keep: { 1: 6, 2: -1, 3: -1 } } } });
     store.setReserve(fish, { keep: { 1: 5000, 2: -3 } });
     expect(useAutoCookPlanStore.getState().plan.reserve).toEqual({ [fish]: { keep: { 1: 999, 2: 0 } } });
     store.remove('天然沙拉');
@@ -291,7 +313,7 @@ describe('the reserve per star level', () => {
       99999999: { keep: { 1: 5 } },
     });
     expect(reserve).toEqual({
-      41002: { stars: [1, 3], keep: { 1: 3, 2: 0, 3: 999 } },
+      41002: { keep: { 1: 3, 2: -1, 3: 999 } },
       30161: { keep: { 0: 4 } }, // no star levels: no star range, only "0"
       41006: { keep: {} }, // an empty range means the global one
     });
@@ -312,7 +334,7 @@ describe('the reserve per star level', () => {
     ]);
   });
 
-  it('gives each level its stock less its reserve, within the ingredient\'s own range or the global one', () => {
+  it('gives each level its stock less its reserve, within the ingredient\'s own range and the global one', () => {
     const only1 = { stars: [1 as const], keep: { 1: 4 } };
     expect(reserveStock(items, '41002', only1)).toEqual({
       levels: [
@@ -327,8 +349,26 @@ describe('the reserve per star level', () => {
     expect(usableStock(items, '41002', { reserve: { 41002: { stars: [1], keep: { 1: 4, 2: 999 } } } })).toBe(6);
     // Without a range of its own the global one applies; each level stops at its own reserve.
     expect(usableStock(items, '41002', { maxStars: 2, reserve: { 41002: { keep: { 1: 4, 2: 9 } } } })).toBe(6);
-    expect(usableStock(items, '41002', { maxStars: 1, reserve: { 41002: { stars: [3], keep: {} } } })).toBe(8);
+    expect(usableStock(items, '41002', { maxStars: 1, reserve: { 41002: { stars: [3], keep: {} } } })).toBe(0);
     expect(usableStock(items, '30161', { maxStars: 1, reserve: { 30161: { keep: { 0: 4 } } } })).toBe(3);
+  });
+
+  it('applies quality and star caps before the strictest reserve per fish and level', () => {
+    const ids = slotCandidates(recipe('时鱼汤'))[0];
+    const tilapia = ids.find((id) => cookingItems[id].name === '罗非鱼')!;
+    const rare = ids.find((id) => cookingItems[id].quality > 0)!;
+    const inventory = stock({ [tilapia]: [20, 8, 6], 41002: [20, 8, 6], [rare]: [20, 8, 6] });
+    const reserve = sanitizeReserve({
+      all_fish: { keep: { 1: 10, 2: -1, 3: -1 } },
+      [tilapia]: { keep: { 1: 15, 2: 0 } },
+      41002: { keep: { 1: 2, 3: 2 } },
+    });
+    const limits = { maxQuality: 'white', maxStars: 1, reserve } as const;
+    expect(usableStock(inventory, tilapia, limits)).toBe(5);
+    expect(usableStock(inventory, '41002', limits)).toBe(10);
+    expect(usableStock(inventory, rare, limits)).toBe(0);
+    expect(usableStock(inventory, tilapia, { ...limits, maxStars: 3 })).toBe(5);
+    expect(usableStock(inventory, tilapia, { ...limits, reserve: { [tilapia]: { keep: {} } } })).toBe(20);
   });
 
   it('flags a level kept beyond its stock and an ingredient with nothing left to use', () => {
@@ -345,14 +385,11 @@ describe('the reserve per star level', () => {
   it('switches an old-format row to per star level on the first change, without splitting the total', () => {
     const old = { 41002: 4, 41006: 2 };
     expect(setReserveKeep(old, '41002', 2, 3)).toEqual({ 41002: { keep: { 2: 3 } }, 41006: 2 });
-    expect(setReserveStars(old, '41002', [1])).toEqual({ 41002: { stars: [1], keep: {} }, 41006: 2 });
-    expect(setReserveStars({ 41002: { stars: [1], keep: { 1: 2 } } }, '41002', [])).toEqual({ 41002: { keep: { 1: 2 } } });
-    expect(setReserveStars({}, '41002', [3, 1])).toEqual({ 41002: { stars: [1, 3], keep: {} } });
     expect(addReserve(old, '41003')).toEqual({ ...old, 41003: { keep: {} } });
     expect(addReserve(old, '41002')).toEqual(old);
     expect(removeReserve(old, '41002')).toEqual({ 41006: 2 });
     expect(reserveParam({ 41002: { keep: { 1: 0, 2: 3 } }, 41006: { keep: {} }, 41003: 0, 41001: { stars: [2], keep: {} } }))
-      .toEqual({ 41002: { keep: { 2: 3 } }, 41001: { stars: [2], keep: {} } });
+      .toEqual({ 41002: { keep: { 2: 3 } }, 41001: { keep: { 1: -1, 3: -1 } } });
   });
 
   it('estimates servings by the new rule, per star level and the ingredient\'s own range', () => {
