@@ -88,6 +88,7 @@ from maapetit.agent.next.l3 import (
     Used,
 )
 from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
+from maapetit.agent.next.l3.cooking_slots import Survey
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
@@ -110,7 +111,7 @@ SKIPPED = ("hq_warning_modal", "blue_slot", "purple_slot", "gold_slot", "no_slot
            "ingredient_choice_failed", "free_cook_skipped")
 FAILED = ("missing_templates", "cooking_ui_not_found", "cooking_ui_closed", "quantity_not_set", "quantity_unknown",
           "batch_bar_missing", "cook_start_no_response", "hq_confirm_no_response", "round_timeout", "start_stale",
-          "cook_other_dish")
+          "cook_other_dish", "ingredient_picker_failed")
 UNKNOWN = ("cook_start_unknown", "cook_unverified")
 # Per-dish endings after which the plan moves on to the next dish.
 DISH_DONE = ("portions_reached", "max_rounds_reached", "ingredients_exhausted", "daily_proficiency_full",
@@ -133,6 +134,7 @@ STOP_TEXT = {
     "cook_start_unknown": "点击开始烹饪后结果不明，请到背包核对食材",
     "start_stale": "开火前画面一直在变，没有点击",
     "ingredient_choice_failed": "指定食材没有完成",
+    "ingredient_picker_failed": "食材列表操作失败",
     "blue_slot": "槽位里有蓝色食材，超出品质范围",
     "purple_slot": "槽位里有紫色食材，超出品质范围",
     "gold_slot": "槽位里有金色食材，超出品质范围",
@@ -610,6 +612,7 @@ class Settings:
 
 def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Callable[[CookRun], None],
           *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
+          stage: Callable[[str], None] | None = None,
           bar_expected: bool | None = None, account: Account | None = None,
           slot_names: Sequence[Sequence[str]] | None = None) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
@@ -619,16 +622,17 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
                           auto_max=settings.auto_max,
                           stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                           mask_uid=settings.mask_uid, progress=progress, wait_for_menu=wait_for_menu,
-                          choices=choices, bar_expected=bar_expected)
+                          choices=choices, bar_expected=bar_expected, stage=stage)
     noted = [0]
     total: dict[str, int] = {}
 
     def tracked(run: CookRun) -> None:
         fresh = run.used[noted[0]:]
         noted[0] = len(run.used)
-        account.consume(fresh, stove.log)
+        taken = account.consume(fresh, stove.log)
         for use in fresh:
-            total[use.name] = total.get(use.name, 0) + use.units
+            if use.name in taken:
+                total[use.name] = total.get(use.name, 0) + use.units
         progress(run)
 
     try:
@@ -636,7 +640,8 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
                           auto_max=settings.auto_max,
                           stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                           mask_uid=settings.mask_uid, progress=tracked, wait_for_menu=wait_for_menu,
-                          choices=choices, bar_expected=bar_expected, slot_names=slot_names, track_use=True)
+                          choices=choices, bar_expected=bar_expected, stage=stage, slot_names=slot_names, track_use=True,
+                          surveyed=lambda readings: account.update_stock(readings, stove.log))
     finally:
         if total:
             stove.log("库存记录已扣掉这道菜用掉的：" + "、".join(f"{name} {units} 个" for name, units in total.items())
@@ -771,6 +776,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         if not catalog.select_dish(entry.recipe, category, recipes.names(category)):
             lines.append(f"{entry.recipe}：菜谱列表里没有找到（可能还没到解锁等级或不在四个分类里）")
             continue
+        show(f"{title}\n正在检查菜谱和食材槽")
         status = stove.dish_status()
         if status is None:
             result.stop_reason = "cooking_ui_closed"
@@ -797,19 +803,20 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         choices, portions, refused = guard_slots(stove, entry, recipes, keep or {}, account)
         if refused is not None:
             lines.append(f"{entry.recipe}：{refused}")
+            result.endings.append("ingredient_choice_failed")
             stove.log(f"「{entry.recipe}」{refused}。")
             continue
         tier = None if unlocked_now or proficiency is None else proficiency(entry.recipe)
         run = _cook(stove, settings, portions,
                     lambda run, title=title, target=portions: show(f"{title}\n{_done(run, target)}"),
+                    stage=lambda text, title=title: show(f"{title}\n{text}"),
                     wait_for_menu=False, choices=choices,
                     bar_expected=bar_expected(tier, unlocked_now=unlocked_now), account=account,
                     slot_names=recipes.slots.get(entry.recipe))
         result.rounds += run.rounds
         result.endings.append(run.stop_reason)
         made = f"{run.portions} 份（{run.rounds} 轮）" if portions else f"{run.rounds} 轮"
-        why = run.notes[-1] if run.stop_reason == "ingredient_choice_failed" and run.notes else \
-            STOP_TEXT.get(run.stop_reason, run.stop_reason)
+        why = run.notes[-1] if run.notes else STOP_TEXT.get(run.stop_reason, run.stop_reason)
         lines.append(f"{entry.recipe}：{made}，{why}")
         if run.stop_reason in DISH_DONE:
             blocked = 0
@@ -1151,6 +1158,39 @@ class Account:
                         stock[Stack(rank, stars, name)] = count
         return stock
 
+    def update_stock(self, surveys: Mapping[str, Survey], log: Callable[[str], None]) -> None:
+        """Record the raw counts we actually read, before reserves and consumption."""
+        from maapetit.agent.cuisine_record import CuisineRecordError, merge_inventory_levels
+
+        if not surveys:
+            return
+        levels: dict[str, dict[int, int]] = {}
+        for name, survey in surveys.items():
+            for stars, rank, count in survey.stacks:
+                if count is None:
+                    continue
+                material = self._material(name, rank)
+                if material is None:
+                    continue
+                if not stars and name in self._starred:
+                    continue  # an in-use badge can hide the star marks
+                by_level = levels.setdefault(material, {})
+                by_level[stars] = by_level.get(stars, 0) + count
+        if not levels:
+            return
+        try:
+            merge_inventory_levels(self.key(), levels)
+        except TaskStopped:
+            raise
+        except (CuisineRecordError, OSError, RuntimeError, ValueError) as error:
+            log(f"选料盘点未能写入库存记录：{error}")
+            return
+        log(f"已按选料盘点更新 {len(levels)} 种食材的库存。")
+
+    @cached_property
+    def _starred(self) -> frozenset[str]:
+        return Recipes.load().starred
+
     def consume(self, used: Sequence[Used], log: Callable[[str], None]) -> list[str]:
         """Take ``used`` off the inventory record (``cuisine_record.consume_inventory``). An
         ingredient without a count there, or a record that cannot be written, is said once.
@@ -1335,6 +1375,14 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any]) -> bool:
             raise
         lines = result.lines or []
         finished = completed(result.endings)
+        # A refusal can be skipped to try another recipe. It cannot, by itself,
+        # complete a plan that made nothing.
+        if not result.rounds and not exploring and (
+            "ingredient_choice_failed" in result.endings
+            or ("ingredients_exhausted" in result.endings and any(entry.choices for entry in plan))
+        ):
+            finished = False
+            result.stop_reason = result.stop_reason or "ingredient_choice_failed"
         summary = (f"自动做菜{'结束' if finished else '未完成'}：共 {result.rounds} 轮"
                    + (f"，探索成功 {result.unlocked} 道" if unlocker else "") + "。")
         stove.log(summary + "\n" + "\n".join(lines))

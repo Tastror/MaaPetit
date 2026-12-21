@@ -1219,6 +1219,9 @@ class FakeKitchen:
     def click(self, observation, point, *, delay=0.18):
         self.clicks.append(point)
         self.cursor = point
+        if point == (424, 430) and self.popup_at in self.active:
+            self.active.remove(self.popup_at)
+            return SENT
         if point in (self.SLOT, self.OTHER):
             self.open = True
             self.opened += 1
@@ -1247,7 +1250,7 @@ class FakeKitchen:
             self.click(observation, point)
         return SENT
 
-    def back(self, observation):
+    def back(self, observation, *, retry=False):
         self.open = False
         self.popup_at = None
         self.active = self.slot
@@ -1693,9 +1696,11 @@ class CookWithChoicesTest(unittest.TestCase):
                     for cell in cells(*args, **kwargs)]
 
         kitchen.cells = masked
+        kitchen.fish_stars = Mock(return_value=1)
         kitchen.check_fish = Mock()
         self.assertEqual(SlotMacros(kitchen, kitchen).prepare(SlotPlan(choice), 5), (5, None))
-        self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1])
+        self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1] * 2)
+        kitchen.fish_stars.assert_called_once()
         self.assertEqual(kitchen.pages, 0)
         kitchen.check_fish.assert_called_once()
 
@@ -1709,6 +1714,39 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.stacks[self.PERCH][3], 37)
         self.assertEqual(kitchen.stacks[self.SALMON1][3], 0)
         self.assertNotIn(self.BLUE, kitchen.clicks)
+
+    def test_second_slot_checks_a_badged_stack_and_only_retracts_the_added_fish(self):
+        from maapetit.agent.next.l2 import DetectionFailed
+        for second in (True, False, DetectionFailed("详情显示 2★")):
+            with self.subTest(second=second):
+                kitchen, choices = self.shared(40)
+                choices = [dataclasses.replace(c, require_stars=True) for c in choices]
+                cells = kitchen.cells
+
+                def masked(*args, **kwargs):
+                    return [dataclasses.replace(cell, stars=0) if cell.name == "鲑鱼" and self.SALMON1 in kitchen.slot
+                            else cell for cell in cells(*args, **kwargs)]
+
+                kitchen.cells = masked
+                kitchen.check_fish = Mock(side_effect=[True, second])
+                run = KitchenMacros(kitchen).cook(max_portions=5, wait_for_menu=False, choices=choices)
+                self.assertEqual(kitchen.check_fish.call_count, 2)
+                if second is True:
+                    self.assertEqual(run.portions, 5)
+                else:
+                    self.assertEqual((kitchen.starts, kitchen.slot, kitchen.other), (0, [self.SALMON1] * 5, []))
+                    self.assertEqual(kitchen.clicks.count((424, 430)), 1)
+                    self.assertIn("已撤回", run.notes[-1])
+
+    def test_survey_does_not_click_a_badged_fish_in_a_partly_filled_slot(self):
+        kitchen, choices = self.shared(20)
+        kitchen.slot[:] = [self.SALMON1]
+        cells = kitchen.cells
+        kitchen.cells = lambda *args, **kwargs: [dataclasses.replace(c, stars=0) for c in cells(*args, **kwargs)]
+        choice = dataclasses.replace(choices[0], require_stars=True)
+        readings = SlotMacros(kitchen, kitchen).survey_fish([choice])
+        self.assertEqual(readings["鲑鱼"].stacks, ())
+        self.assertFalse(any(point in kitchen.stacks for point in kitchen.clicks))
 
     def test_multi_fish_cannot_spend_an_infinite_reserve(self):
         kitchen, choices = self.shared(9)
@@ -1742,6 +1780,137 @@ class CookWithChoicesTest(unittest.TestCase):
         run = KitchenMacros(kitchen).cook(max_portions=4, wait_for_menu=False, choices=choices)
         self.assertEqual((run.stop_reason, run.rounds), ("ingredient_choice_failed", 0))
         self.assertIn("只有 7 个", run.notes[-1])
+
+
+class FishPickerTaskTest(unittest.TestCase):
+    """The workbench's two multi-select slots, including the return from surveying."""
+
+    def setUp(self):
+        import tempfile
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("maapetit.agent.cuisine_record._root", return_value=self.root))
+        grass, tilapia = (204, 196), (272, 196)
+        self.screen = FakeKitchen({grass: ("草鱼", 1, 0, 25), tilapia: ("罗非鱼", 1, 0, 20)},
+                                  [grass] * 5, [tilapia] * 5)
+        self.screen.tab_of.update({"草鱼": 3, "罗非鱼": 3})
+        self.screen.check_fish = Mock(return_value=True)
+        self.catalog = FakeCatalog()
+        self.shown = []
+        self.dish = {"recipe": "时鱼汤", "portions": 5, "materials": [["41002", "41019"]] * 2}
+
+    def task(self, *, keep=10, repeat=False):
+        stove = KitchenMacros(self.screen)
+        params = {"plan": [self.dish] * (2 if repeat else 1), "max_stars": 1, "max_quality": "white",
+                  "reserve": {"all_fish": {"keep": {"1": keep, "2": -1, "3": -1}}}}
+        with patch.object(stove, "overlay", return_value=contextlib.nullcontext(self.shown.append)), \
+                patch.object(stove, "dish_status", return_value="cookable"), \
+                patch("maapetit.agent.telemetry.record_task_metrics"):
+            return auto_cook_task(parts(self.catalog, stove), params)
+
+    def test_missed_return_retries_then_reports_both_slots_before_start(self):
+        real_back = self.screen.back
+        attempts = []
+
+        def miss_first(seen, *, retry=False):
+            attempts.append((self.screen.opened, retry))
+            return SENT if len(attempts) == 1 else real_back(seen)
+
+        self.screen.back = miss_first
+        self.assertTrue(self.task(), self.screen.logs)
+        self.assertEqual(attempts, [(1, False), (1, True), (2, False), (3, False)])
+        self.assertEqual(self.screen.starts, 1)
+        stages = ("在菜谱列表里查找", "盘点所选鱼类库存", "第 1 格选择", "第 2 格选择", "核对食材和份数", "正在烹饪第 1 轮")
+        steps = [next(i for i, text in enumerate(self.shown) if stage in text) for stage in stages]
+        self.assertEqual(steps, sorted(steps))
+        self.assertTrue(any("盘点所选鱼类库存" in line for line in self.screen.logs))
+
+    def test_stuck_picker_is_fatal_even_with_the_start_button_behind_it(self):
+        self.screen.back = Mock(return_value=SENT)
+        self.screen.button = Mock(return_value=object())
+        self.assertFalse(self.task(repeat=True))
+        self.assertEqual((self.screen.back.call_count, self.screen.starts), (2, 0))
+        self.assertEqual(self.catalog.selected, ["时鱼汤"])
+        self.assertIn("未完成", self.shown[-1])
+        self.assertIn("共 0 轮", self.shown[-1])
+        self.assertIn("没能从食材列表回到烹饪界面", self.screen.logs[-1])
+
+    def test_shared_fish_refills_until_last_short_batch_and_updates_stock(self):
+        from maapetit.agent.cuisine_record import read_record, replace_inventory
+        replace_inventory("default", {"41002": [3, 4, 7], "30161": [9]}, root=self.root)
+        self.screen.stacks[(204, 196)][3] = 44
+        self.dish["portions"] = 17
+        self.assertTrue(self.task(), self.screen.logs)
+        self.assertEqual(self.screen.starts, 4)
+        # One initial survey and one fill of each slot, even when another fish
+        # becomes more plentiful. The last two portions still respect the reserve.
+        self.assertEqual(self.screen.opened, 3)
+        self.assertEqual(self.screen.stacks[(204, 196)][3], 10)
+        record = read_record("default", root=self.root)
+        self.assertEqual(record["inventory"]["items"],
+                         {"41002": [10, 4, 7], "41019": [20, 0, 0], "30161": [9]})
+
+    def test_only_a_substituted_fish_is_replaced_after_the_second_round(self):
+        grass, tilapia = self.screen.stacks
+        self.screen.stacks[grass][3] = 44
+        self.dish["portions"] = 17
+        cook = self.screen.cook
+
+        def substitute(batch):
+            cook(batch)
+            if self.screen.starts == 2:
+                self.screen.other[:] = [tilapia] * 5
+
+        self.screen.cook = substitute
+        self.assertTrue(self.task(), self.screen.logs)
+        self.assertEqual(self.screen.starts, 4)
+        self.assertEqual([p for p in self.screen.clicks if p in (self.screen.SLOT, self.screen.OTHER)],
+                         [self.screen.SLOT, self.screen.SLOT, self.screen.OTHER, self.screen.OTHER])
+        self.assertEqual(self.screen.stacks[grass][3], 10)
+        self.assertEqual(self.screen.stacks[tilapia][3], 20)
+
+    def test_new_task_does_not_rely_on_a_previous_surplus(self):
+        grass, tilapia = self.screen.stacks
+        self.screen.stacks[grass][3] = 60
+        self.assertTrue(self.task())
+        self.screen.stacks[grass][3] = self.screen.stacks[tilapia][3] = 10
+        self.dish["portions"] = 0
+        self.assertFalse(self.task())
+        self.assertEqual((self.screen.starts, self.screen.opened), (1, 4))
+        self.assertIn("还能做 0 份", self.shown[-1])
+
+    def test_no_inventory_yet_is_seeded_before_a_round_is_deducted(self):
+        from maapetit.agent.cuisine_record import read_record
+        self.assertTrue(self.task(), self.screen.logs)
+        inv = read_record("default", root=self.root)["inventory"]
+        self.assertEqual(inv["coverage"], "partial")
+        self.assertEqual(inv["items"], {"41002": [15, 0, 0], "41019": [20, 0, 0]})
+
+    def test_failed_inventory_write_does_not_report_a_deduction(self):
+        with patch("maapetit.agent.cuisine_record.merge_inventory_levels", side_effect=OSError("disk full")):
+            self.assertTrue(self.task(), self.screen.logs)
+        self.assertTrue(any("未能写入" in text for text in self.screen.logs))
+        self.assertFalse(any("库存记录已扣掉" in text for text in self.screen.logs))
+
+    def test_late_dismissal_never_clicks_back_in_the_stove(self):
+        screen = self.screen
+        screen.open = True
+        screen.back = Mock(return_value=SENT)
+        observations = iter((True, True, True, False, False))
+
+        def delayed(seen):
+            screen.open = next(observations)
+            return screen.open
+
+        screen.is_open = delayed
+        SlotMacros(screen, screen)._close_slot()
+        screen.back.assert_called_once()
+
+    def test_no_usable_fish_cannot_report_success_for_an_unlimited_plan(self):
+        self.dish["portions"] = 0
+        self.assertFalse(self.task(keep=-1))
+        self.assertEqual(self.screen.starts, 0)
+        self.assertIn("未完成", self.shown[-1])
+        self.assertIn("还能做 0 份", self.shown[-1])
 
 
 class LaterRoundsTest(unittest.TestCase):
@@ -2307,6 +2476,20 @@ class PickerDetectorsTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIs(self.picker(text).is_open(observation), open_)
 
+    def test_covered_return_uses_escape_only_on_a_current_view(self):
+        from maapetit.agent.next.l2.cooking_stove import VK_ESCAPE
+        picker = self.picker("需放入鱼类")
+        view = Observation(np.zeros((720, 1280, 3), np.uint8))
+        ops = Mock()
+        picker._ops = ops
+        ops.is_current.return_value = False
+        self.assertTrue(picker.back(view, retry=True).stale)
+        ops.press.assert_not_called()
+        ops.is_current.return_value = True
+        picker.back(view, retry=True)
+        ops.press.assert_called_once_with(VK_ESCAPE, post_delay=0.25)
+        ops.click.assert_not_called()
+
     def test_the_picked_stack_is_taken_from_its_badge_and_greyed_stacks_are_not_guessed(self):
         # Realtest 2026-12-20, a slot that takes 苹果 alone: the picked 苹果 wears a bright ring the
         # ring search misses, and every other stack is greyed out.
@@ -2726,7 +2909,7 @@ class TaskEndingTest(unittest.TestCase):
                     "ingredient_choice_failed", "free_cook_skipped"),
         "failed": ("missing_templates", "cooking_ui_not_found", "cooking_ui_closed", "quantity_not_set",
                    "quantity_unknown", "batch_bar_missing", "cook_start_no_response", "hq_confirm_no_response",
-                   "round_timeout", "start_stale", "cook_other_dish"),
+                   "round_timeout", "start_stale", "cook_other_dish", "ingredient_picker_failed"),
         "unknown": ("cook_start_unknown", "cook_unverified"),
     }
 

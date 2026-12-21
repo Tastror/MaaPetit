@@ -296,6 +296,52 @@ def replace_inventory(key: str, items: Mapping[str, list[int]], *, root: Path | 
     return record
 
 
+def merge_inventory_levels(key: str, readings: Mapping[str, Mapping[int, int]], *, root: Path | None = None) -> None:
+    """Refresh just the levels read in a cooking picker, without replacing a full scan.
+
+    Level 0 means a material without stars. A new account gets a partial inventory.
+    Unseen levels keep their counts, including any older carried levels.
+    """
+    if not readings:
+        return
+    with _store_lock(root):
+        record = read_record(key, root)
+        stamp = _now()
+        inventory = record.get("inventory")
+        if inventory is None:
+            inventory = {"items": {}, "coverage": "partial", "source": "scan", "updated_at": stamp}
+            record["inventory"] = inventory
+        if not isinstance(inventory, dict):
+            raise CuisineRecordError("库存记录格式无效。")
+        items = inventory.get("items")
+        carried = inventory.get("carried", {})
+        if not isinstance(items, dict) or not isinstance(carried, dict):
+            raise CuisineRecordError("库存记录格式无效。")
+        for material, levels in readings.items():
+            size = 1 if 0 in levels else MAX_STARS
+            counts = _counts(items.get(material)) or [0] * size
+            older = _counts(carried.get(material))
+            if len(counts) != size or not levels or any(
+                    level not in (range(1, MAX_STARS + 1) if size > 1 else (0,)) for level in levels):
+                raise CuisineRecordError("库存星级与食材不匹配。")
+            for level, count in levels.items():
+                index = level - 1 if level else 0
+                counts[index] = count
+                if older and len(older) == size:
+                    older[index] = 0
+            items[material] = counts
+            if older is not None:
+                if any(older):
+                    carried[material] = older
+                else:
+                    carried.pop(material, None)
+        inventory["items"] = clean_inventory_items(items)
+        record["updated_at"] = stamp
+        path = record_path(key, root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, record)
+
+
 def consume_inventory(key: str, used: Mapping[str, Mapping[int, int]], *, root: Path | None = None) -> list[str]:
     """Take what cooking used off one account's inventory, under the store lock.
 

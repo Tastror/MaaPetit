@@ -247,7 +247,8 @@ def slot_share(usable: int, uses: int) -> int:
     return usable // max(1, uses)
 
 
-def fish_batch(options: Sequence[Sequence[str]], stock: Mapping[str, int]) -> tuple[int, int, tuple[str, ...]]:
+def fish_batch(options: Sequence[Sequence[str]], stock: Mapping[str, int],
+               previous: tuple[str, ...] = (), limit: int | None = None) -> tuple[int, int, tuple[str, ...]]:
     """Return total possible dishes, next batch size and one fish per slot.
 
     For each subset of slots its union of fish must cover their demand (Hall's
@@ -261,6 +262,15 @@ def fish_batch(options: Sequence[Sequence[str]], stock: Mapping[str, int]) -> tu
     capacity = min((units // mask.bit_count() for mask, _, units in groups), default=0)
     if capacity <= 0:
         return 0, 0, ()
+    # Keep the last batch when it can still fill a round and leaves enough for
+    # every subset of slots. Another fish becoming more numerous is no reason to swap.
+    repeat = min(round_cap(limit), capacity)
+    if (len(previous) == len(options)
+            and all(name in slot and stock.get(name, 0) >= repeat * previous.count(name)
+                    for name, slot in zip(previous, options))
+            and all(units - repeat * sum(name in names for name in previous)
+                    >= (capacity - repeat) * mask.bit_count() for mask, names, units in groups)):
+        return capacity, repeat, previous
     left = dict(stock)
     chosen = [""] * len(options)
     slack = [units - capacity * mask.bit_count() for mask, _, units in groups]
@@ -277,7 +287,7 @@ def fish_batch(options: Sequence[Sequence[str]], stock: Mapping[str, int]) -> tu
                 break
         else:
             return 0, 0, ()
-    batch = min(MAX_BATCH, capacity, *(stock[name] // chosen.count(name) for name in set(chosen)))
+    batch = min(repeat, *(stock[name] // chosen.count(name) for name in set(chosen)))
     for mask, names, units in groups:
         extra = sum(name in names for name in chosen) - mask.bit_count()
         if extra > 0:
