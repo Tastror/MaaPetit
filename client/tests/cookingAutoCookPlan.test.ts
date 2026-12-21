@@ -39,6 +39,25 @@ beforeEach(() => {
 const recipe = (name: string) => CUISINE_RECIPES.find((entry) => entry.name === name)!;
 const stock = (items: Record<string, number[]>) => ({ items, source: 'manual' as const, updated_at: null });
 
+describe('fish selection and reserves', () => {
+  it('keeps slot selections and combines each level without adding the two reserves', () => {
+    const soup = recipe('时鱼汤');
+    const [a, b, c] = slotCandidates(soup)[0];
+    const plan = sanitizePlan({
+      entries: [{ recipe: soup.id, portions: 0, materials: [[a, b, a], [b, c]] }],
+      reserve: { all_fish: { keep: { 1: 5, 2: 6, 3: 7 } }, [a]: { keep: { 1: 4, 2: 8, 3: 4 } }, [b]: { keep: { 2: -1 } } },
+    });
+    expect(plan.entries[0].materials).toEqual([[a, b], [b, c]]);
+    const read = stock({ [a]: [10, 10, 10], [b]: [10, 10, 10], [c]: [10, 10, 10] });
+    const limits = { reserve: plan.reserve };
+    expect(usableStock(read, a, limits)).toBe(10);
+    expect(usableStock(read, b, limits)).toBe(8);
+    expect(usableStock(read, c, limits)).toBe(12);
+    expect(estimateServings(soup, read, limits, plan.entries[0].materials)).toBe(15);
+    expect(reserveParam(plan.reserve)[b]).toEqual({ keep: { 2: -1 } });
+  });
+});
+
 describe('stock that was not read', () => {
   it('estimates servings from the counts read only', () => {
     const soup = recipe('时鱼汤');

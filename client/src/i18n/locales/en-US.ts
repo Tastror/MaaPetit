@@ -3434,6 +3434,7 @@ export default {
     autoCookReserveStarsGlobal: "As set globally",
     autoCookReserveLevel: "{{level}} keep",
     autoCookReserveLevelNone: "Keep",
+    autoCookAllFish: "All fish",
     autoCookReserveLevelCount: "How many {{level}} {{name}} to keep",
     autoCookReserveNoStars: "No stars",
     autoCookReserveHave: "{{count}} in stock",

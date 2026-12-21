@@ -3390,6 +3390,7 @@ export default {
     autoCookReserveStarsGlobal: "전체 설정",
     autoCookReserveLevel: "{{level}} 남김",
     autoCookReserveLevelNone: "남김",
+    autoCookAllFish: "모든 물고기",
     autoCookReserveLevelCount: "{{name}} {{level}} 남길 수량",
     autoCookReserveNoStars: "별 없음",
     autoCookReserveHave: "재고 {{count}}",

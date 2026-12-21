@@ -3373,6 +3373,7 @@ export default {
     autoCookReserveStarsGlobal: "按全局",
     autoCookReserveLevel: "{{level}} 留",
     autoCookReserveLevelNone: "留",
+    autoCookAllFish: "所有鱼类",
     autoCookReserveLevelCount: "{{name}} {{level}} 保留的个数",
     autoCookReserveNoStars: "不分星级",
     autoCookReserveHave: "库存 {{count}}",

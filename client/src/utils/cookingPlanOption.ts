@@ -22,11 +22,14 @@ import { generateTaskPipelineOverride } from './pipelineOverride';
 
 export type CookingOptionKind = 'plan' | 'reserve';
 
+/** 自动放、指定一种，或从选中的多种鱼里按库存分配。 */
+export type SlotMaterial = null | string | string[];
+
 /** 选项里清单的一项；读的时候宽松一些：materials 可以没有，target 也可以写 'cook' */
 export interface PlanOptionItem {
   recipe: string;
   portions: number;
-  materials?: (string | null)[];
+  materials?: SlotMaterial[];
   target?: 'cook' | 'unlock';
 }
 
@@ -54,7 +57,8 @@ function isPlanItem(item: unknown): item is PlanOptionItem {
     typeof recipe === 'string' &&
     isCount(portions) &&
     (materials === undefined ||
-      (Array.isArray(materials) && materials.every((id) => id === null || typeof id === 'string'))) &&
+      (Array.isArray(materials) && materials.every((id) => id === null || typeof id === 'string' ||
+        (Array.isArray(id) && id.length > 0 && id.every((item) => typeof item === 'string' && item.length > 0))))) &&
     (target === undefined || target === 'cook' || target === 'unlock')
   );
 }
@@ -78,7 +82,7 @@ export function readPlanOption(value: string): PlanOptionItem[] | null {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** 保留数量的一项形状对不对：旧格式的个数，或 stars 是 1～3 星里至少一个、keep 的键是星级且个数是 0 到 999 的整数 */
+/** 只有按星级填写的保留数量接受 -1（全部保留）。 */
 function isReserveItem(item: unknown): item is ReserveOptionItem {
   if (isCount(item)) return true;
   if (!isObject(item)) return false;
@@ -86,13 +90,14 @@ function isReserveItem(item: unknown): item is ReserveOptionItem {
   if (stars !== undefined && !(Array.isArray(stars) && stars.length > 0 && stars.every((level) => level === 1 || level === 2 || level === 3))) {
     return false;
   }
-  return keep === undefined || (isObject(keep) && Object.entries(keep).every(([level, count]) => RESERVE_LEVELS.includes(level) && isCount(count)));
+  return keep === undefined || (isObject(keep) && Object.entries(keep).every(([level, count]) =>
+    RESERVE_LEVELS.includes(level) && (count === -1 || isCount(count))));
 }
 
 /** 这一项有没有要遵守的：旧格式大于 0，或设了星级范围、某个星级要留 */
 export function reserveItemActive(item: ReserveOptionItem): boolean {
   if (typeof item === 'number') return item > 0;
-  return item.stars !== undefined || Object.values(item.keep ?? {}).some((count) => count > 0);
+  return item.stars !== undefined || Object.values(item.keep ?? {}).some((count) => count !== 0);
 }
 
 /** 选项里的保留数量，原样读出；不是 JSON 对象或有一项形状不对（见 isReserveItem）时返回 null */

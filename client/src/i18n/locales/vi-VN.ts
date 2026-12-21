@@ -3301,6 +3301,7 @@ export default {
     autoCookReserveStarsGlobal: "Theo cài đặt chung",
     autoCookReserveLevel: "{{level}} giữ",
     autoCookReserveLevelNone: "Giữ",
+    autoCookAllFish: "Tất cả các loài cá",
     autoCookReserveLevelCount: "Số {{name}} {{level}} cần giữ",
     autoCookReserveNoStars: "Không sao",
     autoCookReserveHave: "Kho {{count}}",

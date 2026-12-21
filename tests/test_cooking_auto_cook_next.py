@@ -1671,6 +1671,53 @@ class CookWithChoicesTest(unittest.TestCase):
         # The bar read 2 on the last picture before the one click, and 2 were counted once.
         self.assertEqual((kitchen.starts, run.portions, run.rounds), (1, 2, 1))
 
+    def test_one_survey_and_no_unrelated_stack_click_for_two_fish_slots(self):
+        kitchen, choices = self.shared(12, keep=2)
+        kitchen.page_of = {self.BLUE: 0, self.SALMON1: 5, self.PERCH: 5}
+        macros = KitchenMacros(kitchen)
+        with patch.object(macros.slots, "_survey", wraps=macros.slots._survey) as survey:
+            run = macros.cook(max_portions=5, wait_for_menu=False, choices=choices)
+        self.assertEqual((run.stop_reason, survey.call_count), ("portions_reached", 1))
+        self.assertEqual(kitchen.turns.count("down"), 5)
+        self.assertEqual(kitchen.turns.count("top"), 0)
+        self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1] * 2)
+
+    def test_masked_star_is_reread_in_place_without_trying_another_fish(self):
+        kitchen, choices = self.shared(20)
+        kitchen.slot[:] = [self.SALMON1] * 5
+        choice = dataclasses.replace(choices[0], require_stars=True)
+        cells = kitchen.cells
+
+        def masked(*args, **kwargs):
+            return [dataclasses.replace(cell, stars=0) if cell.name == "鲑鱼" and kitchen.slot else cell
+                    for cell in cells(*args, **kwargs)]
+
+        kitchen.cells = masked
+        kitchen.check_fish = Mock()
+        self.assertEqual(SlotMacros(kitchen, kitchen).prepare(SlotPlan(choice), 5), (5, None))
+        self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1])
+        self.assertEqual(kitchen.pages, 0)
+        kitchen.check_fish.assert_called_once()
+
+    def test_multi_fish_switches_after_a_short_batch_with_a_fixed_neighbour(self):
+        kitchen, choices = self.shared(9)
+        choices[0] = dataclasses.replace(choices[0], alternatives=(("黄脚立", Reserve(keep=(0, 37, 0, 0))),))
+        kitchen.other.clear()
+        macros = KitchenMacros(kitchen)
+        run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices)
+        self.assertEqual((run.stop_reason, run.portions), ("ingredients_exhausted", 6), kitchen.logs)
+        self.assertEqual(kitchen.stacks[self.PERCH][3], 37)
+        self.assertEqual(kitchen.stacks[self.SALMON1][3], 0)
+        self.assertNotIn(self.BLUE, kitchen.clicks)
+
+    def test_multi_fish_cannot_spend_an_infinite_reserve(self):
+        kitchen, choices = self.shared(9)
+        choices[0] = dataclasses.replace(choices[0], alternatives=(("黄脚立", Reserve(keep=(0, -1, 0, 0))),))
+        run = KitchenMacros(kitchen).cook(max_portions=5, wait_for_menu=False, choices=choices)
+        self.assertEqual((run.stop_reason, kitchen.starts), ("ingredient_choice_failed", 0))
+        self.assertFalse(any(point in kitchen.stacks for point in kitchen.clicks))
+        self.assertFalse(kitchen.open)
+
     def test_a_shared_ingredient_is_split_between_its_slots(self):
         # 4 salmon make 2 portions; the first slot must not take all 4 and leave the second empty.
         kitchen, choices = self.shared(4)
@@ -1859,6 +1906,32 @@ class StarReserveTest(unittest.TestCase):
 
 
 class PlanChoicesTest(unittest.TestCase):
+    def test_fish_minima_apply_per_species_per_level_in_either_order(self):
+        recipes = Recipes.load()
+        fish = next(mid for mid, name in recipes.materials.items() if name == "草鱼")
+        other = next(mid for mid, name in recipes.materials.items() if name == "鲑鱼")
+        rules = {"all_fish": {"keep": {"1": 5, "2": 6, "3": 7}},
+                 fish: {"keep": {"1": 4, "2": 8, "3": 4}, "stars": [2]},
+                 other: {"keep": {"3": -1}}}
+        for raw in (rules, dict(reversed(list(rules.items())))):
+            keep, notes = parse_reserve(raw, recipes)
+            self.assertFalse(notes)
+            self.assertEqual(keep["草鱼"], Reserve((0, 5, 8, 7), (2,)))
+            self.assertEqual(keep["鲑鱼"].keep, (0, 5, 6, -1))
+            self.assertEqual(keep["黄脚立"].keep, (0, 5, 6, 7))
+            self.assertNotIn("香菇", keep)
+            plan, _ = parse_plan([{"recipe": "时鱼汤", "materials": [[fish, other, fish], fish]}],
+                                 recipes, 0, keep=keep)
+            self.assertEqual(plan[0].choices[0].options, {"草鱼": keep["草鱼"], "鲑鱼": keep["鲑鱼"]})
+            self.assertFalse(keep["鲑鱼"].allows(3))
+
+    def test_invalid_multiple_choice_never_falls_back_to_auto(self):
+        errors = []
+        plan, _ = parse_plan([{"recipe": "时鱼汤", "materials": [["41002", "missing"]]}],
+                             Recipes.load(), 0, errors=errors)
+        self.assertEqual(plan, [])
+        self.assertTrue(errors)
+
     def test_material_ids_become_slot_choices(self):
         recipes = Recipes.load()
         slots = recipes.slots["时鱼汤"]
@@ -1867,7 +1940,8 @@ class PlanChoicesTest(unittest.TestCase):
                                  {"recipe": "天然沙拉", "portions": 2, "materials": ["999999"]}], recipes, 0)
         accepts = tuple(dict.fromkeys(slots[0]))
         self.assertEqual(entries[0].choices,
-                         (SlotChoice(0, slots[0][0], accepts, tuple((name, recipes.tab(name)) for name in accepts)),))
+                         (SlotChoice(0, slots[0][0], accepts, tuple((name, recipes.tab(name)) for name in accepts),
+                                     require_stars=True),))
         self.assertEqual(entries[0].choices[0].tab(slots[0][0]), 3)  # 水生生物
         self.assertEqual(entries[1].choices, ())
         self.assertEqual((entries[0].unknown, entries[1].unknown), ((), (0,)))
@@ -2587,7 +2661,7 @@ class BadValueTest(unittest.TestCase):
                              ({fish: {"stars": ["1"]}}, "「鲑鱼」的星级范围"),
                              ({fish: {"stars": [True]}}, "「鲑鱼」的星级范围"),
                              ({fish: {"stars": 1}}, "「鲑鱼」的星级范围「1」不对"),
-                             ({fish: {"keep": {"1": -1}}}, "「鲑鱼」1★ 的数量「-1」不是 0 或正整数"),
+                             ({fish: {"keep": {"1": -2}}}, "「鲑鱼」1★ 的数量「-2」不是 0 或正整数"),
                              ({fish: {"keep": {"2": 1.5}}}, "「鲑鱼」2★ 的数量「1.5」不是 0 或正整数"),
                              ({fish: {"keep": {"3": "x"}}}, "「鲑鱼」3★ 的数量「x」不是 0 或正整数"),
                              ({fish: {"keep": {"4": 1}}}, "「鲑鱼」的星级「4」不对，只能是 1、2、3"),

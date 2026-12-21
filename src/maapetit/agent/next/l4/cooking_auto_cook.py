@@ -87,6 +87,7 @@ from maapetit.agent.next.l3 import (
     StoveMacros,
     Used,
 )
+from maapetit.agent.next.l3.cooking_budget import KEEP_ALL
 from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
@@ -210,9 +211,13 @@ class Recipes:
             return None
         return name if name in self._ingredients.values() else self._ingredients.get(recipe_key(name))
 
+    def is_fish(self, name: str) -> bool:
+        return not INVENTORY_TABS[3][1].isdisjoint(self.tags.get(name, ()))
+
     def _choice(self, index: int, name: str, accepts: tuple[str, ...], keep: Mapping[str, Reserve]) -> SlotChoice:
         tabs = tuple((candidate, self.tab(candidate)) for candidate in accepts)
-        return SlotChoice(index, name, accepts, tabs, keep.get(name, NO_RESERVE))
+        return SlotChoice(index, name, accepts, tabs, keep.get(name, NO_RESERVE),
+                          require_stars=name in self.starred and self.is_fish(name))
 
     def choices(self, recipe: str, materials: Any,
                 keep: Mapping[str, Reserve] | None = None) -> tuple[tuple[SlotChoice, ...], tuple[int, ...]]:
@@ -226,8 +231,17 @@ class Recipes:
         for index, material in enumerate(materials[:len(slots)]):
             if material is None:
                 continue
-            name = self.materials.get(str(material))
             accepts = tuple(dict.fromkeys(slots[index]))
+            if isinstance(material, list):
+                names = list(dict.fromkeys(self.materials.get(str(key), "") for key in material))
+                if not names or not all(name in accepts and self.is_fish(name) for name in names):
+                    unknown.append(index)
+                    continue
+                choice = self._choice(index, names[0], accepts, keep or {})
+                others = tuple((name, (keep or {}).get(name, NO_RESERVE)) for name in names[1:])
+                chosen.append(replace(choice, alternatives=others))
+                continue
+            name = self.materials.get(str(material))
             if name is not None and name in accepts:
                 chosen.append(self._choice(index, name, accepts, keep or {}))
             else:
@@ -450,8 +464,11 @@ def parse_plan(raw: Any, recipes: Recipes, default_portions: int, *, keep: Mappi
             notes.extend(problems)
             entries.append(PlanEntry(name, portions, choices, unlock=unlock.get(text, False)))
         else:
-            entries.append(PlanEntry(name, portions, *recipes.choices(name, materials, keep),
-                                     unlock=unlock.get(text, False)))
+            choices, missing = recipes.choices(name, materials, keep)
+            if any(isinstance(materials[i], list) for i in missing):
+                errors.append(f"「{name}」多选的鱼类与食材槽不匹配")
+                continue
+            entries.append(PlanEntry(name, portions, choices, missing, unlock=unlock.get(text, False)))
     return entries, unknown
 
 
@@ -518,7 +535,7 @@ def _reserve(where: str, value: Any, starred: bool, errors: list[str]) -> Reserv
         if not _is_level(level, levels):
             errors.append(f"{where}的星级「{key}」不对，" + ("只能是 1、2、3" if starred else "没有星级的食材只用「0」"))
             return None
-        count = _keep_count(raw)
+        count = KEEP_ALL if raw in (KEEP_ALL, "-1") else _keep_count(raw)
         if count is None:
             errors.append(f"{where}{_level(level)}的数量「{raw}」不是 0 或正整数")
             return None
@@ -543,7 +560,14 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
         raw = None
     if isinstance(raw, Mapping):
         unknown = 0
+        group = None
         for key, value in raw.items():
+            if key == "all_fish":
+                if not isinstance(value, Mapping) or "stars" in value:
+                    errors.append("所有鱼类只能按星级设置保留数量")
+                else:
+                    group = _reserve("保留数量里「所有鱼类」", value, True, errors)
+                continue
             name = recipes.materials.get(str(key)) or recipes.ingredient(str(key))
             if name is None:
                 unknown += 1
@@ -551,6 +575,10 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
             reserve = _reserve(f"保留数量里「{name}」", value, name in recipes.starred, errors)
             if reserve is not None and not reserve.empty:
                 keep[name] = reserve
+        if group is not None and not group.empty:
+            for name in recipes.tags:
+                if recipes.is_fish(name):
+                    keep[name] = keep.get(name, NO_RESERVE).with_minimum(group)
         if unknown:
             notes.append(f"保留数量里有 {unknown} 种食材认不出，已忽略")
     elif isinstance(raw, str):
@@ -762,8 +790,9 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                       "交给游戏自动放。")
         if entry.choices:
             stove.log(f"「{entry.recipe}」指定食材：" + "、".join(
-                f"第 {choice.index + 1} 格用{choice.name}"
-                + (f"（{choice.reserve.describe()}）" if not choice.reserve.empty else "")
+                f"第 {choice.index + 1} 格用" + "或".join(
+                    name + (f"（{reserve.describe()}）" if not reserve.empty else "")
+                    for name, reserve in choice.options.items())
                 for choice in entry.choices))
         choices, portions, refused = guard_slots(stove, entry, recipes, keep or {}, account)
         if refused is not None:
@@ -844,7 +873,7 @@ def guard_slots(stove: StoveMacros, entry: PlanEntry, recipes: Recipes, keep: Ma
             extra.extend(recipes._choice(index, name, tuple(dict.fromkeys(names[index])), keep) for index in slots)
             continue
         # A chosen slot of the same ingredient takes one a dish from the same stock.
-        uses = len(slots) + sum(1 for choice in entry.choices if choice.name == name)
+        uses = len(slots) + sum(1 for choice in entry.choices if name in choice.options)
         allowed = stock // uses
         each = f"（每份用 {uses} 个，算上清单里指定了它的格子）" if uses > len(slots) else ""
         if allowed <= 0:
@@ -866,13 +895,17 @@ def log_reserve(log: Callable[[str], None], keep: Mapping[str, Reserve], plan: S
     again per level."""
     if not keep:
         return
+    grouped: dict[Reserve, list[str]] = {}
+    for name, reserve in keep.items():
+        grouped.setdefault(reserve, []).append(name)
     log("保留数量（指定了这种食材的槽位，以及游戏自动放了它的槽位）：" + "；".join(
-        f"{name}：{reserve.describe()}" for name, reserve in keep.items()) + "。")
+        "、".join(names[:5]) + (f"等 {len(names)} 种" if len(names) > 5 else "") + f"：{reserve.describe()}"
+        for reserve, names in grouped.items()) + "。")
     old = [name for name, reserve in keep.items() if not reserve.by_star]
     if old:
         log("、".join(f"「{name}」" for name in old[:10]) + "的保留数量是旧格式（所有星级合计），照旧遵守；"
             "在编辑器里改一下就换成按星级填。")
-    chosen = {choice.name for entry in plan for choice in entry.choices}
+    chosen = {name for entry in plan for choice in entry.choices for name in choice.options}
     loose = [name for name in keep if name not in chosen]
     if loose:
         log("、".join(f"「{name}」" for name in loose[:10]) + "没有在清单里指定给槽位：游戏自动放它时接管那一格按保留放料；"
@@ -1062,7 +1095,8 @@ class Account:
                               if reserve.allows(stars, max_stars)]
                 else:
                     levels = [(0, sum(counts))]
-                usable = sum(max(0, count - reserve.kept(stars)) for stars, count in levels)
+                usable = sum(max(0, count - reserve.kept(stars)) for stars, count in levels
+                             if reserve.allows(stars, max_stars))
                 if reserve.total:
                     usable = min(usable, sum(counts) - reserve.total)
                 if usable > 0:

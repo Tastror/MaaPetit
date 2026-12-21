@@ -3402,6 +3402,7 @@ export default {
     autoCookReserveStarsGlobal: "全体設定",
     autoCookReserveLevel: "{{level}} 残す",
     autoCookReserveLevelNone: "残す",
+    autoCookAllFish: "すべての魚",
     autoCookReserveLevelCount: "{{name}} の {{level}} を残す数",
     autoCookReserveNoStars: "星なし",
     autoCookReserveHave: "在庫 {{count}}",

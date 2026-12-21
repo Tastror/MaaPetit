@@ -35,19 +35,19 @@ These changes are deliberate:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
 from maapetit.agent.cooking_vision import CookStartButton, HighQualityWarningHit, normalize_cook_max_quality
-from maapetit.agent.next.l2 import CookingStoveVision, Observation
+from maapetit.agent.next.l2 import CookingStoveVision, DetectionFailed, Observation
 from maapetit.agent.next.l2.cooking_stove import BarState, Command
 from maapetit.agent.task_control import TaskStopped
 
 from .checkpoint import Requirement, Verdict, checkpoint
-from .cooking_budget import portions_from_stock, portions_left, round_cap
-from .cooking_slots import SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown
+from .cooking_budget import fish_batch, portions_from_stock, portions_left, read_stock, round_cap
+from .cooking_slots import SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown, Survey
 
 SLOT_MAX_RETRIES = 2
 SLOT_ROW_TOLERANCE = 12  # adjacent ingredient rows are ~93 px apart at 720p
@@ -213,6 +213,42 @@ class _Ready:
     batch: int | None
     rules: _StartRules
     bare: bool = False  # no batch control: the game cooks 1
+
+
+@dataclass
+class _FishPlan:
+    """Selected fish, including single slots competing for the same stock."""
+
+    choices: dict[int, SlotChoice]
+    stock: dict[str, int]
+    surveys: dict[str, Survey]
+    capacity: int = 0
+    batch: int = 0
+
+    @classmethod
+    def read(cls, choices: Sequence[SlotChoice], slots: SlotMacros, rank: int, stars: int) -> _FishPlan:
+        names = {name for choice in choices if choice.alternatives for name in choice.options}
+        group = {i: c for i, c in enumerate(choices) if c.name in names}
+        readings = slots.survey_fish(list(group.values()))
+        reserves = {name: r for choice in group.values() for name, r in choice.options.items()}
+        stock = {}
+        for name, survey in readings.items():
+            result = read_stock(survey.stacks, max_rank=rank, max_stars=stars, reserve=reserves[name])
+            stock[name] = result.usable if result.problem is None else 0
+        return cls(group, stock, readings)
+
+    def assign(self, plans: list[SlotPlan]) -> None:
+        options = [tuple(choice.options) for choice in self.choices.values()]
+        self.capacity, self.batch, names = fish_batch(options, self.stock)
+        for (i, choice), name in zip(self.choices.items(), names):
+            if plans[i].choice.name != name or plans[i].choice.alternatives:
+                selected = replace(choice, name=name, reserve=choice.options[name], alternatives=())
+                plans[i] = SlotPlan(selected)
+
+    def consume(self, plans: Sequence[SlotPlan], done: int) -> None:
+        for i in self.choices:
+            self.stock[plans[i].choice.name] -= done
+        self.surveys.clear()
 
 
 class StoveMacros:
@@ -910,9 +946,7 @@ class StoveMacros:
             return run
         tier = normalize_cook_max_quality(max_quality)
         plans = [SlotPlan(choice) for choice in choices]
-        uses = {name: sum(1 for plan in plans if plan.choice.name == name) for name in {p.choice.name for p in plans}}
-        for plan in plans:
-            plan.shared = uses[plan.choice.name] > 1  # one stack feeds two slots: refill through the list
+        fish: _FishPlan | None = None
         cooked = 0  # portions cooked in this call, counted for the stock limit
         stock_limit: int | None = None  # portions the chosen ingredients allow, without a portion target
         stale = 0  # checks in a row whose picture went stale before the click
@@ -920,6 +954,17 @@ class StoveMacros:
         untracked: set[int] = set()  # slots (-1: the batch) whose use was not noted, said once
         if wait_for_menu and not self._wait_for_menu(run, tier, screenshots, mask_uid):
             return run
+        if any(choice.alternatives for choice in choices):
+            try:
+                self._check_stop()
+                if self.slots is None:
+                    raise DetectionFailed("缺少食材图标，无法指定食材")
+                fish = _FishPlan.read(choices, self.slots, QUALITY_RANK[tier], max_stars)
+            except DetectionFailed as error:
+                run.stop_reason = "ingredient_choice_failed"
+                run.notes.append(str(error))
+                stove.log(f"读取所选鱼类库存失败：{error}")
+                return run
         while True:
             self._check_stop()
             if max_rounds > 0 and run.rounds >= max_rounds:
@@ -931,10 +976,19 @@ class StoveMacros:
             left = portions_left(target=max_portions, done=run.portions)
             want = round_cap(left) if left is not None else None  # the round's cap: up to 5, the last what is left
             if plans:
+                if fish is not None:
+                    fish.assign(plans)
+                    if fish.capacity < (left or 1):
+                        run.stop_reason = "ingredient_choice_failed" if left else "ingredients_exhausted"
+                        note = f"所选鱼类扣除保留量后还能做 {fish.capacity} 份"
+                        if left:
+                            run.notes.append(f"{note}，不够做 {left} 份")
+                        stove.log(note)
+                        break
                 ready = self._prepare_choices(run, plans, tier, max_portions, cooked, stock_limit,
-                                              stop_when_daily_full, max_stars, bar_expected)
+                                              stop_when_daily_full, max_stars, bar_expected, fish)
                 if ready is not None and stock_limit is None and max_portions <= 0:
-                    stock_limit = _stock_limit(plans)
+                    stock_limit = _stock_limit(plans, fish)
             else:
                 ready = self._prepare(run, tier, auto_max, stop_when_daily_full, want, bar_expected=bar_expected)
             if ready is None:
@@ -964,6 +1018,8 @@ class StoveMacros:
             # The batch read off the bar on the last picture before the click; None: not limited.
             done = ready.batch or 0
             cooked += done
+            if fish is not None:
+                fish.consume(plans, done)
             for plan in plans:
                 plan.left -= done
             if ready.batch is not None:
@@ -1012,7 +1068,7 @@ class StoveMacros:
 
     def _prepare_choices(self, run: CookRun, plans: Sequence[SlotPlan], tier: str, max_portions: int, cooked: int,
                          stock_limit: int | None, daily_full_stops: bool, max_stars: int = 3,
-                         bar_expected: bool | None = None) -> _Ready | None:
+                         bar_expected: bool | None = None, fish: _FishPlan | None = None) -> _Ready | None:
         """One round with chosen ingredients: fill each chosen slot (refusing more portions than
         the stock holds), set the batch to what they hold, then the usual checks, the chosen
         slots among them. The round's cap is the least of what is left to cook, what the slots
@@ -1026,13 +1082,19 @@ class StoveMacros:
             stove.log(f"指定的食材已用完（共完成 {run.rounds} 轮）。")
             return None
         want = round_cap(left)
+        if fish is not None:
+            want = min(want, fish.batch)
         if want > 1 and self._without_bar():
             want = 1  # the checks before the click still confirm it on two pictures
         units = []
         budget: dict[str, int] = {}  # usable units read this round, by ingredient
-        for plan in plans:
+        surveys = dict(fish.surveys) if fish is not None else {}
+        for index, plan in enumerate(plans):
             uses = _uses(plans, plan)
-            need = (left * uses, left) if max_portions > 0 and left is not None else None
+            required = want if fish is not None and index in fish.choices else left
+            need = (required * uses, required) if max_portions > 0 and required is not None else None
+            plan.shared = uses > 1
+            plan.survey = surveys.get(plan.choice.name)
             if plan.shared:
                 plan.stack = None
             slots = self.slots
@@ -1045,10 +1107,12 @@ class StoveMacros:
                 run.notes.append(problem)
                 stove.log(f"指定食材没有完成：{problem}。这道菜不再继续做（已完成 {run.rounds} 轮）。")
                 return None
+            if plan.survey is not None:
+                surveys[plan.choice.name] = plan.survey
             units.append(placed)
         if max_portions <= 0 and stock_limit is None:
             # The first round: no more than the stock read allows, before the batch is set.
-            units.append(_stock_limit(plans))
+            units.append(_stock_limit(plans, fish))
         batch = round_cap(left, *units)
         if batch <= 0:
             run.stop_reason = "ingredients_exhausted"
@@ -1068,7 +1132,11 @@ def _uses(plans: Sequence[SlotPlan], plan: SlotPlan) -> int:
     return sum(1 for other in plans if other.choice.name == plan.choice.name)
 
 
-def _stock_limit(plans: Sequence[SlotPlan]) -> int:
+def _stock_limit(plans: Sequence[SlotPlan], fish: _FishPlan | None = None) -> int:
     """Portions the chosen ingredients allow, from the stock read for them: each portion takes
     one unit from every slot it is chosen for."""
-    return portions_from_stock((plan.stock, _uses(plans, plan)) for plan in plans)
+    stocks = [(plan.stock, _uses(plans, plan)) for i, plan in enumerate(plans)
+              if fish is None or i not in fish.choices]
+    if fish is not None:
+        stocks.append((fish.capacity, 1))
+    return portions_from_stock(stocks)

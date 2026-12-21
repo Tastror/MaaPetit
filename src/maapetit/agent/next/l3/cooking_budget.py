@@ -25,6 +25,7 @@ Stack = tuple[int, int, int | None]
 StockProblem = Literal["out_of_range", "unreadable", "reserve_unreadable"]
 NO_STARS = 0  # the star level of a material without star levels: its stacks show none (key "0")
 STAR_LEVELS = (1, 2, 3)
+KEEP_ALL = -1
 
 
 @dataclass(frozen=True)
@@ -34,11 +35,19 @@ class Reserve:
     ``keep`` gives the units to leave of each star level, indexed 0 to 3 (0 is a material without
     star levels). ``stars`` are the star levels its chosen slots may use; None leaves that to the
     task's 食材星级范围. ``total`` is the old format: units to leave of every star level and
-    quality together. It is never set with the other two."""
+    quality together. It may coexist with a per-level fish minimum."""
 
     keep: tuple[int, int, int, int] = (0, 0, 0, 0)
     stars: tuple[int, ...] | None = None
     total: int = 0
+
+    def with_minimum(self, minimum: Reserve) -> Reserve:
+        """Combine independent per-level floors. KEEP_ALL outranks any finite count."""
+        def higher(level: int) -> int:
+            pair = self.kept(level), minimum.kept(level)
+            return KEEP_ALL if KEEP_ALL in pair else max(pair)
+
+        return replace(self, keep=(higher(0), higher(1), higher(2), higher(3)))
 
     @property
     def by_star(self) -> bool:
@@ -56,6 +65,8 @@ class Reserve:
         always may, as before. With them, the ingredient's own range decides (the task's when it
         has none), and a stack showing no stars may only when no star level has a reserve: its
         level cannot be told, so it could be one meant to be kept."""
+        if self.kept(stars) == KEEP_ALL:
+            return False
         if not self.by_star:
             return stars <= max_stars
         if stars == NO_STARS:
@@ -78,8 +89,10 @@ class Reserve:
         parts = []
         if self.stars is not None:
             parts.append("只用 " + "、".join(f"{stars}★" for stars in self.stars))
-        kept = [f"{stars}★ 留 {count} 个" if stars else f"留 {count} 个"
-                for stars, count in enumerate(self.keep) if count > 0]
+        if self.total:
+            parts.append(f"所有星级合计留 {self.total} 个")
+        kept = [(f"{stars}★ " if stars else "") + ("全部保留" if count == KEEP_ALL else f"留 {count} 个")
+                for stars, count in enumerate(self.keep) if count]
         if kept:
             parts.append("、".join(kept))
         return "，".join(parts)
@@ -173,6 +186,14 @@ def read_stock(stacks: Sequence[Stack], *, max_rank: int, max_stars: int = 3,
             pools.append(Pool(level, sum(stack[2] or 0 for stack in allowed if stack[0] == level), None, keep, 0))
             return Stock(allowed, in_range, None, in_range, "reserve_unreadable", tuple(pools))
         pools.append(pool)
+    if reserve.total:
+        # A legacy total still limits the sum of the individual fish pools.
+        if any(stack[2] is None for stack in stacks):
+            return Stock(allowed, in_range, None, 0, "reserve_unreadable", tuple(pools))
+        remaining = max(0, sum(stack[2] or 0 for stack in stacks) - reserve.total)
+        for i, pool in enumerate(pools):
+            pools[i] = replace(pool, usable=min(pool.usable, remaining))
+            remaining -= pools[i].usable
     return Stock(allowed, in_range, None, sum(pool.usable for pool in pools), None, tuple(pools))
 
 
@@ -221,6 +242,44 @@ def slot_share(usable: int, uses: int) -> int:
     """Units one slot may take when ``uses`` slots of the dish share ``usable`` units: each
     portion takes one from each of them."""
     return usable // max(1, uses)
+
+
+def fish_batch(options: Sequence[Sequence[str]], stock: Mapping[str, int]) -> tuple[int, int, tuple[str, ...]]:
+    """Return total possible dishes, next batch size and one fish per slot.
+
+    For each subset of slots its union of fish must cover their demand (Hall's
+    condition, as in the editor). Only spend a unit if it leaves every other
+    subset enough. Repeat the same assignment for up to MAX_BATCH dishes.
+    """
+    groups = []
+    for mask in range(1, 1 << len(options)):
+        names = {name for i, slot in enumerate(options) if mask & (1 << i) for name in slot}
+        groups.append((mask, names, sum(stock.get(name, 0) for name in names)))
+    capacity = min((units // mask.bit_count() for mask, _, units in groups), default=0)
+    if capacity <= 0:
+        return 0, 0, ()
+    left = dict(stock)
+    chosen = [""] * len(options)
+    slack = [units - capacity * mask.bit_count() for mask, _, units in groups]
+    for i in sorted(range(len(options)), key=lambda k: len(options[k])):
+        for name in sorted(options[i], key=lambda key: -left.get(key, 0)):
+            if left.get(name, 0) <= 0:
+                continue
+            change = [int(bool(mask & (1 << i))) - int(name in names) for mask, names, _ in groups]
+            after = [free + delta for free, delta in zip(slack, change)]
+            if min(after) >= 0:
+                chosen[i] = name
+                left[name] -= 1
+                slack = after
+                break
+        else:
+            return 0, 0, ()
+    batch = min(MAX_BATCH, capacity, *(stock[name] // chosen.count(name) for name in set(chosen)))
+    for mask, names, units in groups:
+        extra = sum(name in names for name in chosen) - mask.bit_count()
+        if extra > 0:
+            batch = min(batch, (units - capacity * mask.bit_count()) // extra)
+    return capacity, batch, tuple(chosen)
 
 
 def portions_from_stock(stocks: Iterable[tuple[int | None, int]]) -> int:

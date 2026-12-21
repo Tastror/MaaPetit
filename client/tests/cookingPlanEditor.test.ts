@@ -30,6 +30,7 @@ vi.mock('@/utils/cookingAutoCookPlan', async (actual) => {
 });
 // Each option of a dropdown is a button, so a choice is one click.
 vi.mock('@/components/ui/SelectDropdown', () => ({
+  useDropdownPosition: ({ open }: { open: boolean }) => ({ position: open ? { top: 0, left: 0 } : null }),
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement(
       'div',
@@ -120,12 +121,13 @@ describe('the plan list as a controlled component', () => {
     await click(find('data-autocook-down', '时鱼汤'));
     await type(find('data-autocook-portions', '时鱼汤'), '12');
     const slot = find('data-autocook-slot', '0');
-    await click(slot.elements('button').find((button) => button.getAttribute('data-option') === otherFish)!);
+    await click(slot.elements('button')[0]);
+    await click(find('data-autocook-fish', otherFish));
     expect(onChange.mock.calls.map(([next]) => shape(next))).toEqual([
       [['菌菇汤', 0, null, 'cook']],
       [['菌菇汤', 0, null, 'cook'], ['时鱼汤', 5, fish, 'cook']],
       [['时鱼汤', 12, fish, 'cook'], ['菌菇汤', 0, null, 'cook']],
-      [['时鱼汤', 5, otherFish, 'cook'], ['菌菇汤', 0, null, 'cook']],
+      [['时鱼汤', 5, [fish, otherFish], 'cook'], ['菌菇汤', 0, null, 'cook']],
     ]);
     // Not learned: the agent skips it; the task options have no auto-explore to send it to.
     expect(find('data-autocook-unlearned', '菌菇汤').textContent).toBe('cookingWorkbench.autoCookUnlearnedSkip');
@@ -202,7 +204,27 @@ describe('the plan list as a controlled component', () => {
     expect(label).not.toBe(soup.ingredients[0].label); // the tests run in English
     expect(find('data-autocook-slot', '0').textContent.startsWith(label)).toBe(true);
     expect(find('data-autocook-slot', '0').textContent).not.toContain(soup.ingredients[0].label);
-    expect(find('data-select', `cookingWorkbench.autoCookMaterial(slot=${label})`)).toBeDefined();
+    expect(find('aria-label', `cookingWorkbench.autoCookMaterial(slot=${label})`)).toBeDefined();
+  });
+
+  it('puts all fish first and turns zero into an infinite reserve with ArrowDown or -1', async () => {
+    const onChange = vi.fn();
+    const show = (value: number) => render(React.createElement(AutoCookReserveList, {
+      entries: entries.slice(0, 1), reserve: { all_fish: { keep: { 1: value } } }, inventory: null, onChange,
+    }));
+    await render(React.createElement(AutoCookReserveList, {
+      entries: entries.slice(0, 1), reserve: {}, inventory: null, onChange,
+    }));
+    expect(find('data-option').getAttribute('data-option')).toBe('all_fish');
+    await show(0);
+    const input = find('data-autocook-reserve-level', '1').elements('input')[0];
+    await React.act(async () => { input.dispatchEvent(new WorkbenchEvent('keydown', 'ArrowDown')); });
+    expect(onChange).toHaveBeenCalledWith({ all_fish: { keep: { 1: -1 } } });
+    await type(input, '-1');
+    expect(onChange).toHaveBeenCalledTimes(2);
+    await show(-1);
+    expect(input.getAttribute('aria-valuetext')).toBe('∞');
+    expect(find('data-autocook-reserve-item', 'all_fish').textContent).toContain('∞');
   });
 
   it('edits the reserve per star level and the star range of an ingredient', async () => {
