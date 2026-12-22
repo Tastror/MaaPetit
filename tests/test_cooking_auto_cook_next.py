@@ -2883,6 +2883,12 @@ class BadValueTest(unittest.TestCase):
             with self.subTest(params=params):
                 self.assertEqual(self.run_task(params)[:3], (True, False, True))
 
+    def test_skipped_dishes_are_omitted_and_unlimited_matches_legacy_zero(self):
+        rows = [{"recipe": "时鱼汤", "portions": "skip"}, {"recipe": "天然沙拉", "portions": -1},
+                {"recipe": "菌菇汤", "portions": 0}]
+        entries, _ = parse_plan(rows, self.recipes, 5)
+        self.assertEqual([(e.recipe, e.portions) for e in entries], [("天然沙拉", 0), ("菌菇汤", 0)])
+
     def test_a_wrong_count_names_the_dish_or_ingredient_and_does_nothing(self):
         for params, name in (({"plan": [{"recipe": "时鱼汤", "portions": -3}]}, "时鱼汤"),
                              ({"plan": json.dumps([{"recipe": "时鱼汤", "portions": "abc"}])}, "时鱼汤"),

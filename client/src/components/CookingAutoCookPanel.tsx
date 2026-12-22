@@ -58,7 +58,7 @@ function RunButton({ plan, mode }: { plan: AutoCookPlan; mode: PanelMode }) {
         <button
           type="button"
           onClick={() => void startAutoCook(autoCookParams(plan, explore))}
-          disabled={!available || kind !== null || plan.entries.length === 0}
+          disabled={!available || kind !== null || !plan.entries.some((entry) => explore || entry.portions !== 0)}
           data-mp-tooltip={t(explore ? 'cookingWorkbench.exploreStartHint' : 'cookingWorkbench.autoCookStartHint')}
           className="mp-btn mp-btn-sm mp-btn-primary shrink-0"
           data-autocook-run

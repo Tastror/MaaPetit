@@ -48,7 +48,7 @@ export type SlotMaterials = string | string[] | null;
 
 export interface AutoCookPlanEntry {
   recipe: string;
-  /** 这道菜做几份；智能体按每轮最多 5 份分轮，最后一轮调成剩下的份数。0 表示做到食材用完 */
+  /** 这道菜做几份；智能体按每轮最多 5 份分轮，最后一轮调成剩下的份数。0 跳过，-1 做到食材用完 */
   portions: number;
   /** 每个槽位指定的食材，见 SlotMaterials */
   materials: SlotMaterials[];
@@ -94,7 +94,8 @@ export const AUTO_COOK_MAX_PORTIONS = 999;
 export const AUTO_COOK_MAX_RESERVE = 999;
 export const FOLLOW_PREVIOUS = 'follow_previous';
 export const ALL_FISH = 'all_fish';
-export const KEEP_ALL = -1;
+export const UNLIMITED = -1;
+export const KEEP_ALL = UNLIMITED;
 
 export function isFish(id: string): boolean {
   return getMaterialById(Number(id))?.cookingTags?.some(
@@ -322,19 +323,20 @@ export function explorePlannable(recipe: CuisineRecipe): boolean {
 }
 
 export function clampPortions(value: unknown): number {
+  if (value === UNLIMITED) return UNLIMITED;
   const portions = Math.trunc(Number(value));
   return Number.isFinite(portions) ? Math.min(AUTO_COOK_MAX_PORTIONS, Math.max(0, portions)) : PORTIONS_PER_ROUND;
 }
 
-/** 份数分成几轮（每轮最多 5 份）；0 份（做到用完）返回 null */
+/** 份数分成几轮（每轮最多 5 份）；0 份为 0 轮，做到用完返回 null */
 export function roundsFor(portions: number): number | null {
-  return portions > 0 ? Math.ceil(portions / PORTIONS_PER_ROUND) : null;
+  return portions === UNLIMITED ? null : Math.ceil(portions / PORTIONS_PER_ROUND);
 }
 
 /** 这道菜的份数分成几轮：自由烹饪专属的菜没有数量条，一次做一份 */
 export function recipeRounds(recipe: CuisineRecipe, portions: number): number | null {
   if (recipe.category !== 'free') return roundsFor(portions);
-  return portions > 0 ? portions : null;
+  return portions === UNLIMITED ? null : portions;
 }
 
 /** 一格选了哪些食材和食材组（没选是空的） */
@@ -376,7 +378,7 @@ export interface MaterialShortage {
  * 指定了食材的菜要做的份数超过可用库存（`stockOf`，范围内、扣掉保留数量后，按星级分开）时，列出不够的食材
  * （同一种食材用在两格要两倍；两格的星级上限不同时，限得紧的那一格也要够，`maxStars` 是不够的几格里最宽的上限）。
  * 智能体开始做这道菜时会按游戏里的实际库存拒绝；
- * 份数填 0 时做到指定食材用完，不算不够。
+ * 跳过和做到用完都没有需要满足的目标份数。
  * 选了几种的格子按这几种的合计算；几格选的有重叠时，要合起来也够（和 estimateServings 同一个道理），
  * 只报格数最少的那一组。已经单独报了不够的一种食材，和不用它的格子合起来当然也不够，不再报一次。
  * `picks` 是每格展开后的食材（见 resolveSlot），清单里没有食材组时可以不给。
@@ -499,6 +501,7 @@ export function sanitizePlan(
   value: unknown,
   accept: (recipe: CuisineRecipe) => boolean = plannable,
   defaults: AutoCookPlan = DEFAULT_AUTO_COOK_PLAN,
+  stored = false,
 ): AutoCookPlan {
   if (!value || typeof value !== 'object') return { ...defaults, entries: [] };
   const raw = value as Partial<Record<keyof AutoCookPlan, unknown>>;
@@ -513,7 +516,9 @@ export function sanitizePlan(
     const portions = fields.portions !== undefined ? fields.portions : Number(fields.rounds ?? 1) * PORTIONS_PER_ROUND;
     entries.push({
       recipe: fields.recipe,
-      portions: clampPortions(portions),
+      // 已保存的旧方案用 0 表示做到用完。探索的 0 仍然表示只探索。
+      portions: stored && portions === 0 && fields.target !== 'unlock' ? UNLIMITED
+        : portions === 'skip' ? 0 : clampPortions(portions),
       ...sanitizeMaterials(found, fields.materials, fields.followPrevious),
       target: fields.target === 'unlock' ? 'unlock' : 'cook',
     });
@@ -535,7 +540,7 @@ export function loadAutoCookPlan(
 ): AutoCookPlan {
   try {
     const text = localStorage.getItem(key);
-    return sanitizePlan(text ? JSON.parse(text) : null, accept, defaults);
+    return sanitizePlan(text ? JSON.parse(text) : null, accept, defaults, true);
   } catch {
     return sanitizePlan(null, accept, defaults);
   }
@@ -543,17 +548,19 @@ export function loadAutoCookPlan(
 
 export function saveAutoCookPlan(plan: AutoCookPlan, key: string = AUTO_COOK_PLAN_KEY): void {
   try {
-    localStorage.setItem(key, JSON.stringify(plan));
+    localStorage.setItem(key, JSON.stringify({ ...plan, entries: plan.entries.map(encodeEntry) }));
   } catch {
     // 本机存储不可用时只在这次打开期间保留
   }
 }
 
-/** 交给智能体的清单条目；先探索的菜带上 target: 'unlock'，没有这一项时照常做 */
-export type AutoCookPlanParam = Pick<AutoCookPlanEntry, 'recipe' | 'portions' | 'materials'> & { target?: 'unlock' };
+// 旧客户端会把数字 0 当成无限。显式写 skip，旧智能体遇到它会拒绝运行，避免误做。
+function encodeEntry(entry: AutoCookPlanEntry) {
+  return { ...entry, portions: entry.portions === 0 && entry.target !== 'unlock' ? 'skip' as const : entry.portions };
+}
 
-export function planParam(entries: readonly AutoCookPlanEntry[]): AutoCookPlanParam[] {
-  return entries.map(({ recipe, portions, materials, target }) =>
+export function planParam(entries: readonly AutoCookPlanEntry[]) {
+  return entries.map(encodeEntry).map(({ recipe, portions, materials, target }) =>
     target === 'unlock' ? { recipe, portions, materials, target } : { recipe, portions, materials },
   );
 }
@@ -847,10 +854,10 @@ export function setReserveStars(
   return { ...reserve, [material]: chosen.length ? { stars: chosen, keep: entry.keep } : { keep: entry.keep } };
 }
 
-/** 输入框里填的：个数；-1 是全部保留（inf、-1 或 ∞）；还没输完或认不出时是 null */
-export function parseReserveCount(text: string): number | null {
+/** 输入框里填的：个数；-1 表示无限（inf、-1 或 ∞）；还没输完或认不出时是 null */
+export function parseCookingCount(text: string): number | null {
   const plain = text.normalize('NFKC').replace(/\s/g, '').toLowerCase();
-  if (/^∞+$|(?:[-−]1|inf)$/.test(plain)) return KEEP_ALL;
+  if (/^∞+$|(?:[-−]1|inf)$/.test(plain)) return UNLIMITED;
   const digits = plain.replace(/∞/g, ''); // 在 ∞ 旁边直接输入个数
   return /^\d+$/.test(digits) ? Number(digits) : null;
 }
@@ -878,7 +885,7 @@ export function setReserveLevel(
 /** 选项里的菜谱清单；不是 JSON 或形状不对时返回 null */
 export function planFromOption(value: string): AutoCookPlanEntry[] | null {
   const raw = readPlanOption(value);
-  return raw && asCookPlan(sanitizePlan({ entries: raw })).entries;
+  return raw && asCookPlan(sanitizePlan({ entries: raw }, plannable, DEFAULT_AUTO_COOK_PLAN, true)).entries;
 }
 
 /** 选项里的保留数量；不是 JSON 或形状不对时返回 null */
@@ -889,7 +896,7 @@ export function reserveFromOption(value: string): Record<string, ReserveValue> |
 
 export function planOptionValue(entries: readonly AutoCookPlanEntry[]): string {
   const cooked = asCookPlan(sanitizePlan({ entries })).entries;
-  return JSON.stringify(cooked.map(({ recipe, portions, materials, followPrevious }) =>
+  return JSON.stringify(cooked.map(encodeEntry).map(({ recipe, portions, materials, followPrevious }) =>
     ({ recipe, portions, materials, followPrevious })));
 }
 

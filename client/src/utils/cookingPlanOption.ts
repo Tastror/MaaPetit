@@ -4,8 +4,8 @@
  *
  * 选项值是 JSON 文本，形状和工作台「自动做菜」页签交给智能体的 `plan`、`reserve` 参数相同
  * （见 cookingAutoCookPlan.ts 的 autoCookParams），智能体用同一套解析：
- * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id、几种食材的 id 数组或 null], "target": "unlock"}]`，
- *   portions 为 0 表示做到食材用完，target 只在「自动探索」页签发起时出现（另带 explore: true）。
+ * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": -1～999 或 "skip", "materials": [每格的材料 id、几种食材的 id 数组或 null], "target": "unlock"}]`，
+ *   portions 为 -1（旧版 0）表示做到食材用完，skip 表示跳过这道菜，target 只在「自动探索」页签发起时出现（另带 explore: true）。
  *   任务选项里旧版留下的 target 'unlock'、0 份的条目，智能体去掉不做，编辑器和摘要也不算；
  * - 保留数量：`{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，按星级填：
  *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「默认可用星级」），keep 是每个星级至少留几个
@@ -25,7 +25,7 @@ export type CookingOptionKind = 'plan' | 'reserve';
 /** 选项里清单的一项；读的时候宽松一些：materials 可以没有，target 也可以写 'cook' */
 export interface PlanOptionItem {
   recipe: string;
-  portions: number;
+  portions: number | 'skip';
   materials?: (string | string[] | null)[];
   followPrevious?: number[];
   target?: 'cook' | 'unlock';
@@ -53,7 +53,7 @@ function isPlanItem(item: unknown): item is PlanOptionItem {
   const { recipe, portions, materials, followPrevious, target } = item as Record<string, unknown>;
   return (
     typeof recipe === 'string' &&
-    isCount(portions) &&
+    (isCount(portions) || ((portions === -1 || portions === 'skip') && target !== 'unlock')) &&
     (materials === undefined ||
       (Array.isArray(materials) &&
         materials.every((slot) => slot === null || [slot].flat().every((id) => typeof id === 'string')))) &&
@@ -124,7 +124,8 @@ export function cookingOptionSummary(input: Pick<InputItem, 'input_type'>, value
     const plan = readPlanOption(value);
     if (!plan) return t('taskRuntime.inputFormatError');
     // 旧版「只解锁」的条目（只探索、0 份）智能体在任务选项里不再执行，编辑器里也不显示，这里不算
-    const count = new Set(plan.filter((entry) => !(entry.target === 'unlock' && entry.portions === 0)).map((entry) => entry.recipe)).size;
+    const count = new Set(plan.filter((entry) => entry.portions !== 'skip' && !(entry.target === 'unlock' && entry.portions === 0)).map((entry) => entry.recipe)).size;
+    if (!count && plan.some((entry) => entry.portions === 'skip')) return t('cookingPlanOption.summarySkipped');
     return count ? t('cookingPlanOption.summaryDishes', { count }) : t('cookingPlanOption.summaryEmpty');
   }
   if (kind === 'reserve') {

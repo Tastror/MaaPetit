@@ -156,6 +156,20 @@ describe('the plan list as a controlled component', () => {
     expect(html()).toContain('cookingWorkbench.autoCookStockUnknown');
   });
 
+  it('shows the shared stock limit and accepts infinity or zero for portions', async () => {
+    const onChange = vi.fn();
+    await render(React.createElement(AutoCookPlanList, {
+      entries: [{ ...entries[0], portions: 20, materials: [fish, fish] }], statusById,
+      inventory: record({ [fish]: [13, 0, 0] }).inventory, limits: { reserve: { [fish]: { keep: { 1: 4 } } } },
+      onChange, emptyText: 'empty',
+    }));
+    expect(find('data-autocook-short').textContent).toContain('portions=4');
+    for (const [text, expected] of [['inf', -1], ['0', 0]] as const) {
+      await type(find('data-autocook-portions', '时鱼汤'), text);
+      expect(onChange.mock.lastCall?.[0][0].portions).toBe(expected);
+    }
+  });
+
   it('omits unread fish counts and shortages but shows a measured zero', async () => {
     const inventory = { ...record({ [otherFish]: [0, 0, 0] }).inventory!, coverage: 'partial' as const };
     await render(React.createElement(AutoCookPlanList, {

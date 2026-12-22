@@ -81,6 +81,14 @@ class CookRotatingTest(unittest.TestCase):
         self.assertEqual((kitchen.stacks[AT[SALMON]][3], kitchen.stacks[AT[BLUE]][3]), (0, 15))
         self.assertEqual(progress, [(5, 12), (7, 12), (12, 12)])
 
+    def test_chosen_slots_share_the_usable_stock_after_reserves(self):
+        for slots in (1, 2):
+            kitchen = self.kitchen(salmon=13)
+            run, refused, _, _ = self.cook(kitchen, {i: [SALMON] for i in range(slots)}, 20,
+                                            keep={SALMON: Reserve(total=4)})
+            self.assertEqual((refused, run.portions), (None, 9 // slots))
+            self.assertEqual(kitchen.stacks[AT[SALMON]][3], 13 - run.portions * slots)
+
     def test_without_a_target_it_cooks_until_every_one_is_used_up(self):
         kitchen = self.kitchen(salmon=3, blue=4)
         run, refused, macros, _ = self.cook(kitchen, {0: [SALMON, BLUE]}, 0)
@@ -91,11 +99,10 @@ class CookRotatingTest(unittest.TestCase):
         run, refused, macros, _ = self.cook(self.kitchen(salmon=3, blue=4), {0: [SALMON, BLUE]}, 9)
         self.assertEqual((refused, run.stop_reason, run.portions), (None, "ingredients_exhausted", 7))
 
-    def test_the_record_refuses_more_than_all_of_them_hold_before_touching_a_slot(self):
+    def test_the_record_caps_the_target_at_the_total_of_all_chosen_ingredients(self):
         kitchen = self.kitchen()
         run, refused, _, _ = self.cook(kitchen, {0: [SALMON, BLUE]}, 30, units={SALMON: 7, BLUE: 20})
-        self.assertIn("一共只能用 27 个，不够做 30 份", refused)
-        self.assertEqual((run.rounds, kitchen.clicks), (0, []))
+        self.assertEqual((refused, run.stop_reason, run.portions), (None, "ingredients_exhausted", 27))
         # An ingredient the record cannot tell of could make up for it: the list decides.
         _, refused, _, _ = self.cook(self.kitchen(), {0: [SALMON, BLUE]}, 30, units={SALMON: 7})
         self.assertIsNone(refused)
@@ -184,7 +191,7 @@ class CookRotatingTest(unittest.TestCase):
         run, refused, _, _ = self.cook(self.kitchen(), {0: [SALMON, BLUE]}, 9, keep=keep)
         self.assertEqual((refused, run.stop_reason, run.rounds), (None, "ingredient_choice_failed", 0))
         _, refused, _, _ = self.cook(self.kitchen(), {0: [SALMON, BLUE]}, 9, keep=keep, units={SALMON: 7, BLUE: 20, PERCH: 0})
-        self.assertIn("一共只能用 0 个，不够做 9 份", refused)
+        self.assertIn("最多制作 0 份", refused)
 
     def test_a_slot_taken_over_counts_for_what_the_others_may_take(self):
         # The game put perch in slot 2 and 6 of it may be used: slot 1 leaves them to it.
@@ -218,8 +225,8 @@ class CookRotatingTest(unittest.TestCase):
         kitchen = self.starry(2, 10)
         run, refused, _, _ = self.cook(kitchen, {0: [SALMON], 1: [SALMON]}, 5, caps={0: {SALMON: 1}},
                                        units={SALMON: {1: 2, 2: 10}})
-        self.assertIn("第 1 格选的食材按库存记录一共只能用 2 个，不够做 5 份", refused)
-        self.assertEqual((run.rounds, kitchen.clicks), (0, []))
+        self.assertEqual((refused, run.stop_reason, run.portions), (None, "ingredients_exhausted", 2))
+        kitchen = self.starry(2, 10)
         run, refused, _, _ = self.cook(kitchen, {0: [SALMON], 1: [SALMON]}, 5, caps={0: {SALMON: 1}})
         self.assertEqual((refused, run.stop_reason, run.portions), (None, "ingredients_exhausted", 2))
         self.assertEqual(kitchen.stacks[kitchen_tests.ChooseIngredientTest.SALMON3][3], 8)
@@ -328,8 +335,10 @@ class RotationTest(unittest.TestCase):
         choices = [SlotChoice(index, "甲", ("甲", "乙"), others=("乙",)) for index in (0, 1)]
         rotation = Rotation(choices, max_rank=3, choose=lambda index, name: SlotChoice(index, name, ("甲", "乙")),
                             quality=lambda name: 0, units=lambda choice: ({1: {"甲": 3, "乙": 4}[choice.name]}, True))
-        self.assertEqual(rotation.short(3), "")
-        self.assertIn("第 1 格、第 2 格选的食材按库存记录一共只能用 7 个，不够做 4 份（需 8 个）", rotation.short(4))
+        for requested in (3, 4):
+            turn = rotation.current(requested)
+            assert turn is not None
+            self.assertEqual(turn.available, 3)
 
     def test_long_lists_are_named_in_part(self):
         self.assertEqual(listed("甲乙"), "「甲」「乙」")

@@ -27,7 +27,6 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from itertools import combinations
 
 from maapetit.agent.next.l3 import SlotChoice
 
@@ -83,6 +82,7 @@ class Turn:
 
     choices: tuple[SlotChoice, ...]
     most: int  # portions to cook before looking again, so that enough is left for every slot; 0: no limit
+    available: int | None  # feasible portions across all remaining choices, if fully inventoried
 
 
 class Rotation:
@@ -215,27 +215,11 @@ class Rotation:
         most = _largest(ahead, leaves_enough)
         runs_out = min(self._left(use) // list(using.values()).count(use) for use in using.values())
         return Turn(tuple(self._choice(index, using[index]) for index in slots),
-                    most if most < min(ahead, runs_out) else 0)
+                    most if most < min(ahead, runs_out) else 0, ahead if self._sure else None)
 
     def _covers(self, portions: int) -> bool:
         """The units known to be left make ``portions`` from what is chosen."""
         return enough(self._stock, [(self._open(index), portions) for index in self._order])
-
-    def short(self, portions: int) -> str:
-        """Why ``portions`` cannot be cooked from everything chosen, by the inventory record; "" when
-        they can, or when the record cannot tell for one of the ingredients. Slots may share
-        ingredients: any group of them needs a unit each a portion from what they may use together."""
-        if portions <= 0 or not self._sure:
-            return ""
-        for size in range(1, len(self._order) + 1):
-            for slots in combinations(sorted(self._order), size):
-                units = frozenset[Unit]().union(*(self._open(index) for index in slots))
-                have, need = sum(self._stock.get(unit, 0) for unit in units), portions * size
-                if have < need:
-                    where = "、".join(f"第 {index + 1} 格" for index in slots)
-                    return (f"{where}选的食材按库存记录一共只能用 {have} 个，不够做 {portions} 份（需 {need} 个）；"
-                            "库存有变化时先重新扫描库存，或把份数改成 0 做到用完")
-        return ""
 
     def cooked(self, portions: int) -> None:
         """Take ``portions`` cooked with the current ingredients off what is known to be left."""

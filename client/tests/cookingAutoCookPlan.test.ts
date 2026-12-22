@@ -20,6 +20,7 @@ import {
   estimateServings,
   hasStockReading,
   loadAutoCookPlan,
+  saveAutoCookPlan,
   plannable,
   roundsFor,
   sanitizePlan,
@@ -31,7 +32,7 @@ import {
   reserveParam,
   reserveStock,
   sanitizeReserve,
-  parseReserveCount,
+  parseCookingCount,
   setReserveKeep,
   setReserveLevel,
   setReserveStars,
@@ -152,8 +153,19 @@ describe('auto-cook plan', () => {
     expect(many.entries).toHaveLength(AUTO_COOK_MAX_DISHES);
   });
 
+  it('keeps disabled rows, legacy unlimited rows and new unlimited rows distinct across reloads', () => {
+    const legacy = [{ recipe: '时鱼汤', portions: 0 }];
+    values.set(AUTO_COOK_PLAN_KEY, JSON.stringify({ entries: legacy }));
+    expect(loadAutoCookPlan().entries[0].portions).toBe(-1);
+    expect(planFromOption(JSON.stringify(legacy))?.[0].portions).toBe(-1);
+    const plan = sanitizePlan({ entries: [...legacy, { recipe: '天然沙拉', portions: -1 }, { recipe: '菌菇汤' }] });
+    saveAutoCookPlan(plan);
+    expect(loadAutoCookPlan().entries.map((row) => row.portions)).toEqual([0, -1, 5]);
+    expect(planFromOption(planOptionValue(plan.entries))).toEqual(plan.entries);
+  });
+
   it('splits portions into rounds of five', () => {
-    expect([1, 5, 6, 12, 0].map(roundsFor)).toEqual([1, 1, 2, 3, null]);
+    expect([1, 5, 6, 12, 0, -1].map(roundsFor)).toEqual([1, 1, 2, 3, 0, null]);
   });
 
   it('keeps a chosen ingredient only when the slot accepts it', () => {
@@ -422,10 +434,10 @@ describe('the reserve per star level', () => {
   });
 
   it('reads a count, and inf or -1 as keeping all', () => {
-    expect(['0', '12', '007', ' 5 ', '５', '∞5', '5∞'].map(parseReserveCount)).toEqual([0, 12, 7, 5, 5, 5, 5]);
+    expect(['0', '12', '007', ' 5 ', '５', '∞5', '5∞'].map(parseCookingCount)).toEqual([0, 12, 7, 5, 5, 5, 5]);
     // Typed over a count that is still in the box, too.
-    expect(['inf', 'INF', '-1', '－1', '−1', '∞', '0-1', '4inf'].map(parseReserveCount)).toEqual(Array(8).fill(-1));
-    expect(['', '-', 'i', 'in', '1.5', '-2', 'abc', '∞-'].map(parseReserveCount)).toEqual(Array(8).fill(null));
+    expect(['inf', 'INF', '-1', '－1', '−1', '∞', '0-1', '4inf'].map(parseCookingCount)).toEqual(Array(8).fill(-1));
+    expect(['', '-', 'i', 'in', '1.5', '-2', 'abc', '∞-'].map(parseCookingCount)).toEqual(Array(8).fill(null));
   });
 
   it('preserves explicit keep-all values even for the last usable level', () => {

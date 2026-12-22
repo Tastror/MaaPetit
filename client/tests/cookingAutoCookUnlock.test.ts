@@ -137,8 +137,8 @@ describe('auto-explore tab', () => {
     ]);
     // The auto-cook tab takes it too: the agent cooks it in free cooking, one portion a cook.
     expect(sanitizePlan({ entries: [{ recipe: assorted.id, portions: 0 }] }).entries.map(({ recipe }) => recipe)).toEqual([assorted.id]);
-    expect([recipeRounds(assorted, 7), recipeRounds(assorted, 0), recipeRounds(CUISINE_RECIPES.find((r) => r.category === 'simple')!, 7)])
-      .toEqual([7, null, 2]);
+    expect([recipeRounds(assorted, 7), recipeRounds(assorted, 0), recipeRounds(assorted, -1), recipeRounds(CUISINE_RECIPES.find((r) => r.category === 'simple')!, 7)])
+      .toEqual([7, 0, null, 2]);
   });
 
   it('offers only dishes not learned yet that fit in free cooking', () => {

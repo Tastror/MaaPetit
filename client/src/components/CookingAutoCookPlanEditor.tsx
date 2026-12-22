@@ -25,6 +25,7 @@ import {
   ALL_FISH,
   FOLLOW_PREVIOUS,
   KEEP_ALL,
+  UNLIMITED,
   isFish,
   previousMatchingSlot,
   NO_STAR_LEVEL,
@@ -42,7 +43,7 @@ import {
   recipeRounds,
   removePlanEntry,
   removeReserve,
-  parseReserveCount,
+  parseCookingCount,
   resolveSlot,
   reserveLevels,
   reserveStars,
@@ -256,11 +257,12 @@ export function AutoCookAddRecipe({
  * 每个槽位用什么食材：默认交给游戏自动放（自由烹饪专属的菜由智能体选范围内最便宜的），
  * 也可以指定一种或几种（按可用数量从多到少排）
  */
-function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }: {
+function SlotIngredientRow({ recipe, entry, inventory, limits, possible, onSet, disabled }: {
   recipe: CuisineRecipe;
   entry: AutoCookPlanEntry;
   inventory: CuisineInventory | null;
   limits: StockLimits;
+  possible: number | null;
   onSet: (slot: number, material: SlotMaterials) => void;
   disabled: boolean;
 }) {
@@ -326,6 +328,7 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
               : t('cookingWorkbench.autoCookMaterialGroup', { name: itemName(short.ids[0]), count: short.ids.length }),
             have: short.have,
             need: short.need,
+            portions: possible ?? Math.floor(short.have / (short.need / entry.portions)),
           })}
         </span>
       ))}
@@ -398,7 +401,7 @@ export function AutoCookPlanList({
         const servings = estimate?.known ?? null;
         const rounds = recipeRounds(recipe, entry.portions);
         const isCollected = collected ? collected.has(recipe.id) : null;
-        const short = estimate?.possible != null && estimate.possible < (entry.portions || 1);
+        const short = estimate?.possible != null && estimate.possible < (entry.portions === UNLIMITED ? 1 : entry.portions);
         // The agent skips a dish the game has not learned; exploring it is the 自动探索 tab's job.
         const unlearned = !explore && needsUnlock(info, recipe, isCollected);
         return (
@@ -438,27 +441,27 @@ export function AutoCookPlanList({
                   : t('cookingWorkbench.autoCookStock', { count: servings })}
               </div>
             )}
-            {!explore && <label
-              className="inline-flex min-w-[170px] shrink-0 items-center gap-1 text-caption text-text-secondary"
-              data-mp-tooltip={t('cookingWorkbench.autoCookPortionsHint')}
-            >
-              <input
-                type="number"
-                min={0}
-                max={AUTO_COOK_MAX_PORTIONS}
-                value={entry.portions}
-                disabled={disabled}
-                onChange={(event) => onChange(setPlanPortions(entries, entry.recipe, Number(event.target.value)))}
-                className="mp-input mp-control-xs w-16 text-right tabular-nums"
-                aria-label={t('cookingWorkbench.autoCookPortions')}
-                data-autocook-portions={entry.recipe}
-              />
-              <span className="whitespace-nowrap">
-                {rounds !== null
-                  ? t('cookingWorkbench.autoCookPortionsUnit', { rounds })
-                  : t('cookingWorkbench.autoCookPortionsAll')}
+            {!explore && (
+              <span className="inline-flex shrink-0 items-center gap-1 text-caption text-text-secondary">
+                <CookingCountInput
+                  value={entry.portions}
+                  max={AUTO_COOK_MAX_PORTIONS}
+                  disabled={disabled}
+                  onChange={(count) => onChange(setPlanPortions(entries, entry.recipe, count))}
+                  label={t('cookingWorkbench.autoCookPortions')}
+                  recipe={entry.recipe}
+                />
+                <span>{t('cookingWorkbench.autoCookPortionsLabel')}</span>
+                {!disabled && <HelpTip alwaysVisible content={t('cookingWorkbench.autoCookPortionsHint')} />}
+                <span className="whitespace-nowrap">
+                  {rounds === null
+                    ? t('cookingWorkbench.autoCookPortionsAll')
+                    : rounds === 0
+                      ? t('cookingWorkbench.autoCookPortionsSkip')
+                      : t('cookingWorkbench.autoCookPortionsUnit', { rounds })}
+                </span>
               </span>
-            </label>}
+            )}
             <div className="flex shrink-0 items-center gap-0.5">
               <button type="button" onClick={() => onChange(movePlanEntry(entries, entry.recipe, -1))} disabled={disabled || index === 0}
                 className="rounded-xs p-1 text-text-muted hover:bg-bg-hover hover:text-text-primary disabled:opacity-30" aria-label={t('cookingWorkbench.autoCookMoveUp')}
@@ -482,6 +485,7 @@ export function AutoCookPlanList({
               inventory={inventory}
               limits={limits}
               disabled={disabled}
+              possible={estimate?.possible ?? null}
               onSet={(slot, material) => onChange(setPlanMaterial(entries, entry.recipe, slot, material))}
             />
           </li>
@@ -498,31 +502,33 @@ function useLevelLabel() {
 }
 
 /**
- * 一个星级留几个的输入框：填个数，或填 inf、-1 表示全部保留，显示成 ∞。
+ * 份数和保留数量共用的输入框。填 inf、-1 或从 0 向下调一格，显示成 ∞。
  * 没输完的（例如只有一个负号）先留在框里，离开时恢复原值；输入法还在选字时不处理。
  */
-function ReserveCountInput({ value, over, disabled, onChange, label, tooltip }: {
+function CookingCountInput({ value, max, recipe, over, disabled, onChange, label, tooltip }: {
   value: number;
-  over: boolean;
+  max: number;
+  recipe?: string;
+  over?: boolean;
   disabled: boolean;
   onChange: (count: number) => void;
   label: string;
   tooltip?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const display = value === KEEP_ALL ? '∞' : String(value);
+  const display = value === UNLIMITED ? '∞' : String(value);
   const read = (text: string, composing: boolean) => {
-    const count = parseReserveCount(text);
+    const count = parseCookingCount(text);
     if (composing || count === null) {
       setDraft(text);
       return;
     }
     setDraft(null);
-    onChange(count);
+    onChange(Math.min(max, count));
   };
   const step = (delta: number) => {
     setDraft(null);
-    onChange(Math.max(KEEP_ALL, Math.min(AUTO_COOK_MAX_RESERVE, value + delta)));
+    onChange(Math.max(UNLIMITED, Math.min(max, value + delta)));
   };
   return (
     <span className="relative inline-flex w-[76px]">
@@ -542,9 +548,10 @@ function ReserveCountInput({ value, over, disabled, onChange, label, tooltip }: 
           step(event.key === 'ArrowUp' ? 1 : -1);
         }}
         className={clsx('mp-input mp-control-xs w-full !pr-6 text-right tabular-nums', over && 'border-error text-error')}
+        data-autocook-portions={recipe}
         aria-label={label}
-        aria-valuemin={KEEP_ALL}
-        aria-valuemax={AUTO_COOK_MAX_RESERVE}
+        aria-valuemin={UNLIMITED}
+        aria-valuemax={max}
         aria-valuenow={value}
         aria-valuetext={display}
         aria-invalid={over || undefined}
@@ -554,7 +561,7 @@ function ReserveCountInput({ value, over, disabled, onChange, label, tooltip }: 
         {[1, -1].map((delta) => (
           <button key={delta} type="button" tabIndex={-1}
             aria-label={label + (delta > 0 ? ' +1' : ' −1')}
-            disabled={disabled || (delta > 0 ? value >= AUTO_COOK_MAX_RESERVE : value === KEEP_ALL)}
+            disabled={disabled || (delta > 0 ? value >= max : value === UNLIMITED)}
             className="flex min-h-0 flex-1 items-center justify-center text-text-muted hover:bg-bg-hover disabled:opacity-30"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => step(delta)}
@@ -644,7 +651,8 @@ function ReserveRow({
                     ? t('cookingWorkbench.autoCookReserveLevelNone')
                     : t('cookingWorkbench.autoCookReserveLevel', { level: levelLabel(level) })}
                 </span>
-                <ReserveCountInput
+                <CookingCountInput
+                  max={AUTO_COOK_MAX_RESERVE}
                   value={unused ? KEEP_ALL : keep}
                   over={over}
                   disabled={disabled}
