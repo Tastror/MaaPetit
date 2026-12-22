@@ -47,7 +47,6 @@ import {
   slotMaterials,
   isLegacyReserve,
   totalStock,
-  usableStock,
   type AutoCookPlanEntry,
   type SlotMaterials,
   type SlotPick,
@@ -263,28 +262,29 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
   const custom = useIngredientGroupStore((state) => state.groups);
   const slots = slotCandidates(recipe);
   if (!slots.length) return null;
-  const stock = (id: string) => usableStock(inventory, id, limits);
-  const stockOf = (pick: SlotPick) => pickStock(inventory, pick, limits);
+  const measured = (pick: SlotPick) => hasStockReading(inventory, pick, limits);
   const totalOf = (picks: readonly SlotPick[]) => {
-    const count = picks.reduce((sum, pick) => sum + stockOf(pick), 0);
-    return count > 0 || picks.every((pick) => hasStockReading(inventory, pick.id, limits)) ? count : undefined;
+    if (!inventory) return undefined;
+    const count = picks.reduce((sum, pick) => sum + pickStock(inventory, pick, limits), 0);
+    return count > 0 || picks.every(measured) ? count : undefined;
   };
   const allGroups = listGroups(custom);
   const picks = slots.map((candidates, slot) => resolveSlot(entry.materials[slot], candidates, limits.groups) ?? []);
-  const shortages = inventory ? materialShortages(entry, (pick) => pickLevels(inventory, pick, limits),
-    picks.filter((slot) => slot.every((pick) => hasStockReading(inventory, pick.id, limits)))) : [];
+  const shortages = inventory
+    ? materialShortages(entry, (pick) => pickLevels(inventory, pick, limits), picks.filter((slot) => slot.every(measured)))
+    : [];
   return (
     <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[54px] text-caption text-text-secondary">
       {slots.map((candidates, slot) => {
         const ingredient = recipe.ingredients[slot];
         const label = ingredient ? getSlotLabel(ingredient) : `${slot + 1}`;
-        const options = [...candidates]
-          .sort((a, b) => stock(b) - stock(a))
-          .map((id) => ({ id, name: itemName(id), stock: totalOf([{ id }]) }));
+        const options = candidates
+          .map((id) => ({ id, name: itemName(id), stock: totalOf([{ id }]) }))
+          .sort((a, b) => (b.stock ?? 0) - (a.stock ?? 0));
         // 一种都放不进这一格的组不列
         const groups = allGroups.flatMap(({ ref, name }) => {
           const members = resolveSlot(ref, candidates, limits.groups);
-          return members ? [{ ref, name, count: members.length, stock: inventory ? totalOf(members) : undefined }] : [];
+          return members ? [{ ref, name, count: members.length, stock: totalOf(members) }] : [];
         });
         return (
           <span key={slot} className="inline-flex items-center gap-1" data-autocook-slot={slot}>
@@ -293,7 +293,7 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
               value={chosenMaterials(entry.materials[slot])}
               options={options}
               groups={groups}
-              total={picks[slot].length ? { count: picks[slot].length, stock: inventory ? totalOf(picks[slot]) : undefined } : undefined}
+              total={picks[slot].length ? { count: picks[slot].length, stock: totalOf(picks[slot]) } : undefined}
               autoLabel={t(recipe.category === 'free' ? 'cookingWorkbench.autoCookMaterialCheapest' : 'cookingWorkbench.autoCookMaterialAuto')}
               onChange={(ids) => onSet(slot, slotMaterials(ids))}
               ariaLabel={t('cookingWorkbench.autoCookMaterial', { slot: label })}
@@ -356,10 +356,15 @@ export function AutoCookPlanList({
     [...(limits.groups ?? [])].filter(([ref]) => dishesKey.includes(ref)),
   ]);
   const servingsByRecipe = useMemo(() => {
-    const servings = new Map<string, number | null>();
+    const servings = new Map<string, { known: number | null; possible: number | null }>();
+    const partial = inventory?.coverage === 'partial' || inventory?.unresolved?.length;
     for (const entry of entries) {
       const recipe = recipeById.get(entry.recipe);
-      if (recipe) servings.set(entry.recipe, estimateServings(recipe, inventory, limits, entry.materials));
+      if (!recipe) continue;
+      const known = estimateServings(recipe, inventory, limits, entry.materials);
+      const possible = partial && known
+        ? estimateServings(recipe, inventory, limits, entry.materials, undefined, 'possible') : known;
+      servings.set(entry.recipe, { known, possible });
     }
     return servings;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content, see above
@@ -373,10 +378,11 @@ export function AutoCookPlanList({
         const recipe = recipeById.get(entry.recipe);
         if (!recipe) return null;
         const info = statusById.get(recipe.id);
-        const servings = servingsByRecipe.get(entry.recipe) ?? null;
+        const estimate = servingsByRecipe.get(entry.recipe);
+        const servings = estimate?.known ?? null;
         const rounds = recipeRounds(recipe, entry.portions);
         const isCollected = collected ? collected.has(recipe.id) : null;
-        const short = servings !== null && (servings === 0 || (entry.portions > 0 && servings < entry.portions));
+        const short = estimate?.possible != null && estimate.possible < (entry.portions || 1);
         // The agent skips a dish the game has not learned; exploring it is the 自动探索 tab's job.
         const unlearned = !explore && needsUnlock(info, recipe, isCollected);
         return (
@@ -567,8 +573,9 @@ function ReserveRow({
   const allowed = reserveStars(id, value, limits.maxStars);
   const levelStock = (level: ReserveLevel) => stock?.levels.find((entry) => entry.level === level);
   const overs = stock?.levels.filter((entry) => entry.over) ?? [];
-  const measured = hasStockReading(inventory, id, limits);
-  const zero = measured && stock !== null && stock.usable === 0 && stock.levels.every((entry) => entry.keep >= 0 || !entry.allowed);
+  const measured = hasStockReading(inventory, id, { ...limits, reserve: { [id]: value } });
+  const zero = measured && stock?.usable === 0;
+  const visible = stock && (stock.usable > 0 || measured);
   const flagged = zero || overs.length > 0;
   return (
     <li
@@ -640,11 +647,11 @@ function ReserveRow({
         </span>
         <span
           className={clsx('ml-auto whitespace-nowrap text-caption tabular-nums', zero ? 'font-semibold text-error' : 'text-text-secondary')}
-          data-autocook-reserve-usable={stock ? stock.usable : 'unknown'}
+          data-autocook-reserve-usable={visible ? stock.usable : 'unknown'}
         >
-          {inventory && !measured ? null : stock
+          {visible
             ? t('cookingWorkbench.autoCookReserveUsable', { count: stock.usable })
-            : t('cookingWorkbench.autoCookStockUnknown')}
+            : !inventory && t('cookingWorkbench.autoCookStockUnknown')}
         </span>
         <button
           type="button"
@@ -721,7 +728,10 @@ export function AutoCookReserveList({
   }
   const options = candidates.map((id) => {
     const name = itemName(id);
-    return { value: id, label: hasStockReading(inventory, id) ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
+    const count = totalStock(inventory, id);
+    const label = count > 0 || hasStockReading(inventory, id)
+      ? t('cookingWorkbench.autoCookReserveOption', { name, count }) : name;
+    return { value: id, label };
   });
   return (
     <div className="space-y-1.5 text-xs text-text-secondary" data-autocook-reserve>

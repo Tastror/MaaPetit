@@ -44,6 +44,8 @@ export interface CuisineInventory {
   unresolved?: UnresolvedStack[];
   /** partial：这次扫描没覆盖整个列表；没有这个字段表示覆盖完整（旧记录都是这样） */
   coverage?: 'full' | 'partial';
+  /** 选料只读过部分星级时，记录每种食材尚未盘点的星级。 */
+  unread_levels?: Record<string, number[]>;
   /** 覆盖不完整时，这次没看到的星级沿用的旧数量，形状同 items */
   carried?: Record<string, number[]>;
   /** carried 里最早的数量是什么时候读到的 */

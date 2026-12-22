@@ -160,16 +160,12 @@ describe('the plan list as a controlled component', () => {
     await render(React.createElement(AutoCookPlanList, {
       entries: entries.slice(0, 1), statusById, inventory, limits: {}, onChange: vi.fn(), emptyText: 'empty',
     }));
-    const slot = find('data-autocook-slot', '0');
-    if (!slot.elements().some((el) => el.getAttribute('data-option') === fish)) {
-      await click(slot.elements('button')[0]);
-    }
-    const option = (id: string) => dom.document.body.elements('button').find((el) =>
-      el.getAttribute('data-option') === id || el.getAttribute('data-autocook-fish') === id);
+    const option = (id: string) => find('data-autocook-slot', '0').elements('button')
+      .find((el) => el.getAttribute('data-option') === id);
     const unread = option(fish)?.textContent;
     expect(unread).toBeTruthy();
-    expect(unread).not.toContain('autoCookMaterialStock');
-    expect(option(otherFish)?.textContent).toContain('count=0');
+    expect(unread).not.toMatch(/\(\d+\)$/);
+    expect(option(otherFish)?.textContent).toContain('(0)');
     expect(html()).not.toContain('autoCookMaterialShort');
     await render(React.createElement(AutoCookReserveList, {
       entries: entries.slice(0, 1), reserve: { [fish]: { keep: { 1: 10 } } }, inventory, onChange: vi.fn(),
@@ -178,6 +174,38 @@ describe('the plan list as a controlled component', () => {
     expect(row.textContent).not.toContain('autoCookReserveHave');
     expect(row.textContent).not.toContain('autoCookStockUnknown');
     expect(row.getAttribute('data-autocook-reserve-flag')).toBeNull();
+  });
+
+  it('shows zero and shortages for a missing item on a complete scan', async () => {
+    const inventory = record({}).inventory;
+    await render(React.createElement(AutoCookPlanList, {
+      entries: entries.slice(0, 1), statusById, inventory, limits: {}, onChange: vi.fn(), emptyText: 'empty',
+    }));
+    expect(find('data-option', fish).textContent).toContain('(0)');
+    expect(html()).toContain('autoCookMaterialShort');
+    await render(React.createElement(AutoCookReserveList, {
+      entries: entries.slice(0, 1), reserve: { [fish]: { keep: { 1: 1 } } }, inventory, onChange: vi.fn(),
+    }));
+    expect(find('data-autocook-reserve-item', fish).getAttribute('data-autocook-reserve-flag')).toBe('zero');
+    expect(html()).toContain('autoCookReserveOver');
+  });
+
+  it('shows positive partial counts in the slot, reserve picker and reserve row without claiming a shortage', async () => {
+    const inventory = { ...record({ [fish]: [34, 0, 0] }).inventory!,
+      coverage: 'partial' as const, unread_levels: { [fish]: [2, 3] } };
+    const plan = [{ ...entries[0], portions: 50 }];
+    await render(React.createElement(AutoCookPlanList, {
+      entries: plan, statusById, inventory, limits: { maxStars: 3 }, onChange: vi.fn(), emptyText: 'empty',
+    }));
+    expect(find('data-option', fish).textContent).toContain('(34)');
+    expect(html()).not.toContain('autoCookMaterialShort');
+    const props = { entries: plan, inventory, onChange: vi.fn() };
+    await render(React.createElement(AutoCookReserveList, { ...props, reserve: {} }));
+    await click(find('data-autocook-reserve').elements('button')[0]);
+    expect(html()).toContain('count=34');
+    await render(React.createElement(AutoCookReserveList, { ...props, reserve: { [fish]: { keep: { 1: 4 } } } }));
+    expect(find('data-autocook-reserve-usable').getAttribute('data-autocook-reserve-usable')).toBe('30');
+    expect(html()).not.toContain('autoCookReserveZero');
   });
 
   it('adds dishes from the dropdown; one not learned is added marked as skipped, or handed back to ask', async () => {

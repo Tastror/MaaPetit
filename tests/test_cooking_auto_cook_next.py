@@ -1919,7 +1919,8 @@ class PickerStockTaskTest(unittest.TestCase):
         inv = read_record("default", root=self.root)["inventory"]
         self.assertEqual(inv["coverage"], "partial")
         self.assertEqual(inv["items"], {"41002": [34, 0, 0]})
-        self.assertEqual([u["stars"] for u in inv["unresolved"]], [2, 3])
+        self.assertEqual(inv["unread_levels"], {"41002": [2, 3]})
+        self.assertNotIn("unresolved", inv)
 
     def test_failed_inventory_write_does_not_report_a_deduction(self):
         with patch("maapetit.agent.cuisine_record.merge_inventory_levels", side_effect=OSError("disk full")):

@@ -318,6 +318,9 @@ def merge_inventory_levels(key: str, readings: Mapping[str, Mapping[int, int]], 
         if not isinstance(items, dict) or not isinstance(carried, dict):
             raise CuisineRecordError("库存记录格式无效。")
         pending = clean_unresolved(inventory.get("unresolved", ()))
+        unread = inventory.get("unread_levels", {})
+        if not isinstance(unread, dict):
+            raise CuisineRecordError("库存未盘点星级格式无效。")
         for material, levels in readings.items():
             expected = {0} if 0 in levels else set(range(1, MAX_STARS + 1))
             size = len(expected)
@@ -326,15 +329,20 @@ def merge_inventory_levels(key: str, readings: Mapping[str, Mapping[int, int]], 
             if not levels or not expected.issuperset(levels) or (material in items and
                     (counts is None or len(counts) != size)):
                 raise CuisineRecordError("库存星级与食材不匹配。")
-            # The store requires a fixed-width numeric array. As in the inventory
-            # scanner, unresolved distinguishes an unread level from a measured 0.
+            # Only real scan failures belong in unresolved. Full scans confirm absent
+            # materials as zero. Partial picker rows need a separate presence marker.
             pending = [entry for entry in pending if entry.get("material") != material
                        or (entry["stars"] not in levels and levels.keys() != expected)]
+            missing = set(unread.get(material, ()))
             if counts is None:
                 counts = [0] * size
-                known_pending = {entry["stars"] for entry in pending if entry.get("material") == material}
-                for missing in sorted(expected - levels.keys() - known_pending):
-                    pending.append({"material": material, "rank": None, "stars": missing, "count": None})
+                if inventory.get("coverage") == "partial":
+                    missing = expected.copy()
+            missing.difference_update(levels)
+            if missing:
+                unread[material] = sorted(missing)
+            else:
+                unread.pop(material, None)
             for level, count in levels.items():
                 index = level - 1 if level else 0
                 counts[index] = count
@@ -347,8 +355,12 @@ def merge_inventory_levels(key: str, readings: Mapping[str, Mapping[int, int]], 
                 else:
                     carried.pop(material, None)
         inventory["items"] = clean_inventory_items(items)
+        if unread:
+            inventory["unread_levels"] = unread
+        else:
+            inventory.pop("unread_levels", None)
         if pending:
-            inventory["unresolved"] = clean_unresolved(pending)
+            inventory["unresolved"] = pending
         else:
             inventory.pop("unresolved", None)
         if not carried:

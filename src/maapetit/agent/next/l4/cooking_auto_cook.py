@@ -1350,18 +1350,23 @@ class Account:
 
         if not surveys:
             return
-        levels: dict[str, dict[int, int]] = {}
+        totals: dict[tuple[str, int], int] = {}
+        incomplete: set[tuple[str, int]] = set()
         for name, survey in surveys.items():
             for stars, rank, count in survey.stacks:
-                if count is None:
-                    continue
                 material = self._material(name, rank)
-                if material is None:
-                    continue
-                if not stars and name in self._starred:
+                if material is None or (not stars and name in self._starred):
                     continue  # an in-use badge can hide the star marks
-                by_level = levels.setdefault(material, {})
-                by_level[stars] = by_level.get(stars, 0) + count
+                key = material, stars
+                if count is None:
+                    incomplete.add(key)
+                else:
+                    totals[key] = totals.get(key, 0) + count
+        # Never replace a previous reading with a partial sum, in either scan order.
+        levels: dict[str, dict[int, int]] = {}
+        for (material, stars), count in totals.items():
+            if (material, stars) not in incomplete:
+                levels.setdefault(material, {})[stars] = count
         if not levels:
             return
         try:

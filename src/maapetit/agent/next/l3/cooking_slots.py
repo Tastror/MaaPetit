@@ -68,7 +68,6 @@ class SlotChoice:
     index: int
     name: str
     candidates: tuple[str, ...]
-    require_stars: bool = field(default=False, kw_only=True)
     tabs: tuple[tuple[str, int], ...] = ()
     reserve: Reserve = NO_RESERVE
     others: tuple[str, ...] = ()
@@ -95,8 +94,6 @@ class Survey:
 
     tab: int
     stacks: tuple[Stack, ...]
-    # A badge can cover the stars once another slot has taken from this stack.
-    verified: dict[tuple[int, int], tuple[int | None, tuple[int, int]]] = field(default_factory=dict, compare=False)
 
 
 @dataclass
@@ -434,25 +431,10 @@ class SlotMacros:
         if plan.survey is None:
             tab = shown[0] or 0
             scanned = self._survey(choice, tab, held)
-            if choice.require_stars and held == choice.name and any(not stars for stars, _, _ in scanned):
-                # The minus badge hides the stars. Removing the active slot's own
-                # units is part of the normal refill. Re-read that page, not the list.
-                problem = self._take_out(center, others, held, choice.candidates, tab)
-                if problem is not None:
-                    return problem, 0
-                held = None
-                fresh = picker.settled(self._stove.observe())
-                for cell in picker.cells(fresh, {choice.name}, choice.candidates, counts=True):
-                    key = cell.stars, cell.rank, cell.count
-                    if cell.name == choice.name and cell.stars and key not in scanned:
-                        scanned.append(key)
-                        top = self._top(fresh)
-                        if top is not None:
-                            self._stack_pages[(choice.name, tab, cell.stars, cell.rank)] = top
             if not scanned and tab != 0 and show(0):
                 tab = 0
                 scanned = self._survey(choice, tab, held)
-            plan.survey = Survey(tab, tuple(stack for stack in scanned if stack[0] or not choice.require_stars))
+            plan.survey = Survey(tab, tuple(scanned))
         if not plan.survey.stacks:
             plan.stock, plan.out = 0, True
             return f"食材列表里没有找到「{choice.name}」", 0

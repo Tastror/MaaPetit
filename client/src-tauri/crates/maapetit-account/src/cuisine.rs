@@ -190,6 +190,28 @@ fn clean_inventory(value: &Value) -> Option<Value> {
     };
     if partial {
         inventory["coverage"] = json!("partial");
+        // Picker surveys can cover only some levels of a material. The other
+        // zeros are placeholders, not unreadable stacks from the full scanner.
+        if let Some(unread) = value.get("unread_levels").filter(|v| !v.is_null()) {
+            let levels = clean_counts(unread)?;
+            for (id, missing) in &levels {
+                let counts = clean.get(id)?.as_array()?;
+                let mut seen = BTreeSet::new();
+                for level in missing.as_array()? {
+                    let star = level.as_u64()? as usize;
+                    if counts.len() != MAX_STARS
+                        || !(1..=MAX_STARS).contains(&star)
+                        || counts[star - 1] != 0
+                        || !seen.insert(star)
+                    {
+                        return None;
+                    }
+                }
+            }
+            if !levels.is_empty() {
+                inventory["unread_levels"] = json!(levels);
+            }
+        }
         if let Some(carried) = value.get("carried").filter(|v| !v.is_null()) {
             let carried = clean_counts(carried)?;
             if !carried.is_empty() {
@@ -319,6 +341,15 @@ fn edit_inventory_items(record: &mut Value, changes: &Value, stamp: &str) -> Res
         if carried.is_empty() {
             inventory.remove("carried");
             inventory.remove("carried_at");
+        }
+    }
+    if let Some(unread) = inventory
+        .get_mut("unread_levels")
+        .and_then(Value::as_object_mut)
+    {
+        unread.retain(|id, _| !edited.contains(id));
+        if unread.is_empty() {
+            inventory.remove("unread_levels");
         }
     }
     if let Some(unresolved) = inventory
@@ -934,6 +965,23 @@ mod tests {
         assert_eq!(value["record"]["cooking_level"], 4);
         assert!(value["record"]["collected"].is_null());
         assert!(value["record"]["collected_recipes"].is_null());
+    }
+
+    #[test]
+    fn picker_coverage_survives_round_trips_until_the_row_is_edited() {
+        let mut inventory = json!({
+            "coverage": "partial",
+            "items": { "41002": [34, 0, 0] },
+            "unread_levels": { "41002": [2, 3] }
+        });
+        let mut record = json!({ "inventory": clean_inventory(&inventory).unwrap() });
+        assert_eq!(record["inventory"]["unread_levels"]["41002"], json!([2, 3]));
+        edit_inventory_items(&mut record, &json!({ "41002": [34, 0, 9] }), "now").unwrap();
+        assert!(record["inventory"].get("unread_levels").is_none());
+        for invalid in [json!([1]), json!([0]), json!([2, 2]), json!([4])] {
+            inventory["unread_levels"]["41002"] = invalid;
+            assert!(clean_inventory(&inventory).is_none());
+        }
     }
 
     #[test]

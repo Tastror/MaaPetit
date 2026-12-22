@@ -1056,7 +1056,6 @@ class StoveMacros:
             need = (left * uses, left) if max_portions > 0 and left is not None and not rotate else None
             if plan.shared:
                 plan.stack = None
-            plan.shared = _uses(plans, plan) > 1
             plan.survey = surveys.get(plan.choice.name)
             slots = self.slots
             if slots is None:
