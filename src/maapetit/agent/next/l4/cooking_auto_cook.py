@@ -116,7 +116,7 @@ SKIPPED = ("hq_warning_modal", "blue_slot", "purple_slot", "gold_slot", "no_slot
            "ingredient_choice_failed", "free_cook_skipped")
 FAILED = ("missing_templates", "cooking_ui_not_found", "cooking_ui_closed", "quantity_not_set", "quantity_unknown",
           "batch_bar_missing", "cook_start_no_response", "hq_confirm_no_response", "round_timeout", "start_stale",
-          "cook_other_dish")
+          "cook_other_dish", "ingredient_picker_failed")
 UNKNOWN = ("cook_start_unknown", "cook_unverified")
 # Per-dish endings after which the plan moves on to the next dish.
 DISH_DONE = ("portions_reached", "max_rounds_reached", "ingredients_exhausted", "reserve_held", "daily_proficiency_full",
@@ -140,6 +140,7 @@ STOP_TEXT = {
     "cook_start_unknown": "点击开始烹饪后结果不明，请到背包核对食材",
     "start_stale": "开火前画面一直在变，没有点击",
     "ingredient_choice_failed": "指定食材没有完成",
+    "ingredient_picker_failed": "食材列表操作失败",
     "blue_slot": "槽位里有蓝色食材，超出品质范围",
     "purple_slot": "槽位里有紫色食材，超出品质范围",
     "gold_slot": "槽位里有金色食材，超出品质范围",
@@ -673,6 +674,7 @@ class Settings:
 
 def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Callable[[CookRun], None],
           *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
+          stage: Callable[[str], None] | None = None,
           bar_expected: bool | None = None, account: Account | None = None,
           slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
@@ -682,7 +684,7 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
                    max_stars=settings.max_stars, auto_max=settings.auto_max,
                    stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                    mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
-                   bar_expected=bar_expected, rotate=rotate)
+                   bar_expected=bar_expected, rotate=rotate, stage=stage)
     if account is None:
         return cook(progress=progress)
     noted = [0]
@@ -843,6 +845,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         if not catalog.select_dish(entry.recipe, category, recipes.names(category)):
             lines.append(f"{entry.recipe}：菜谱列表里没有找到（可能还没到解锁等级或不在四个分类里）")
             continue
+        show(f"{title}\n正在检查菜谱和食材槽")
         status = stove.dish_status()
         if status is None:
             result.stop_reason = "cooking_ui_closed"
@@ -870,16 +873,16 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         run, portions, refused = _cook_entry(
             stove, settings, entry, recipes, keep or {}, account,
             lambda run, target, title=title: show(f"{title}\n{_done(run, target)}"),
-            bar_expected(tier, unlocked_now=unlocked_now))
+            bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"))
         if refused is not None:
             lines.append(f"{entry.recipe}：{refused}")
+            result.endings.append("ingredient_choice_failed")
             stove.log(f"「{entry.recipe}」{refused}。")
             continue
         result.rounds += run.rounds
         result.endings.append(run.stop_reason)
         made = f"{run.portions} 份（{run.rounds} 轮）" if portions else f"{run.rounds} 轮"
-        why = run.notes[-1] if run.stop_reason == "ingredient_choice_failed" and run.notes else \
-            STOP_TEXT.get(run.stop_reason, run.stop_reason)
+        why = run.notes[-1] if run.notes else STOP_TEXT.get(run.stop_reason, run.stop_reason)
         lines.append(f"{entry.recipe}：{made}，{why}")
         if run.stop_reason in DISH_DONE:
             blocked = 0
@@ -896,7 +899,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
 
 def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipes: Recipes,
                 keep: Mapping[str, Reserve], account: Account | None, progress: Callable[[CookRun, int], None],
-                bar: bool | None) -> tuple[CookRun, int, str | None]:
+                bar: bool | None, *, stage: Callable[[str], None] | None = None) -> tuple[CookRun, int, str | None]:
     """Cook one listed dish of the plan, selected at the stove: the run, the portions it was held to
     (0: until the ingredients run out), and why it was not cooked (None when it was).
 
@@ -912,7 +915,7 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
             return CookRun(), portions, refused
         if len({choice.part for choice in choices}) == len({choice.name for choice in choices}):
             run = _cook(stove, settings, portions, lambda run: progress(run, portions), wait_for_menu=False,
-                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names)
+                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage)
             if portions != entry.portions and run.stop_reason == "portions_reached":
                 run.stop_reason = "reserve_held"
             return run, portions, None
@@ -975,7 +978,7 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
                                                                 portions=before.portions + run.portions),
                                                         entry.portions),
                     wait_for_menu=False, choices=choices, bar_expected=bar, account=account,
-                    slot_names=slot_names, rotate=True)
+                    slot_names=slot_names, rotate=True, stage=stage)
         total.rounds += run.rounds
         total.portions += run.portions
         total.notes.extend(run.notes)
@@ -1531,6 +1534,14 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any],
             raise
         lines = result.lines or []
         finished = completed(result.endings)
+        # A refusal can be skipped to try another recipe. It cannot, by itself,
+        # complete a plan that made nothing.
+        if not result.rounds and not exploring and (
+            "ingredient_choice_failed" in result.endings
+            or ("ingredients_exhausted" in result.endings and any(entry.choices for entry in plan))
+        ):
+            finished = False
+            result.stop_reason = result.stop_reason or "ingredient_choice_failed"
         summary = (f"自动做菜{'结束' if finished else '未完成'}：共 {result.rounds} 轮"
                    + (f"，探索成功 {result.unlocked} 道" if unlocker else "") + "。")
         stove.log(summary + "\n" + "\n".join(lines))

@@ -3470,6 +3470,8 @@ export default {
     autoCookReserveQualityOut: "品質超出「食材品質範圍」，指定了它的槽位用不了。",
     autoCookReserveLegacy: "舊格式：合計保留 {{count}}",
     autoCookReserveLegacyHint: "這一行是舊格式（所有星級合計留 {{count}} 個），智能體照舊按合計遵守。改這一行的任一處就換成按星級填，不會自動拆分合計數。",
+    autoCookClearConfirm: "確定清空做菜方案中的 {{count}} 道菜嗎？",
+    exploreClearConfirm: "確定清空探索清單中的 {{count}} 道菜嗎？",
     autoCookClear: "清空方案",
     autoCookEmpty: "還沒有菜。在上方搜尋或點開下拉選單加入方案，再設定每道菜做幾份。",
     autoCookStock: "庫存約夠 {{count}} 份",

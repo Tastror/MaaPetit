@@ -3500,6 +3500,8 @@ export default {
     autoCookReserveQualityOut: "품질이 '재료 품질 범위'를 넘어서 지정한 칸에서 쓸 수 없습니다.",
     autoCookReserveLegacy: "이전 형식: 합계 {{count}} 남김",
     autoCookReserveLegacyHint: "이 행은 이전 형식(모든 별 합계로 {{count}}개 남김)이며, 에이전트는 계속 합계로 지킵니다. 이 행의 어느 항목이든 바꾸면 별 등급별 설정으로 바뀌며, 합계를 자동으로 나누지는 않습니다.",
+    autoCookClearConfirm: "요리 계획에서 요리 {{count}}개를 모두 삭제할까요?",
+    exploreClearConfirm: "탐색 목록에서 요리 {{count}}개를 모두 삭제할까요?",
     autoCookClear: "계획 비우기",
     autoCookEmpty: "아직 요리가 없습니다. 위에서 검색하거나 목록을 열어 추가하고 몇 인분 만들지 정하세요.",
     autoCookStock: "재고로 약 {{count}}인분",

@@ -1240,7 +1240,7 @@ class FakeKitchen:
             self.click(observation, point)
         return SENT
 
-    def back(self, observation):
+    def back(self, observation, *, retry=False):
         self.open = False
         self.popup_at = None
         self.active = self.slot
@@ -2198,6 +2198,25 @@ class PickerDetectorsTest(unittest.TestCase):
         from maapetit.agent.next.l2 import ingredient_pictures
         return IngredientPicker(self.Ops(text), None, ingredient_pictures(self.ICONS))  # type: ignore[arg-type]
 
+    def test_delayed_picker_return_does_not_send_an_extra_escape(self):
+        screen = FakeKitchen({}, [])
+        screen.back = Mock(return_value=SENT)
+        screen.is_open = Mock(side_effect=[True, True, True, False, False])
+        screen.button = Mock(return_value=object())
+        SlotMacros(screen, screen)._close_slot()
+        screen.back.assert_called_once()
+
+    def test_still_open_picker_retries_only_once_then_refuses_to_start(self):
+        from maapetit.agent.next.l3.cooking import MacroFailed
+        screen = FakeKitchen({}, [])
+        screen.back = Mock(return_value=SENT)
+        screen.is_open = Mock(return_value=True)
+        screen.button = Mock(return_value=object())
+        with self.assertRaises(MacroFailed):
+            SlotMacros(screen, screen)._close_slot()
+        self.assertEqual([call.kwargs["retry"] for call in screen.back.call_args_list], [False, True])
+        self.assertEqual(screen.starts, 0)
+
     def test_a_stack_the_list_reading_misses_is_named_by_its_whole_icon(self):
         from maapetit.agent.next.l2.cooking_picker import SlotIcon
         picker = self.picker()
@@ -2220,6 +2239,20 @@ class PickerDetectorsTest(unittest.TestCase):
         for text, open_ in (("需放入水果", True), ("当前菜谱需要苹果", True), ("开始烹饪", False)):
             with self.subTest(text=text):
                 self.assertIs(self.picker(text).is_open(observation), open_)
+
+    def test_covered_return_uses_escape_only_on_a_current_view(self):
+        from maapetit.agent.next.l2.cooking_stove import VK_ESCAPE
+        picker = self.picker("需放入鱼类")
+        view = Observation(np.zeros((720, 1280, 3), np.uint8))
+        ops = Mock()
+        picker._ops = ops
+        ops.is_current.return_value = False
+        self.assertTrue(picker.back(view, retry=True).stale)
+        ops.press.assert_not_called()
+        ops.is_current.return_value = True
+        picker.back(view, retry=True)
+        ops.press.assert_called_once_with(VK_ESCAPE, post_delay=0.25)
+        ops.click.assert_not_called()
 
     def test_the_picked_stack_is_taken_from_its_badge_and_greyed_stacks_are_not_guessed(self):
         # Realtest 2026-12-20, a slot that takes 苹果 alone: the picked 苹果 wears a bright ring the
@@ -2647,7 +2680,7 @@ class TaskEndingTest(unittest.TestCase):
                     "ingredient_choice_failed", "free_cook_skipped"),
         "failed": ("missing_templates", "cooking_ui_not_found", "cooking_ui_closed", "quantity_not_set",
                    "quantity_unknown", "batch_bar_missing", "cook_start_no_response", "hq_confirm_no_response",
-                   "round_timeout", "start_stale", "cook_other_dish"),
+                   "round_timeout", "start_stale", "cook_other_dish", "ingredient_picker_failed"),
         "unknown": ("cook_start_unknown", "cook_unverified"),
     }
 

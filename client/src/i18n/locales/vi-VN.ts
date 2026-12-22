@@ -3406,6 +3406,8 @@ export default {
     autoCookReserveByDefault: "Theo cài đặt sao chung, không dùng {{level}}, giữ lại tất cả. Nhập số lượng để cho phép {{name}} {{level}}",
     autoCookReserveNoneLeft: "Không thể đặt tất cả là ∞: sẽ không còn {{name}} nào để dùng",
     autoCookReserveUsable: "Còn dùng được {{count}}",
+    autoCookClearConfirm: "Xóa toàn bộ {{count}} món trong kế hoạch nấu ăn?",
+    exploreClearConfirm: "Xóa toàn bộ {{count}} món trong danh sách khám phá?",
     autoCookReserveOver: "{{level}}: giữ {{keep}} nhưng kho chỉ có {{have}}.",
     autoCookReserveZero: "{{name}} còn dùng được 0: món chọn nguyên liệu này sẽ dừng ở đây, phần giữ lại không bị dùng.",
     autoCookReserveQualityOut: "Phẩm chất vượt phạm vi phẩm chất nguyên liệu: ô chọn nó không dùng được.",

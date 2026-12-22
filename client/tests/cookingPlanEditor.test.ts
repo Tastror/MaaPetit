@@ -31,6 +31,7 @@ vi.mock('@/utils/cookingAutoCookPlan', async (actual) => {
 });
 // Each option of a dropdown is a button, so a choice is one click.
 vi.mock('@/components/ui/SelectDropdown', () => ({
+  useDropdownPosition: ({ open }: { open: boolean }) => ({ position: open ? { top: 0, left: 0 } : null }),
   SelectDropdown: (props: SelectDropdownProps) =>
     React.createElement(
       'div',
@@ -243,7 +244,8 @@ describe('the plan list as a controlled component', () => {
     await type(input('3'), 'inf');
     await type(input('3'), '-1');
     await click(find('data-autocook-reserve-remove', fish));
-    await click(find('data-option', otherFish));
+    await click(find('aria-label', 'cookingWorkbench.autoCookReserveAdd'));
+    await click(find('data-autocook-reserve-option', otherFish));
     expect(onChange.mock.calls.map(([next]) => next)).toEqual([
       { [fish]: { keep: { 1: 3, 2: 7 } } },
       { [fish]: { stars: [1, 2], keep: { 1: 3 } } },
@@ -438,8 +440,18 @@ describe('the task option editor', () => {
   it('picks reserve ingredients from the dishes of the same task', async () => {
     const editor = props('{}', { kind: 'reserve', params: { plan: planOptionValue(entries.slice(0, 1)) } });
     await render(React.createElement(CookingPlanOptionEditor, editor));
-    await click(find('data-option', fish));
+    const open = () => click(find('aria-label', 'cookingWorkbench.autoCookReserveAdd'));
+    await open();
+    const search = () => find('data-mp-select-menu').elements('input')[0];
+    const option = () => find('data-autocook-reserve-option', fish);
+    const name = option().textContent;
+    await type(search(), name);
+    expect(find('data-mp-select-menu').elements('button').map((el) => el.textContent)).toEqual([name]);
+    await click(option());
     expect(editor.onChange).toHaveBeenCalledWith(JSON.stringify({ [fish]: { keep: {} } }));
+    await open();
+    expect(search().value).toBe('');
+    expect(find('data-autocook-reserve-option', otherFish)).toBeDefined();
     await render(React.createElement(CookingPlanOptionEditor, { ...editor, params: {} }));
     expect(html()).toContain('cookingPlanOption.reserveEmpty');
   });

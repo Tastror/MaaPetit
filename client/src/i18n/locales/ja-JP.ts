@@ -3512,6 +3512,8 @@ export default {
     autoCookReserveQualityOut: "品質が「食材の品質範囲」を超えているため、指定した枠では使えません。",
     autoCookReserveLegacy: "旧形式：合計 {{count}} 残す",
     autoCookReserveLegacyHint: "この行は旧形式（全ての星の合計で {{count}} 個残す）で、エージェントは引き続き合計で守ります。この行のどこかを変えると星ごとの設定に切り替わります。合計は自動で振り分けません。",
+    autoCookClearConfirm: "調理プランの料理 {{count}} 品をすべて削除しますか？",
+    exploreClearConfirm: "探索リストの料理 {{count}} 品をすべて削除しますか？",
     autoCookClear: "プランを空にする",
     autoCookEmpty: "まだ料理がありません。上で検索するかリストを開いて追加し、作る数を設定してください。",
     autoCookStock: "在庫で約 {{count}} 人前",

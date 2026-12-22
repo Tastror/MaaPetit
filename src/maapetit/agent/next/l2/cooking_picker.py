@@ -27,7 +27,7 @@ import numpy as np
 
 from maapetit.agent.game_view import hud_x
 from maapetit.agent.img_types import Frame
-from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, BasicOps, Command, Observation
+from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, STALE, BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
 
 from .cooking_ingredients import INVENTORY_TABS, SWATCHES, minus_centers, stack_stars
@@ -45,6 +45,7 @@ from .cooking_inventory import (
     thumb_step,
 )
 from .cooking_resources import IngredientPictures
+from .cooking_stove import VK_ESCAPE
 
 TITLE_ROI = (100, 26, 260, 40)  # 需放入<类>, top left
 # A slot that takes one ingredient opens a list titled 当前菜谱需要<名> instead (realtest 2026-12-20).
@@ -510,12 +511,21 @@ class IngredientPicker:
         """Click where ``locate`` finds the target, aiming again on a new picture when stale (``aim``)."""
         return aim(self._ops, observation, locate, delay=delay, action="点选食材")
 
-    def back(self, observation: Observation) -> Command:
+    def back(self, observation: Observation, *, retry: bool = False) -> Command:
         """Leave the list through its back arrow, aimed from ``observation`` (again from a new
         picture when stale)."""
-        def arrow(seen: Observation) -> tuple[int, int]:
+        def arrow(seen: Observation) -> tuple[int, int] | None:
+            # The same corner exits the stove once the picker has closed.
+            if seen is not observation and not self.is_open(seen):
+                return None
             return hud_x(BACK_HUD[0], seen.scales[0]), round(BACK_HUD[1] * seen.scales[1])
 
+        if retry:
+            # A floating window may cover the arrow. The caller has confirmed
+            # the picker title again after waiting for the first click to settle.
+            if not self._ops.is_current(observation):
+                return STALE
+            return self._ops.press(VK_ESCAPE, post_delay=0.25)
         return aim(self._ops, observation, arrow, delay=0.5, action="关闭食材列表")[0]
 
     def now(self) -> float:

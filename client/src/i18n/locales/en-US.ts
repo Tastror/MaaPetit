@@ -3544,6 +3544,8 @@ export default {
     autoCookReserveQualityOut: "Its quality is above the Ingredient quality range: slots choosing it cannot use it.",
     autoCookReserveLegacy: "Old format: {{count}} in all",
     autoCookReserveLegacyHint: "This row uses the old format ({{count}} kept over all star levels together), which the agent still honours. Changing anything in the row switches it to per star level; the total is not split for you.",
+    autoCookClearConfirm: "Remove all {{count}} dishes from the cooking plan?",
+    exploreClearConfirm: "Remove all {{count}} dishes from the exploration list?",
     autoCookClear: "Clear plan",
     autoCookEmpty: "No dishes yet. Search or open the list above to add a dish, then set how many portions to cook.",
     autoCookStock: "Stock for about {{count}}",

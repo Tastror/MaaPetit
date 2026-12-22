@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { SearchInput } from './ui/SearchInput';
-import { SelectDropdown } from './ui/SelectDropdown';
+import { CookingMaterialPicker } from './CookingMaterialPicker';
 import { CookingSlotIngredients } from './CookingSlotIngredients';
 import { useProficiencyLabel } from './CookingRecipeStatus';
 import type { CuisineInventory } from '@/services/cuisineRecordService';
@@ -566,7 +566,7 @@ function ReserveRow({
   const flagged = zero || overs.length > 0;
   return (
     <li
-      className={clsx('rounded-md border bg-bg-elevated px-2 py-1.5', flagged ? 'border-error/60' : 'border-border')}
+      className="py-2 first:pt-0 last:pb-0"
       data-autocook-reserve-item={id}
       data-autocook-reserve-flag={flagged ? (zero ? 'zero' : 'over') : undefined}
     >
@@ -644,7 +644,7 @@ function ReserveRow({
           type="button"
           onClick={onRemove}
           disabled={disabled}
-          className="rounded-xs p-0.5 text-text-muted hover:bg-bg-hover hover:text-error disabled:opacity-30"
+          className="rounded-md p-1 text-text-muted hover:bg-bg-hover hover:text-error disabled:opacity-30"
           aria-label={t('cookingWorkbench.autoCookReserveRemove', { name })}
           data-autocook-reserve-remove={id}
         >
@@ -718,24 +718,17 @@ export function AutoCookReserveList({
     return { value: id, label: inventory ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
   });
   return (
-    <div className="space-y-1.5 text-xs text-text-secondary" data-autocook-reserve>
+    <div className="mp-card space-y-2 px-3 py-2 text-xs text-text-secondary" data-autocook-reserve>
       {(label || candidates.length > 0) && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-          {label}
+        <div className="flex flex-wrap items-center gap-2">
+          {label && <span className="font-semibold text-text-primary">{label}</span>}
           {candidates.length > 0 && (
-            <SelectDropdown
-              value=""
+            <CookingMaterialPicker
+              mode="reserve"
               options={options}
-              onChange={(id) => {
-                if (id) onChange(addReserve(reserve, id));
-              }}
-              placeholder={t('cookingWorkbench.autoCookReserveAdd')}
+              onChange={(id) => onChange(addReserve(reserve, id))}
               ariaLabel={t('cookingWorkbench.autoCookReserveAdd')}
               disabled={disabled}
-              triggerClassName="mp-control-sm"
-              minMenuWidth={200}
-              maxMenuHeight={300}
-              align="start"
             />
           )}
         </div>
@@ -746,7 +739,7 @@ export function AutoCookReserveList({
         </p>
       )}
       {reserved.length > 0 && (
-        <ul className="space-y-1">
+        <ul className="divide-y divide-border border-t border-border pt-2 first:border-t-0 first:pt-0">
           {reserved.map((id) => (
             <ReserveRow
               key={id}

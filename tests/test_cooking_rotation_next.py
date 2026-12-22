@@ -41,7 +41,7 @@ class CookRotatingTest(unittest.TestCase):
         return FakeKitchen({AT[name]: (name, 1, 0, count) for name, count in stock.items() if count},
                            [AT[BLUE]] * (5 if blue else 0), [AT[PERCH]] * 5)
 
-    def cook(self, kitchen, chosen, portions, *, keep=None, units=None, max_quality="blue", caps=None):
+    def cook(self, kitchen, chosen, portions, *, keep=None, units=None, max_quality="blue", caps=None, stage=None):
         """``chosen``: slot → names; ``units``: what the inventory record says (left out: no record),
         all of 1★ unless by star level; ``caps``: slot → the group's star limits by name."""
         macros = KitchenMacros(kitchen)
@@ -63,12 +63,16 @@ class CookRotatingTest(unittest.TestCase):
         progress = []
         settings = Settings(0, max_quality, True, False, None, True)
         run, asked, refused = _cook_entry(macros, settings, PlanEntry("鱼汤", portions, choices), self.RECIPES, keep,
-                                          account, lambda run, target: progress.append((run.portions, target)), None)
+                                          account, lambda run, target: progress.append((run.portions, target)), None,
+                                          stage=stage)
         return run, refused, macros, progress
 
     def test_one_runs_out_and_the_next_round_uses_the_next(self):
         kitchen = self.kitchen(salmon=7)
-        run, refused, macros, progress = self.cook(kitchen, {0: [SALMON, BLUE]}, 12)
+        stages = []
+        run, refused, macros, progress = self.cook(kitchen, {0: [SALMON, BLUE]}, 12, stage=stages.append)
+        self.assertEqual([s for s in stages if "格选择" in s],
+                         [f"正在为第 1 格选择「{name}」" for name in (SALMON, BLUE)])
         self.assertIsNone(refused)
         # 7 salmon make 5 + 2, never mixed with another fish; the 5 left to cook use the blue one.
         self.assertEqual((run.stop_reason, run.portions, macros.batches), ("portions_reached", 12, [5, 2, 5]))

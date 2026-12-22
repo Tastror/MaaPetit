@@ -211,6 +211,7 @@ export function CookingAutoCookPanel({
   // 自动做菜里没学会的菜：清单那一行直接转去自动探索；搜索加菜时先弹窗问
   const toExplore = explore ? undefined : (recipeId: string) => useExplorePlanStore.getState().add(recipeId, 0, 'unlock');
   const [asking, setAsking] = useState<string | null>(null);
+  const [clearMode, setClearMode] = useState<PanelMode | null>(null);
   const plan = store((state) => state.plan);
   const running = useCuisineScan((state) => state.kind !== null);
   const { setEntries, setReserveAll, setQuality, setStars, setStopWhenFull, clear } = store.getState();
@@ -283,11 +284,25 @@ export function CookingAutoCookPanel({
         </label>
         <IngredientGroupManager />
         {plan.entries.length > 0 && (
-          <button type="button" onClick={clear} className="mp-btn mp-btn-sm mp-btn-ghost mp-btn-destructive ml-auto">
+          <button type="button" onClick={() => setClearMode(mode)} className="mp-btn mp-btn-sm mp-btn-ghost mp-btn-destructive ml-auto">
             {t('cookingWorkbench.autoCookClear')}
           </button>
         )}
       </div>
+      <ConfirmDialog
+        open={clearMode === mode && plan.entries.length > 0}
+        title={t('cookingWorkbench.autoCookClear')}
+        message={t(explore ? 'cookingWorkbench.exploreClearConfirm' : 'cookingWorkbench.autoCookClearConfirm', {
+          count: plan.entries.length,
+        })}
+        cancelText={t('common.cancel')}
+        confirmText={t('cookingWorkbench.autoCookClear')}
+        destructive
+        confirmOnEnter={false}
+        onConfirm={() => { setClearMode(null); clear(); }}
+        onCancel={() => setClearMode(null)}
+        layerClassName="z-[170]"
+      />
       <AutoCookReserveList
         entries={plan.entries}
         reserve={plan.reserve}
@@ -320,7 +335,7 @@ export function CookingAutoCookPanel({
         onExplore={toExplore}
         collected={collected}
       />
-      <p className="text-caption text-text-muted">{t(explore ? 'cookingWorkbench.exploreNote' : 'cookingWorkbench.autoCookNote')}</p>
+      <p className="whitespace-pre-line text-caption text-text-muted">{t(explore ? 'cookingWorkbench.exploreNote' : 'cookingWorkbench.autoCookNote')}</p>
     </section>
   );
 }

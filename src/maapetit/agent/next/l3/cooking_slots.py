@@ -19,6 +19,7 @@ from maapetit.agent.next.l2.cooking_picker import IngredientPicker, SlotIcon
 from maapetit.agent.next.l2.cooking_stove import MAX_BATCH
 from maapetit.agent.task_control import TaskStopped
 
+from .cooking import MacroFailed
 from .cooking_budget import NO_RESERVE, Reserve, Stack, Stock, carry_over, consumed, read_stock, slot_share
 
 MAX_PICKER_PAGES = 30
@@ -236,6 +237,50 @@ class SlotMacros:
         thumb = self._picker.thumb(observation)
         return thumb[0] if thumb is not None else None
 
+    def _open_slot(self, observation: Observation, index: int) -> None:
+        def slot_center(seen: Observation) -> tuple[int, int] | None:
+            found = self._slot_centers(seen)
+            return found[index] if index < len(found) else None
+
+        self._picker.click_found(observation, slot_center, delay=0.4)
+        for _ in range(4):
+            if self._picker.is_open(self._stove.observe()):
+                return
+            self._stove.wait(0.25)
+        raise MacroFailed("点开食材槽后没有出现食材列表")
+
+    def _close_slot(self) -> None:
+        # 开始烹饪 is visible behind the picker too. Only retry after the list title
+        # has stayed visible, never on an uncertain screen or a delayed transition.
+        picker, stove = self._picker, self._stove
+        seen = stove.observe()
+        for attempt in range(2):
+            self._check_stop()
+            if picker.is_open(seen):
+                try:
+                    picker.back(seen, retry=bool(attempt))
+                except DetectionFailed as error:
+                    raise MacroFailed(f"关闭食材列表失败：{error}") from error
+            visible = returned = 0
+            for _ in range(4):
+                stove.wait(0.08 if returned else 0.3)
+                self._check_stop()
+                seen = stove.observe()
+                if picker.is_open(seen):
+                    visible += 1
+                    returned = 0
+                else:
+                    visible = 0
+                    returned = returned + 1 if stove.button(seen) is not None else 0
+                    if returned >= 2:
+                        return
+            if attempt or visible < 2:
+                break
+            stove.log("食材列表仍在，重新确认后尝试按 Esc 返回烹饪界面。")
+            seen = stove.observe()
+        # A new recipe cannot safely be selected from an unconfirmed screen.
+        raise MacroFailed("没能从食材列表回到烹饪界面，请确认游戏在前台且右上角返回键未被遮挡")
+
     def prepare(self, plan: SlotPlan, want: int, max_rank: int = 3,
                 need: tuple[int, int] | None = None, max_stars: int = 3, *,
                 uses: int = 1, budget: dict[BudgetKey, int] | None = None) -> tuple[int, str | None]:
@@ -289,19 +334,8 @@ class SlotMacros:
         if placed > 0 and (not held.sure or held.name is None):
             return 0, f"认不出第 {choice.index + 1} 个槽位里现在的食材"
         hold = self._holding(observation, centers, plan, uses)
-        index = choice.index
-
-        def slot_center(seen: Observation) -> tuple[int, int] | None:
-            found = self._slot_centers(seen)
-            return found[index] if index < len(found) else None
-
-        picker.click_found(observation, slot_center, delay=0.4)  # aimed again on a new picture when stale
-        for _ in range(4):
-            if picker.is_open(stove.observe()):
-                break
-            stove.wait(0.25)
-        else:
-            return 0, "点开食材槽后没有出现食材列表"
+        stove.log(f"正在为第 {choice.index + 1} 格选择「{choice.name}」。")
+        self._open_slot(observation, choice.index)
         started, pages = picker.now(), picker.pages
         try:
             problem, units = self._swap(plan, center, others, held.name if placed > 0 else None, want, max_rank,
@@ -314,17 +348,7 @@ class SlotMacros:
             picker.diagnostic(f"指定食材：{problem}", stove.observe(),
                               {"slot": choice.index, "want": choice.name, "count": want, "held": held.name,
                                "stock": plan.stock})
-        try:
-            picker.back(stove.observe())
-        except DetectionFailed as error:
-            return 0, f"{problem}；{error}" if problem is not None else str(error)
-        for _ in range(4):
-            stove.wait(0.3)
-            back = stove.observe()
-            if not picker.is_open(back) and stove.button(back) is not None:
-                break
-        else:
-            return 0, problem or "没能从食材列表回到烹饪界面"
+        self._close_slot()
         return (0, problem) if problem is not None else (units, None)
 
     def seen(self, plan: SlotPlan, observation: Observation) -> SlotSeen:
