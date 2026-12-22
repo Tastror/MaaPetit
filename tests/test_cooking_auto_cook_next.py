@@ -1757,6 +1757,43 @@ class CookWithChoicesTest(unittest.TestCase):
         stocks = SlotMacros(kitchen, kitchen).survey_selected([ChooseIngredientTest.CHOICE], {"鲑鱼"})
         self.assertCountEqual(stocks["鲑鱼"].stacks, [(3, 0, 10), (2, 0, 48), (1, 0, 43), (1, 0, 43)])
 
+    def test_switching_fish_from_two_covered_stacks_keeps_the_reserve(self):
+        for count, portions in ((4, 1), (9, 6)):
+            with self.subTest(count=count):
+                kitchen, choices = self.masked_shared()
+                second = (272, 265)
+                kitchen.stacks[self.SALMON1][3] = 7
+                kitchen.stacks[second] = ["鲑鱼", 1, 0, count]
+                kitchen.slot[:] = [self.SALMON1] * 5
+                kitchen.other[:] = [second] * 3 + [self.SALMON1] * 2
+                kitchen.hide_badge = False
+                choices[0] = dataclasses.replace(choices[0], reserve=Reserve(keep=(0, 10, 0, 0)))
+                choices[1] = dataclasses.replace(choices[1], name="黄脚立")
+                macros = KitchenMacros(kitchen)
+                selected = macros.slots.survey_selected(choices, {"鲑鱼", "黄脚立"})
+                self.assertCountEqual(selected["鲑鱼"].stacks, [(1, 0, 7), (1, 0, count)])
+                self.assertEqual((len(kitchen.slot), len(kitchen.other)), (5, 5))
+                run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices, max_stars=1,
+                                  rotate=True, selected=selected)
+                self.assertEqual(run.portions, portions, kitchen.logs)
+                self.assertEqual(kitchen.stacks[self.SALMON1][3] + kitchen.stacks[second][3], 10)
+                self.assertEqual(kitchen.stacks[self.PERCH][3], 40 - portions)
+
+    def test_covered_stacks_are_checked_individually_before_adding_more(self):
+        from maapetit.agent.next.l3.cooking_slots import Survey
+
+        high, low = (204, 265), (272, 265)
+        kitchen = FakeKitchen({high: ("鲑鱼", 2, 0, 9), low: ("鲑鱼", 1, 0, 7)}, [], [high] * 3 + [low] * 2)
+        cells = kitchen.cells
+        kitchen.cells = lambda *a, **kw: [dataclasses.replace(cell, stars=0) for cell in cells(*a, **kw)]
+        kitchen.check_ingredient = lambda seen, name, stars, candidates: kitchen.stacks[kitchen.popup_at][1] == stars
+        choice = dataclasses.replace(ChooseIngredientTest.CHOICE, require_stars=True)
+        plan = SlotPlan(choice, survey=Survey(3, ((1, 0, 12), (2, 0, 9))))
+        placed, error = SlotMacros(kitchen, kitchen).prepare(plan, 3, max_stars=1, budget={})
+        self.assertEqual((placed, error), (3, None))
+        self.assertEqual(kitchen.slot, [low] * 3)
+        self.assertEqual(kitchen.other, [high] * 3 + [low] * 2)
+
     def test_two_slots_draw_from_separate_stacks_until_the_shared_reserve(self):
         for second, portions in ((41, 37), (43, 38)):
             with self.subTest(second=second):

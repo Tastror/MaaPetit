@@ -1109,6 +1109,9 @@ class StoveMacros:
                         stack for stack in reading.stacks if stack[:2] == kept_plan.stack))
             elif not kept and stock is not None and len(plans) > 1:
                 order = self.slots.fill_order(plans, stock, max_rank, max_stars)
+        elif rotate and not cooked and self.slots is not None:
+            order = self.slots.fill_order(plans, None, max_rank, max_stars)
+        pending = {p.choice.index for p in order} - kept if rotate and not cooked else set()
         for plan in order:
             if plan.choice.index in kept:
                 units.append(want)
@@ -1121,6 +1124,8 @@ class StoveMacros:
             need = (required * uses, required) if max_portions > 0 and required is not None and not rotate else None
             if plan.shared:
                 plan.stack = None
+            pending.discard(plan.choice.index)
+            plan.pending = tuple(pending)
             plan.survey = surveys.get(plan.choice.name)
             slots = self.slots
             if run.stage is not None:

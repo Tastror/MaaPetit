@@ -198,7 +198,7 @@ class SlotPlan:
 
     choice: SlotChoice
     stock: int | None = None  # units it may use: within the quality and star range, less the reserve
-    stack: tuple[int, int] | None = None  # (stars, rank) of the one stack that filled it last
+    stack: tuple[int, int] | None = None  # common (stars, rank) of the stacks that filled it last
     first: int = 0  # units it might use when the cook began (``StoveMacros.cook`` with ``rotate``)
     apart: tuple[int, ...] = ()  # other slots that hold the ingredient to other star levels
     left: int = 0  # units that stack may still give after the rounds cooked from it (less where a reserve holds back)
@@ -208,6 +208,7 @@ class SlotPlan:
     out: bool = False  # the list showed no unit of the ingredient this slot may use (another ingredient could)
     source: _Refill | None = None
     drawn_from: int | None = None
+    pending: tuple[int, ...] = ()  # other slots still to be filled on a change of ingredients
 
     def consume(self, units: int) -> None:
         """Charge this slot and its physical stack only after a completed round."""
@@ -648,12 +649,16 @@ class SlotMacros:
             ledger.reserve_slots(budget, part, pool, available - want * len(kept))
         return kept
 
-    def fill_order(self, plans: Sequence[SlotPlan], stock: Survey, max_rank: int,
+    def fill_order(self, plans: Sequence[SlotPlan], stock: Survey | None, max_rank: int,
                    max_stars: int) -> Sequence[SlotPlan]:
-        """Split a short supply by releasing the fullest slot first, even if it is on the right."""
-        usable = stock.available(plans[0].choice.reserve, max_rank, max_stars)
-        if not any(0 < units < MAX_BATCH * len(plans) for units in usable.values()):
-            return plans
+        """Release a shared ingredient before dividing it among the slots that still need it."""
+        targets = {plan.choice.name for plan in plans}
+        if len(targets) == 1:
+            if stock is None:
+                return plans
+            usable = stock.available(plans[0].choice.reserve, max_rank, max_stars)
+            if len(stock.stacks) == 1 and not any(0 < units < MAX_BATCH * len(plans) for units in usable.values()):
+                return plans
         seen = self._stove.observe()
         centers = self._slot_centers(seen)
 
@@ -663,9 +668,12 @@ class SlotMacros:
                 return 0
             center = centers[index]
             icon = self._picker.slot_icon(seen, center, plan.choice.candidates)
-            if icon.sure and icon.name == plan.choice.name:
-                return self._units(seen, center) or 0
-            return 0
+            if not icon.sure or icon.name not in targets:
+                return 0
+            if len(targets) > 1:
+                # A slot changing fish can conceal several stacks from the slot keeping it.
+                return int(icon.name != plan.choice.name)
+            return self._units(seen, center) or 0
 
         return sorted(plans, key=holding, reverse=True)
 
@@ -717,9 +725,9 @@ class SlotMacros:
         def clear_slot(held: str) -> str | None:
             if not show(choice.tab(held)):
                 return "食材列表没能切换分类"
-            problem = self._take_out(center, others, held, choice.candidates, shown[0] or 0)
+            problem = self._take_out(center, others, held, choice.candidates, shown[0] or 0, plan.pending)
             if problem is not None and shown[0] != 0 and show(0):
-                problem = self._take_out(center, others, held, choice.candidates, 0)
+                problem = self._take_out(center, others, held, choice.candidates, 0, plan.pending)
             if problem is None and held == choice.name and choice.require_stars:
                 picker.uncover_badge(self._stove.observe())
             return problem
@@ -815,17 +823,18 @@ class SlotMacros:
                 return problem, 0
         if not show(tab):
             return "食材列表没能切换分类", 0
-        # The units taken out go back to their stacks, which a list showing only what no slot
-        # holds left out of the read: let a stack give that many more. Too many does no harm,
-        # since what goes in never passes ``room`` and a stack gives no more than it has.
+        # Returned units may increase capacity on lists showing free stock. They do not
+        # change the observed counts used to distinguish stacks behind badges.
         back = holding if held == choice.name else 0
-        stacks = tuple((stars, rank, (count or 0) + back) for stars, rank, count in stock.allowed)
         report(f"正在为第 {choice.index + 1} 格选择「{choice.name}」")
-        units, used, separate = self._fill(center, choice, min(want, share), stacks, room, tab)
+        units, used, separate = self._fill(center, choice, min(want, share), stock.allowed, room, tab, back=back)
         if budget is not None:
             for level, left in room.items():
                 budget[choice.part, level] = left
         if not units:
+            # The picker was searched and the slot is still empty. Let rotation
+            # try another choice without writing an inferred zero to inventory.
+            plan.stock, plan.out = 0, True
             return f"没能把「{choice.name}」放进槽位", 0
         source = None
         if len(used) == 1:
@@ -835,9 +844,13 @@ class SlotMacros:
                 source = _Refill(separate)
                 plan.left = min(separate, stock.room().get(reserve.pool(stack[0]), 0))
             else:
-                plan.left = min(could, (stack[2] or 0) - back)
+                plan.left = min(could, stack[2] or 0)
         else:
-            plan.stack, plan.left = None, 0
+            # Multiple piles can still identify one level for deduction. They
+            # cannot certify that the game will refill from a particular pile.
+            levels = {(stack[0], stack[1]) for stack, _, _ in used}
+            plan.stack = levels.pop() if len(levels) == 1 else None
+            plan.left = 0
         if budget is not None:
             self._record(plan, used, source)
         return None, units
@@ -851,7 +864,7 @@ class SlotMacros:
     def _survey_cells(self, observation: Observation, choice: SlotChoice, names: set[str], *,
                       badges: dict[str, _Badge] | None = None,
                       counts: bool = True) -> list[ListCell]:
-        """Read the active slot's own full stack, or probe one badged target in an empty slot."""
+        """Inspect selected stacks in a full slot, or probe one badged target in an empty slot."""
         picker = self._picker
         cells = [cell for cell in picker.cells(observation, names, choice.candidates, counts=counts)
                  if cell.name in names]
@@ -878,39 +891,50 @@ class SlotMacros:
         badged = [cell for cell in badged if cell.name == name]
         if not badged:
             return cells
-        if len(badged) > 1:
-            # Two slots, two badged stacks of the same ingredient: a minus
-            # button may remove the other slot's food even when this slot is open.
+        if len(badged) > 1 and before != MAX_BATCH:
+            # Never guess which slot a minus button would affect.
             icons = (picker.slot_icon(observation, point, choice.candidates) for point in centers)
             if sum(icon.sure and icon.name == name for icon in icons) > 1:
                 raise DetectionFailed(f"多个槽位使用不同堆的「{name}」，无法确认该退回哪一堆")
             return cells
-        cell = badged[0]
-        if badges is not None and name in badges:
-            return cells
-        if cell.stars and badges is None:
-            return cells
         if before not in (MAX_BATCH, 0) and not (before is None and picker.slot_empty(observation, center)):
             return cells
-        minus = next((button for button, (x, y) in picker.badges(observation)
-                      if abs(x - cell.center[0]) <= 10 and abs(y - cell.center[1]) <= 10), None)
-        taken = picker.badge_count(observation, minus) if badges is not None and minus else None
-        self._check_stop()
-        command = picker.click(observation, cell.center, delay=0.35)
-        if command.stale or command.not_sent:
+        single = len(badged) == 1
+        if badges is not None and (name in badges or (not single and not counts)):
             return cells
-        fresh, placed = self._read_placed(center)
-        if placed != (MAX_BATCH if before == MAX_BATCH else 1):
-            raise DetectionFailed("查看食材详情后，槽位数量与预期不符")
-        try:
-            stars = picker.detail_stars(fresh, name, choice.candidates)
-        finally:
-            if before != MAX_BATCH:
-                self._undo_unit(fresh, center, cell.center, 0)
-        if stars is not None:
+        for index, cell in enumerate(badged):
+            if cell.stars and badges is None:
+                continue
+            if index:
+                # A full slot can inspect its selected stacks without adding a unit.
+                # The previous click may have moved the list. Verify the next ring afresh.
+                observation = picker.settled(self._stove.observe())
+                if self._units(observation, center) != MAX_BATCH:
+                    raise DetectionFailed("查看食材详情后，槽位数量与预期不符")
+                current = picker.cells(observation, {name}, choice.candidates, counts=counts)
+                if cell not in self._badged(observation, current):
+                    continue
+            self._check_stop()
+            command = picker.click(observation, cell.center, delay=0.35)
+            if command.stale or command.not_sent:
+                continue
+            fresh, placed = self._read_placed(center)
+            if placed != (MAX_BATCH if before == MAX_BATCH else 1):
+                raise DetectionFailed("查看食材详情后，槽位数量与预期不符")
+            try:
+                stars = picker.detail_stars(fresh, name, choice.candidates)
+            finally:
+                if before != MAX_BATCH:
+                    self._undo_unit(fresh, center, cell.center, 0)
+            if stars is None:
+                continue
             cells[cells.index(cell)] = replace(cell, stars=stars)
-            if badges is not None and taken:
-                badges[name] = _Badge(stars, cell.rank, taken, cell.count)
+            if badges is not None and single:
+                # Several separate badges must never certify a single automatic refill.
+                minus = next((button for button, (x, y) in picker.badges(observation)
+                              if abs(x - cell.center[0]) <= 10 and abs(y - cell.center[1]) <= 10), None)
+                if minus and (taken := picker.badge_count(observation, minus)):
+                    badges[name] = _Badge(stars, cell.rank, taken, cell.count)
         return cells
 
     def survey_selected(self, choices: Sequence[SlotChoice], wanted: set[str]) -> dict[str, Survey]:
@@ -1051,7 +1075,7 @@ class SlotMacros:
             placed[pool] = placed.get(pool, 0) + gave
         fills = [fill for fill in ledger.fills if fill[0] is not plan]
         plan.source = source
-        if plan.stack is not None and source is None:
+        if len(used) == 1 and plan.stack is not None and source is None:
             # No evidence of a separate stack: share the limit, or recheck if ambiguous.
             sources = {member.source for member, _, _ in fills
                        if member.stack == plan.stack and member.source is not None}
@@ -1106,30 +1130,32 @@ class SlotMacros:
         return [(ring.cell.stars, ring.cell.rank, ring.cell.count) for ring in rings]
 
     def _take_out(self, center: tuple[int, int], others: Sequence[tuple[int, int]], held: str,
-                  accepts: Sequence[str], tab: int) -> str | None:
+                  accepts: Sequence[str], tab: int, pending: Sequence[int]) -> str | None:
         """Take every unit out of the active slot through the badges of ``held``'s stacks, from
         the page the survey saw one on when it did."""
         picker = self._picker
-        problem: list[str] = []
+        protected = list(others)
+        joint: list[tuple[int, int]] = []
+
+        def remaining(seen: Observation, placed: int | None) -> int:
+            if placed is None:
+                raise DetectionFailed("读不到槽位里的数量")
+            for other in joint:
+                count = self._units(seen, other)
+                if count is None:
+                    raise DetectionFailed("读不到槽位里的数量")
+                placed += count
+            return placed
 
         def visit(observation: Observation) -> bool:
-            observation, placed = self._read_placed(center)
-            if placed is None:
-                problem.append("读不到槽位里的数量")
-                return True
-            if placed == 0:
-                return True
             for _ in range(STALE_LOOKS + 1):
+                observation, active = self._read_placed(center)
+                placed = remaining(observation, active)
+                if placed == 0:
+                    return True
                 done = take(observation, placed)
                 if done is not None:
                     return done
-                # A click went stale: nothing went out. Find the badges again on a new picture.
-                observation, placed = self._read_placed(center)
-                if placed is None:
-                    problem.append("读不到槽位里的数量")
-                    return True
-                if placed == 0:
-                    return True
             raise DetectionFailed("取出槽位里的食材时画面一再过期，没有按旧画面继续点。")
 
         def take(observation: Observation, placed: int) -> bool | None:
@@ -1141,38 +1167,49 @@ class SlotMacros:
                 guess = picker.slot_icon(observation, stack, accepts)
                 if guess.name == held and guess.sure:
                     mine.append(minus)
+            if pending and len(mine) > 1 and not joint:
+                # A stack's minus can affect either slot. Only return them together
+                # when both are about to be filled, never a kept or unmanaged slot.
+                centers = self._slot_centers(observation)
+                for other in others:
+                    icon = picker.slot_icon(observation, other, accepts)
+                    if not icon.sure or icon.name != held:
+                        continue
+                    if other not in centers or centers.index(other) not in pending:
+                        continue
+                    joint.append(other)
+                    protected.remove(other)
+                placed = remaining(observation, placed)
             for minus in mine:
                 if (top := self._top(observation)) is not None:
                     self._badge_pages[held, tab] = top
                 # The cursor stays on the badge after a click and can hide it: keep clicking the
                 # same point while the active slot's count goes down.
-                for _ in range(MAX_BATCH + 1):
+                limit = MAX_BATCH * (1 + len(joint)) + 1
+                if joint:
+                    limit = min(limit, picker.badge_count(observation, minus) or limit)
+                for _ in range(limit):
+                    self._check_stop()
                     before = placed
-                    others_before = [self._units(observation, other) for other in others]
+                    others_before = [self._units(observation, other) for other in protected]
                     if picker.click(observation, minus).stale:  # decided on the latest picture
                         return None
                     observation, now = self._read_placed(center)
-                    if now is None:
-                        problem.append("读不到槽位里的数量")
-                        return True
-                    placed = now
+                    placed = remaining(observation, now)
+                    if any(old is not None and new is not None and new < old for old, new in
+                           zip(others_before, (self._units(observation, other) for other in protected))):
+                        raise DetectionFailed(f"「{held}」也放在别的槽位里，减少的是别的槽位")
                     if placed == 0:
                         return True
                     if placed < before:
                         continue
-                    if any(old is not None and new is not None and new < old for old, new in
-                           zip(others_before, (self._units(observation, other) for other in others))):
-                        problem.append(f"「{held}」也放在别的槽位里，减少的是别的槽位")
-                        return True
                     break  # this stack holds none of the active slot's units
             return False
 
         hint = self._badge_pages.get((held, tab), self._first_pages.get((held, tab)))
         self._walk_picker(visit, hint, current_first=True)
-        if problem:
-            return problem[0]
-        _, placed = self._read_placed(center)
-        return None if placed == 0 else f"没能把「{held}」从槽位里拿出来"
+        seen, placed = self._read_placed(center)
+        return None if remaining(seen, placed) == 0 else f"没能把「{held}」从槽位里拿出来"
 
     def _undo_unit(self, seen: Observation, center: tuple[int, int], point: tuple[int, int], before: int) -> None:
         """Remove just the unit placed in the active slot, never a neighbouring stack."""
@@ -1201,7 +1238,7 @@ class SlotMacros:
         self._picker.uncover_badge(fresh)
 
     def _fill(self, center: tuple[int, int], choice: SlotChoice, count: int, stacks: Sequence[Stack],
-              room: dict[int | None, int], tab: int = 0
+              room: dict[int | None, int], tab: int = 0, *, back: int = 0
               ) -> tuple[int, list[tuple[Stack, int, int]], int | None]:
         """Click the stacks in order, each looked for from the page the survey saw it on, and ``+``
         until the slot holds ``count``, taking no more from a stack than its pool (star level) has
@@ -1216,12 +1253,14 @@ class SlotMacros:
             if placed is None or placed >= count:
                 break
             level = choice.reserve.pool(stack[0])
-            could = min(stack[2] or 0, room.get(level, 0))
+            could = min((stack[2] or 0) + back, room.get(level, 0))
             if could <= 0:
                 continue
             limit = min(count, placed + could)
             covered = False
             distinct_count = None
+
+            tried: set[tuple[int, int]] = set()
 
             def find(observation: Observation, stack: Stack = stack) -> tuple[int, int] | None:
                 nonlocal covered, distinct_count
@@ -1231,12 +1270,11 @@ class SlotMacros:
                          if cell.name == choice.name and cell.rank == stack[1]]
                 same = [cell for cell in cells if cell.stars == stack[0] and cell.count != 0]
                 if not same and choice.require_stars and stack[0]:
-                    same = self._badged(observation, [cell for cell in cells if not cell.stars])
-                    if len(same) > 1:
-                        same = [cell for cell in same if cell.count == stack[2]]
-                    if len(same) != 1:
-                        return None
-                    covered = True  # recheck the detail card before adding any more
+                    # A survey may know a level's total but not how the game split it.
+                    # Counts only rank candidates. Check each covered stack on its detail card.
+                    same = self._badged(observation, [cell for cell in cells
+                                                      if not cell.stars and cell.count != 0 and cell.center not in tried])
+                    covered = True
                 if not same:
                     return None
                 # Only a visible badge on a different ring proves an independent refill.
@@ -1247,8 +1285,10 @@ class SlotMacros:
                 return target.center
 
             def visit(observation: Observation, limit: int = limit) -> bool:
+                tried.clear()
                 target = find(observation)
-                if target is not None:
+                while target is not None:
+                    self._check_stop()
                     _, held = self._read_placed(center)
                     if held is None or held >= limit:
                         return True
@@ -1262,14 +1302,35 @@ class SlotMacros:
                     fresh, held = self._read_placed(center)
                     bar = picker.popup(fresh)
                     if choice.require_stars and covered:
-                        if held != before + 1:
+                        if held == before:
+                            # The other slot may already have taken the entire stack.
+                            fresh = picker.settled(self._stove.observe())
+                            held = self._units(fresh, center)
+                            bar = picker.popup(fresh)
+                        if held == before:
+                            failure = f"「{choice.name}」这一堆没有放入槽位"
+                        elif held == before + 1:
+                            try:
+                                if not picker.check_ingredient(fresh, choice.name, stack[0], choice.candidates):
+                                    raise DetectionFailed(f"未能从详情确认「{choice.name}」的星级")
+                            except DetectionFailed as error:
+                                self._undo_unit(fresh, center, point, before)
+                                failure = f"{error}，已撤回刚放入的 1 个食材"
+                            else:
+                                failure = ""
+                        else:
                             raise DetectionFailed(f"未能确认刚放入 1 个「{choice.name}」")
-                        try:
-                            if not picker.check_ingredient(fresh, choice.name, stack[0], choice.candidates):
-                                raise DetectionFailed(f"未能从详情确认「{choice.name}」的星级")
-                        except DetectionFailed as error:
-                            self._undo_unit(fresh, center, point, before)
-                            raise DetectionFailed(f"{error}，已撤回刚放入的 1 个食材") from error
+                        if failure:
+                            tried.add(point)
+                            observation = picker.settled(self._stove.observe())
+                            target = find(observation)
+                            if self._units(observation, center) != before:
+                                raise DetectionFailed("查看食材详情后，槽位数量与预期不符")
+                            if target is None or len(tried) >= MAX_BATCH:
+                                if held == before:
+                                    return True  # this stack has no free unit
+                                raise DetectionFailed(failure)
+                            continue
                     # "+" in runs: as many as the slot still needs, read once after each run; a run
                     # that fell short is made up by the next (at most ``PLUS_RUNS``).
                     runs = looks = 0
@@ -1307,7 +1368,9 @@ class SlotMacros:
                     return after, used, distinct_count
                 separate = distinct_count
             placed = after
-        return placed or 0, used, separate
+        if placed is None:
+            raise DetectionFailed("读不到槽位里的数量")
+        return placed, used, separate
 
 
 def _reserve_text(reserve: Reserve, stock: Stock) -> str:
