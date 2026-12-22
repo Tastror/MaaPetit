@@ -93,14 +93,13 @@ impl Popup {
             // An iconic popup can still have both WS_VISIBLE and WS_EX_TOPMOST.
             // SW_RESTORE would activate the overlay and interrupt the game.
             let minimized = IsIconic(self.0).as_bool();
-            if minimized {
+            let hidden = !IsWindowVisible(self.0).as_bool();
+            let not_topmost =
+                GetWindowLongW(self.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0;
+            if minimized || hidden {
                 let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
             }
-            if moved
-                || minimized
-                || !IsWindowVisible(self.0).as_bool()
-                || GetWindowLongW(self.0, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
-            {
+            if moved || minimized || hidden || not_topmost {
                 SetWindowPos(
                     self.0,
                     Some(HWND_TOPMOST),

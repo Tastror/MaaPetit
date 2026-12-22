@@ -499,9 +499,11 @@ def _has_friendship_completion_cue(frame: Frame) -> bool:
         return False
     x, y, w, h = FRIENDSHIP_STARS_ROI
     hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
-    # Keep hue strictly inside golden yellow (<= 34) so sunlit yellow-green grass slopes
-    # (H≈36..44) never match, and require a dimmed modal surround behind the stars.
-    yellow = cv2.inRange(hsv, np.array((16, 140, 180), dtype=np.uint8), np.array((34, 255, 255), dtype=np.uint8))
+    # Keep hue inside warm-gold/yellow (18..34) for connectivity, require a dimmed
+    # modal surround, and verify each candidate component's interior is bright golden
+    # yellow (median H >= 21.5, median V >= 215) so sunlit orange-brown pond cliff
+    # walls (H≈19, V≈198) never masquerade as the paired friendship stars.
+    yellow = cv2.inRange(hsv, np.array((18, 140, 180), dtype=np.uint8), np.array((34, 255, 255), dtype=np.uint8))
     if cv2.countNonZero(yellow) < 1800:
         return False
     bg_mask = yellow == 0
@@ -510,6 +512,9 @@ def _has_friendship_completion_cue(frame: Frame) -> bool:
     _, labels, components, _ = cv2.connectedComponentsWithStats(yellow)
     for label, (left, top, width, height, area) in enumerate(components[1:], start=1):
         if not (72 <= width <= 170 and 40 <= height <= 106 and 1800 <= area <= 9000):
+            continue
+        comp_mask = labels == label
+        if float(np.median(hsv[:, :, 0][comp_mask])) < 21.5 or float(np.median(hsv[:, :, 2][comp_mask])) < 215.0:
             continue
         # The paired stars are centered. Sloping banks can enter from two adjacent
         # edges of this ROI without the dense, flat top of a horizontal bank.

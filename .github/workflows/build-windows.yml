@@ -229,6 +229,7 @@ jobs:
     if: needs.prepare.outputs.should_build == 'true' && needs.publish.outputs.published == 'true'
     permissions:
       contents: write
+      actions: write
     uses: ./.github/workflows/build-linux.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
@@ -262,6 +263,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+    outputs:
+      existing_release_updated: ${{ steps.upload.outputs.existing_release_updated }}
     steps:
       - name: Download macOS ARM64 artifact
         if: needs.macos.outputs.primary_built == 'true' || needs.macos.outputs.fallback_built == 'true'
@@ -270,6 +273,7 @@ jobs:
           name: MaaPetit-macOS-ARM64
           path: artifacts
       - name: Upload macOS packages to GitHub Release
+        id: upload
         if: needs.macos.outputs.primary_built == 'true' || needs.macos.outputs.fallback_built == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -281,6 +285,7 @@ jobs:
             artifacts/MaaPetit-*-macos-aarch64.zip \
             artifacts/MaaPetit-*-macos-aarch64-SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --clobber
+          echo "existing_release_updated=true" >> "$GITHUB_OUTPUT"
       - name: Schedule delayed macOS retry when both runner pools are exhausted
         if: >-
           !cancelled() &&
@@ -309,3 +314,38 @@ jobs:
         run: |
           echo "::error::macOS ARM64 build failed after acquiring a runner; inspect the macOS build logs instead of retrying automatically."
           exit 1
+
+  macos-refresh-notes:
+    name: Refresh GitHub Release download table (macOS)
+    needs: [prepare, macos-publish]
+    if: needs.macos-publish.outputs.existing_release_updated == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: release-notes-v${{ needs.prepare.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          sparse-checkout: |
+            scripts
+            build
+          persist-credentials: false
+      - name: Refresh Release download table
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ needs.prepare.outputs.version }}
+        run: python3 scripts/publish_release.py refresh-notes --tag "$RELEASE_TAG" --best-effort
+      - name: Sync updated release notes to MirrorChyan
+        if: steps.refresh.outputs.refreshed == 'true' && github.repository_owner == 'architect9331'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ needs.prepare.outputs.version }}
+        run: |
+          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f "tag=$RELEASE_TAG" \
+            || echo "::warning::Failed to dispatch mirrorchyan_release_note.yml for $RELEASE_TAG"

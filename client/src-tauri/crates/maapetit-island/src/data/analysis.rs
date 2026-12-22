@@ -329,3 +329,290 @@ fn strategy(items: &[Sample], sel: Selection) -> Value {
     let candidates:Vec<_>=groups[4].iter().map(|a|json!({"name":a.name,"count":a.count,"attempts":a.casts,"seconds":a.secs,"score":a.score(goal)})).collect();
     json!({"tab":3,"rows":[],"filters":[scopes[scope]],"strategy":{"scopes":scopes,"scope":scope,"views":views,"view":view,"rows":rows,"minimum":{"sessions":2,"casts":20,"seconds":600},"pond":pond,"rate":goal,"count":overall.count,"average":overall.score(goal),"candidates":candidates}})
 }
+
+pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Value {
+    let tab = sel.tab;
+    if tab == 0 {
+        return Value::Null;
+    }
+    let modes = ["全部", "自动", "常驻"];
+    let mode = if tab == 3 {
+        0
+    } else {
+        usize::from(sel.mode.min(2))
+    };
+    let filter = ["", "beachcombing", "assist"][mode];
+    let filters = [modes[mode]];
+    let mut items = vec![];
+    for (day, doc) in days.as_object().into_iter().flatten() {
+        for row in doc["sessions"].as_array().into_iter().flatten() {
+            let m = match s(row, "mode") {
+                "beachcombing" => "beachcombing",
+                _ => "assist",
+            };
+            let catches = n(row, "catches");
+            let meta_attempts = n(&row["meta"], "attempts");
+            let attempts = meta_attempts.max(catches);
+            let seconds = n(row, "duration_secs");
+            if (mode != 0 && filter != m) || (catches == 0. && attempts == 0. && seconds < 30.) {
+                continue;
+            }
+            let (at, title) = stamp(row, day);
+            items.push(Sample {
+                row,
+                mode: m,
+                at,
+                title,
+                version: super::version(row),
+                catches,
+                casts: attempts,
+                seconds,
+                fail: n(&row["meta"], "unconfirmed"),
+                speed: rate(catches, seconds),
+                revenue: if tab == 3 {
+                    0.
+                } else {
+                    prices::history_shore(row, c)
+                },
+                key: 0,
+            });
+        }
+    }
+    items.sort_by_key(|i| std::cmp::Reverse(i.at));
+    if tab == 3 {
+        return strategy_beachcombing(&items, sel);
+    }
+    let count = items.len();
+    if count == 0 {
+        return json!({"tab":tab,"filters":filters,"rows":["暂无可对比的赶海场次"]});
+    }
+    if tab == 2 {
+        return json!({"tab":tab,"filters":filters,"mode":mode,"modes":modes,"versions":versions(&items),"rows":[]});
+    }
+    let mut used = HashSet::new();
+    let mut selected = 1;
+    let mut best = 1;
+    for (i, item) in items.iter_mut().enumerate().skip(1).rev() {
+        let mut key = if item.at > 0 {
+            item.at as u64
+        } else {
+            (count - i) as u64
+        };
+        while !used.insert(key) {
+            key += 1
+        }
+        item.key = key;
+        if key == sel.b {
+            selected = i
+        }
+    }
+    for i in 2..count {
+        if items[i].speed > items[best].speed {
+            best = i
+        }
+    }
+    let mut hits = 0.;
+    let mut secs = 0.;
+    for item in &items {
+        if item.seconds >= 30. && item.catches > 0. {
+            hits += item.catches;
+            secs += item.seconds
+        }
+    }
+    let recent: Vec<_> = items
+        .iter()
+        .take(8)
+        .enumerate()
+        .rev()
+        .map(|(i, a)| {
+            json!({
+                "key": a.key,
+                "time": a.title.split_whitespace().last(),
+                "cph": a.speed,
+                "selected": i == selected
+            })
+        })
+        .collect();
+    let mut result = json!({
+        "tab": tab,
+        "filters": filters,
+        "history": {
+            "count": count,
+            "mode": mode,
+            "average": rate(hits, secs),
+            "best": if best != selected { items[best].key } else { 0 },
+            "recent": recent,
+            "names": [],
+            "unit": "只/时",
+            "modes": modes
+        },
+        "rows": []
+    });
+    if let Some(b) = items.get(selected) {
+        let a = &items[0];
+        result["history"]["names"] = json!([[a.title, a.version], [b.title, b.version]]);
+        result["pair"] = json!([a.pair(), b.pair()]);
+    } else {
+        result["rows"] = json!(["需至少两场赶海记录才能对比"])
+    }
+    result
+}
+
+fn strategy_beachcombing(items: &[Sample], sel: Selection) -> Value {
+    let mut scopes = Vec::new();
+    let mut samples = vec![];
+    for i in items {
+        if i.mode != "beachcombing" || s(i.row, "status") == "running" || i.seconds < 30. {
+            continue;
+        }
+        let m = &i.row["meta"];
+        let dir = match s(m, "patrol_direction") {
+            "ccw" => "逆时针",
+            "cw" => "顺时针",
+            "auto" => "自动方向",
+            _ => "",
+        };
+        let conf = m["confidence_percent"]
+            .as_u64()
+            .filter(|v| *v > 0)
+            .map(|v| format!("阈值 {v}%"))
+            .unwrap_or_default();
+        if dir.is_empty() && conf.is_empty() {
+            continue;
+        }
+        let scope_name = match s(m, "target_mode") {
+            "lobster" => "海岸赶海 · 龙虾",
+            "langoustine" => "海岸赶海 · 海螯虾",
+            "small" => "海岸赶海 · 小海鲜",
+            _ => "海岸赶海 · 全部",
+        }
+        .to_owned();
+        let index = scopes
+            .iter()
+            .position(|v| v == &scope_name)
+            .unwrap_or_else(|| {
+                scopes.push(scope_name);
+                scopes.len() - 1
+            });
+        samples.push((index, i, dir.to_owned(), conf));
+    }
+    if scopes.is_empty() {
+        return json!({
+            "tab": 3,
+            "filters": [],
+            "rows": ["还没有可分析的赶海策略记录", "完成至少 30 秒的自动赶海后查看。"]
+        });
+    }
+    let scope = sel.scope as usize % scopes.len();
+    let goal = sel.goal != 0;
+    let mut groups: [Vec<Group>; 5] = Default::default();
+    let mut overall = Group::default();
+    for (_, i, dir, conf) in samples.into_iter().filter(|x| x.0 == scope) {
+        overall.add(i);
+        let pair = [dir.as_str(), conf.as_str()]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" × ");
+        let joint = if dir.is_empty() || conf.is_empty() {
+            String::new()
+        } else {
+            pair.clone()
+        };
+        for (idx, name) in [
+            format!("{} · {pair}", i.title),
+            i.version.clone(),
+            dir,
+            conf,
+            joint,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if name.is_empty() {
+                continue;
+            }
+            let g = &mut groups[idx];
+            if idx != 0 {
+                if let Some(a) = g.iter_mut().find(|a| a.name == name) {
+                    a.add(i);
+                    continue;
+                }
+            }
+            let mut a = Group {
+                name,
+                ..Default::default()
+            };
+            a.add(i);
+            g.push(a);
+        }
+    }
+    for group in &mut groups {
+        group.sort_by(|a, b| b.score(goal).total_cmp(&a.score(goal)))
+    }
+    let views = vec!["总览", "方向", "阈值", "搭配"];
+    let view = sel.view as usize % views.len();
+    let value = |a: &Group| format!("{:.1}{}", a.score(goal), if goal { "%" } else { " 只/时" });
+    let rows: Vec<_> = if view == 0 {
+        groups
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, g)| {
+                let a = g.first()?;
+                Some(json!([
+                    (["单场", "版本", "方向", "阈值", "搭配"][idx]),
+                    a.name,
+                    format!("{}场", a.count),
+                    value(a)
+                ]))
+            })
+            .collect()
+    } else {
+        groups[view + 1]
+            .iter()
+            .map(|a| {
+                json!([
+                    if a.count >= 2 && a.casts >= 10 && a.secs >= 600. {
+                        "达标"
+                    } else {
+                        "样本少"
+                    },
+                    a.name,
+                    format!("{}场 · {}钳", a.count, a.casts),
+                    value(a)
+                ])
+            })
+            .collect()
+    };
+    let candidates: Vec<_> = groups[4]
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "count": a.count,
+                "attempts": a.casts,
+                "seconds": a.secs,
+                "score": a.score(goal)
+            })
+        })
+        .collect();
+    json!({
+        "tab": 3,
+        "rows": [],
+        "filters": [scopes[scope]],
+        "strategy": {
+            "scopes": scopes,
+            "scope": scope,
+            "views": views,
+            "view": view,
+            "rows": rows,
+            "minimum": {"sessions": 2, "casts": 10, "seconds": 600},
+            "pond": true,
+            "beachcombing": true,
+            "rate": goal,
+            "count": overall.count,
+            "average": overall.score(goal),
+            "candidates": candidates
+        }
+    })
+}

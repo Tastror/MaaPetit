@@ -3,7 +3,6 @@ import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
-import { RotateCcw } from 'lucide-react';
 import {
   getApplianceLabel,
   getCategoryLabel,
@@ -14,13 +13,10 @@ import {
   getSlotLabel,
   type CuisineRecipe,
 } from '@/utils/cuisineRecipes';
-import { getSlotCandidateMaterials, type SlotSelections } from '@/utils/materialPrices';
 import { handbookName, handbookRecipeDescription } from '@/utils/handbook';
 import { cookingDetails, cookingItems, relatedRecipes } from '@/utils/handbookCooking';
 import { neighborById, neighbors } from '@/utils/handbookNeighbors';
 import { CookingSale } from './CookingSale';
-import { saleIngredients } from '@/utils/cookingSale';
-import { CookingSlotPicker } from '../CookingSlotPicker';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
 
 interface Props {
@@ -53,21 +49,6 @@ export function CookingHandbookDetail({
   const [expanded, setExpanded] = useState<number[]>([]);
   const detail = cookingDetails[recipe.name];
   const similar = useMemo(() => relatedRecipes(recipe), [recipe]);
-  const slotCandidates = useMemo(
-    () => recipe.ingredients.map((slot) => getSlotCandidateMaterials(slot, recipe.appliance)),
-    [recipe.ingredients, recipe.appliance],
-  );
-  const [slotSelections, setSlotSelections] = useState<SlotSelections>({});
-  const selectMaterial = (index: number, id: number | null) => {
-    setSlotSelections(previous => {
-      const next = { ...previous };
-      if (id === null) delete next[index];
-      else next[index] = id;
-      return next;
-    });
-  };
-  const saleItems = saleIngredients(recipe, slotSelections);
-  const hasCustomSlots = Object.keys(slotSelections).length > 0;
   const learned = owned.has(recipe.id);
   const category = getCategoryLabel(recipe.category);
   const quality = getQualityLabel(recipe.quality);
@@ -137,27 +118,7 @@ export function CookingHandbookDetail({
         {recipe.ingredients.length > 0 && (
           <details className="rounded-md border border-border bg-bg-canvas p-3 space-y-2 text-xs text-text-secondary">
             <summary className="cursor-pointer font-semibold text-accent">{t('cookingWorkbench.salePreview')}</summary>
-            <div className="flex flex-wrap items-center gap-2">
-              {recipe.ingredients.map((slot, idx) => (
-                <div key={`${recipe.id}-detail-slot-${idx}`} className="inline-flex items-center gap-1.5">
-                  {idx > 0 && <span className="text-xs font-bold text-text-muted">+</span>}
-                  <CookingSlotPicker
-                    slot={slot}
-                    candidates={slotCandidates[idx]}
-                    selectedId={slotSelections[idx] ?? null}
-                    onSelect={(materialId) => selectMaterial(idx, materialId)}
-                  />
-                </div>
-              ))}
-            </div>
-            {hasCustomSlots && (
-              <button type="button" onClick={() => setSlotSelections({})}
-                className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
-                <RotateCcw className="h-3 w-3" />
-                {t('cookingWorkbench.resetDishCustom')}
-              </button>
-            )}
-            <CookingSale key={hasCustomSlots ? 'selected' : 'default'} items={saleItems} />
+            <CookingSale key={recipe.id} recipe={recipe} />
           </details>
         )}
 

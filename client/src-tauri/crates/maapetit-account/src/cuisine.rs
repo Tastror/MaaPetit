@@ -4,7 +4,9 @@
 //!
 //! Stored in `config/cuisine/CN/<uid>.json`, or `config/cuisine/default.json`
 //! before any game account is known. The desktop and web clients edit it by
-//! hand today; a later recipe scan writes the same file.
+//! hand today; a later recipe scan writes the same file. The inventory lives in the
+//! account's backpack (`backpack`), under the same lock; the record read here carries it
+//! as `inventory`.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Map, Value};
 
 use super::account_rules::{normalize_account_key, valid_account_key};
+use super::backpack::{backpack_dir, backpack_path, read_backpack, write_section, INGREDIENTS};
 use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 
 const SCHEMA_VERSION: u64 = 1;
@@ -33,11 +36,11 @@ const COLLECTED_SOURCES: [&str; 2] = ["album", "manual"];
 /// Material categories that 万象收藏 covers. Forage and basic materials are not in it.
 const COLLECTED_CATEGORIES: [&str; 4] = ["aquatic", "coastal", "crop", "flower"];
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn cuisine_dir(root: &Path) -> PathBuf {
+pub(crate) fn cuisine_dir(root: &Path) -> PathBuf {
     root.join("config/cuisine")
 }
 
@@ -190,6 +193,28 @@ fn clean_inventory(value: &Value) -> Option<Value> {
     };
     if partial {
         inventory["coverage"] = json!("partial");
+        // Picker surveys can cover only some levels of a material. The other
+        // zeros are placeholders, not unreadable stacks from the full scanner.
+        if let Some(unread) = value.get("unread_levels").filter(|v| !v.is_null()) {
+            let levels = clean_counts(unread)?;
+            for (id, missing) in &levels {
+                let counts = clean.get(id)?.as_array()?;
+                let mut seen = BTreeSet::new();
+                for level in missing.as_array()? {
+                    let star = level.as_u64()? as usize;
+                    if counts.len() != MAX_STARS
+                        || !(1..=MAX_STARS).contains(&star)
+                        || counts[star - 1] != 0
+                        || !seen.insert(star)
+                    {
+                        return None;
+                    }
+                }
+            }
+            if !levels.is_empty() {
+                inventory["unread_levels"] = json!(levels);
+            }
+        }
         if let Some(carried) = value.get("carried").filter(|v| !v.is_null()) {
             let carried = clean_counts(carried)?;
             if !carried.is_empty() {
@@ -201,7 +226,7 @@ fn clean_inventory(value: &Value) -> Option<Value> {
     Some(inventory)
 }
 
-fn valid_material_id(id: &str) -> bool {
+pub(crate) fn valid_material_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -321,6 +346,15 @@ fn edit_inventory_items(record: &mut Value, changes: &Value, stamp: &str) -> Res
             inventory.remove("carried_at");
         }
     }
+    if let Some(unread) = inventory
+        .get_mut("unread_levels")
+        .and_then(Value::as_object_mut)
+    {
+        unread.retain(|id, _| !edited.contains(id));
+        if unread.is_empty() {
+            inventory.remove("unread_levels");
+        }
+    }
     if let Some(unresolved) = inventory
         .get_mut("unresolved")
         .and_then(Value::as_array_mut)
@@ -376,7 +410,9 @@ fn clean_level(value: &Value) -> Result<Value, String> {
     }
 }
 
-/// Read a record, refusing (rather than silently replacing) a file in an unknown format.
+/// Read a record's own file, refusing (rather than silently replacing) one in an unknown
+/// format. Its `inventory` is set only in a file written before the ingredients moved into
+/// the backpack.
 fn read_record(path: &Path) -> Result<Value, String> {
     let Some(value) = read_json(path)? else {
         return Ok(empty_record());
@@ -422,6 +458,23 @@ fn read_record(path: &Path) -> Result<Value, String> {
     }))
 }
 
+/// One account's record with its ingredients from the backpack, and whether its own file still
+/// holds them (the next write moves them out). The own file is read first: a write that moves
+/// them fills the backpack before it drops them there, so a read in between finds them in one
+/// of the two.
+fn load_record(root: &Path, key: &str) -> Result<(Value, bool), String> {
+    let mut record = read_record(&record_path(root, key))?;
+    let moving = !record["inventory"].is_null();
+    let backpack = read_backpack(root, key)?;
+    if let Some(section) = backpack.sections.get(INGREDIENTS) {
+        record["inventory"] = clean_inventory(section).ok_or("背包记录格式无效。")?;
+        let own = record["updated_at"].as_str();
+        let latest = own.max(backpack.updated_at.as_deref());
+        record["updated_at"] = json!(latest);
+    }
+    Ok((record, moving))
+}
+
 fn active_key(root: &Path) -> Option<String> {
     let from_index = read_json(&root.join("config/accounts/index.json"))
         .ok()
@@ -461,10 +514,14 @@ fn uid_files(dir: &Path) -> impl Iterator<Item = String> {
 fn accounts(root: &Path, active: Option<&str>) -> Vec<String> {
     let mut uids: BTreeSet<String> = uid_files(&root.join("config/accounts/CN")).collect();
     uids.extend(uid_files(&cuisine_dir(root).join("CN")));
+    uids.extend(uid_files(&backpack_dir(root).join("CN")));
     uids.extend(active.map(str::to_string));
     let mut keys: Vec<String> = active.map(str::to_string).into_iter().collect();
     keys.extend(uids.into_iter().filter(|key| Some(key.as_str()) != active));
-    if keys.is_empty() || record_path(root, "default").is_file() {
+    if keys.is_empty()
+        || record_path(root, "default").is_file()
+        || backpack_path(root, "default").is_file()
+    {
         keys.push("default".to_string());
     }
     keys
@@ -500,12 +557,27 @@ fn response(selected: &str, active: Option<&str>, keys: &[String], record: Value
     json!({ "selected_key": selected, "active_key": active, "accounts": accounts, "record": record })
 }
 
+/// Hold `config/cuisine/store.lock` (creating the folder) until the returned file is dropped.
+pub(crate) fn lock_store(root: &Path) -> Result<std::fs::File, String> {
+    let dir = cuisine_dir(root);
+    std::fs::create_dir_all(&dir).map_err(|_| "无法创建料理记录目录。")?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("store.lock"))
+        .map_err(|_| "无法打开料理记录锁文件。")?;
+    lock.lock().map_err(|_| "无法锁定料理记录。")?;
+    Ok(lock)
+}
+
 pub(crate) fn read_cuisine_record_in(
     root: &Path,
     account_key: Option<&str>,
 ) -> Result<Value, String> {
     let (selected, active) = select_key(root, account_key)?;
-    let record = read_record(&record_path(root, &selected))?;
+    let (record, _) = load_record(root, &selected)?;
     let keys = listed_accounts(root, active.as_deref(), &selected);
     Ok(response(&selected, active.as_deref(), &keys, record))
 }
@@ -514,7 +586,8 @@ pub(crate) fn read_cuisine_record_in(
 /// "collected"?: {...}|null, "inventory_items"?: {material id: [count per star]|null},
 /// "collected_recipes"?: {recipe id: bool}}` to one account's record. The inventory and the
 /// collected list are each replaced as a whole; `inventory_items` and `collected_recipes`
-/// change one entry at a time (hand edits in the workbench).
+/// change one entry at a time (hand edits in the workbench). The inventory is saved to the
+/// backpack and the rest to the record's own file; only the files that change are written.
 pub(crate) fn update_cuisine_record_in(
     root: &Path,
     account_key: Option<&str>,
@@ -535,19 +608,10 @@ pub(crate) fn update_cuisine_record_in(
         return Err("料理记录修改格式无效。".into());
     }
     let (selected, active) = select_key(root, account_key)?;
-    let dir = cuisine_dir(root);
-    std::fs::create_dir_all(&dir).map_err(|_| "无法创建料理记录目录。")?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("store.lock"))
-        .map_err(|_| "无法打开料理记录锁文件。")?;
-    lock.lock().map_err(|_| "无法锁定料理记录。")?;
+    let _lock = lock_store(root)?;
 
     let path = record_path(root, &selected);
-    let mut record = read_record(&path)?;
+    let (mut record, moving) = load_record(root, &selected)?;
     let stamp = now();
     if let Some(level) = patch.get("cooking_level") {
         record["cooking_level"] = clean_level(level)?;
@@ -594,8 +658,18 @@ pub(crate) fn update_cuisine_record_in(
         edit_collected_recipes(&mut record, changes, &stamp)?;
     }
     record["updated_at"] = json!(stamp);
-    let bytes = serde_json::to_vec_pretty(&record).map_err(|_| "料理记录编码失败。")?;
-    write_atomic(&path, bytes).map_err(|_| "无法保存料理记录。")?;
+    let is_inventory = |key: &String| key == "inventory" || key == "inventory_items";
+    if moving || patch.keys().any(is_inventory) {
+        write_section(root, &selected, INGREDIENTS, &record["inventory"], &stamp)?;
+    }
+    if moving || !patch.keys().all(is_inventory) {
+        let mut own = record.clone();
+        if let Some(own) = own.as_object_mut() {
+            own.remove("inventory");
+        }
+        let bytes = serde_json::to_vec_pretty(&own).map_err(|_| "料理记录编码失败。")?;
+        write_atomic(&path, bytes).map_err(|_| "无法保存料理记录。")?;
+    }
     // Listed after the write, as the next read lists them: the first file of an account can
     // make the placeholder default record drop out of the list.
     let keys = listed_accounts(root, active.as_deref(), &selected);
@@ -931,6 +1005,23 @@ mod tests {
     }
 
     #[test]
+    fn picker_coverage_survives_round_trips_until_the_row_is_edited() {
+        let mut inventory = json!({
+            "coverage": "partial",
+            "items": { "41002": [34, 0, 0] },
+            "unread_levels": { "41002": [2, 3] }
+        });
+        let mut record = json!({ "inventory": clean_inventory(&inventory).unwrap() });
+        assert_eq!(record["inventory"]["unread_levels"]["41002"], json!([2, 3]));
+        edit_inventory_items(&mut record, &json!({ "41002": [34, 0, 9] }), "now").unwrap();
+        assert!(record["inventory"].get("unread_levels").is_none());
+        for invalid in [json!([1]), json!([0]), json!([2, 2]), json!([4])] {
+            inventory["unread_levels"]["41002"] = invalid;
+            assert!(clean_inventory(&inventory).is_none());
+        }
+    }
+
+    #[test]
     fn a_hand_edit_replaces_what_a_partial_scan_carried_or_missed_for_it() {
         let root = temp_root("inventory-edit-partial");
         let scan = json!({ "inventory": {
@@ -1112,11 +1203,106 @@ mod tests {
             inventory_keys(&value),
             ["coverage", "items", "source", "updated_at"]
         );
-        let saved = read_json(&root.join("config/cuisine/CN/5.json"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(saved["inventory"], value["record"]["inventory"]);
+        let saved = read_json(&backpack_path(&root, "CN:5")).unwrap().unwrap();
+        assert_eq!(
+            saved["sections"][INGREDIENTS],
+            value["record"]["inventory"]
+        );
         assert_round_trip(&root, "CN:5", &value);
+    }
+
+    /// A record written before the backpack, with its ingredients in the own file.
+    fn old_record(root: &Path, uid: &str) -> (PathBuf, Value) {
+        let path = record_path(root, &format!("CN:{uid}"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = json!({
+            "schema_version": 1, "cooking_level": 4, "recipes": {},
+            "inventory": { "items": { "41001": [1, 0, 2] }, "source": "scan", "updated_at": "2026-12-01T08:00:00Z" },
+            "collected": null, "collected_recipes": null, "updated_at": "2026-12-01T08:00:00Z",
+        });
+        std::fs::write(&path, old.to_string()).unwrap();
+        (path, old["inventory"].clone())
+    }
+
+    #[test]
+    fn old_ingredients_move_to_the_backpack_with_the_first_write() {
+        let root = temp_root("backpack-move");
+        let (path, inventory) = old_record(&root, "5");
+        let value = read_cuisine_record_in(&root, Some("CN:5")).unwrap();
+        assert_eq!(value["record"]["inventory"], inventory);
+        assert!(!backpack_path(&root, "CN:5").exists());
+        // A write that is not about them moves them too.
+        let value =
+            update_cuisine_record_in(&root, Some("CN:5"), &json!({ "cooking_level": 5 })).unwrap();
+        assert_eq!(value["record"]["inventory"], inventory);
+        assert_eq!(
+            read_backpack(&root, "CN:5").unwrap().sections[INGREDIENTS],
+            inventory
+        );
+        let own = read_json(&path).unwrap().unwrap();
+        assert!(own.get("inventory").is_none());
+        assert_eq!(own["cooking_level"], 5);
+        assert_round_trip(&root, "CN:5", &value);
+        // Removed ingredients stay removed: nothing is left in the old place to come back.
+        update_cuisine_record_in(&root, Some("CN:5"), &json!({ "inventory": null })).unwrap();
+        let value = read_cuisine_record_in(&root, Some("CN:5")).unwrap();
+        assert!(value["record"]["inventory"].is_null());
+    }
+
+    #[test]
+    fn the_backpack_wins_over_ingredients_left_in_the_old_place() {
+        // A move cut short after its first half: the backpack is written, the own file not yet.
+        let root = temp_root("backpack-cut-short");
+        let (path, _) = old_record(&root, "5");
+        let newer = json!({ "items": { "41001": [9] }, "source": "scan", "updated_at": null });
+        write_section(&root, "CN:5", INGREDIENTS, &newer, "2026-12-02T00:00:00Z").unwrap();
+        let value = read_cuisine_record_in(&root, Some("CN:5")).unwrap();
+        assert_eq!(value["record"]["inventory"], newer);
+        assert_eq!(value["record"]["updated_at"], "2026-12-02T00:00:00Z");
+        let value =
+            update_cuisine_record_in(&root, Some("CN:5"), &json!({ "cooking_level": 5 })).unwrap();
+        assert_eq!(value["record"]["inventory"], newer);
+        let own = read_json(&path).unwrap().unwrap();
+        assert!(own.get("inventory").is_none());
+    }
+
+    #[test]
+    fn only_the_file_that_changes_is_written() {
+        let root = temp_root("backpack-apart");
+        let edit = json!({ "inventory_items": { "41001": [1, 0, 0] } });
+        let value = update_cuisine_record_in(&root, Some("CN:5"), &edit).unwrap();
+        assert!(!record_path(&root, "CN:5").exists());
+        assert_round_trip(&root, "CN:5", &value);
+        // The account is known by its backpack alone.
+        assert_eq!(accounts(&root, None), ["CN:5"]);
+        update_cuisine_record_in(&root, Some("CN:6"), &json!({ "cooking_level": 5 })).unwrap();
+        assert!(!backpack_path(&root, "CN:6").exists());
+        // Other sections stay as they are.
+        let furniture = json!({ "items": { "1": [2] } });
+        write_section(&root, "CN:5", "furniture", &furniture, "stamp").unwrap();
+        update_cuisine_record_in(&root, Some("CN:5"), &edit).unwrap();
+        let sections = read_backpack(&root, "CN:5").unwrap().sections;
+        assert_eq!(sections["furniture"], furniture);
+        assert_eq!(sections[INGREDIENTS]["items"]["41001"], json!([1, 0, 0]));
+    }
+
+    #[test]
+    fn a_backpack_in_an_unknown_format_is_refused_and_kept() {
+        let root = temp_root("backpack-unknown");
+        let path = backpack_path(&root, "CN:5");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for text in [
+            r#"{"schema_version":9,"sections":{}}"#,
+            r#"{"schema_version":1}"#,
+            r#"{"schema_version":1,"sections":{"ingredients":{"items":{"fish":[1]}}}}"#,
+            "[]",
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(read_cuisine_record_in(&root, Some("CN:5")).is_err(), "{text}");
+            let edit = json!({ "inventory_items": { "41001": [1] } });
+            assert!(update_cuisine_record_in(&root, Some("CN:5"), &edit).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
     }
 
     #[test]

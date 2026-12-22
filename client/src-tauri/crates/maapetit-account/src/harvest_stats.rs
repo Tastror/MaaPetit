@@ -2,13 +2,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use chrono::{Local, SecondsFormat};
+use chrono::{DateTime, Local, SecondsFormat};
 use serde_json::{json, Value};
 
 use super::account_rules::multi_account_stats_enabled_in;
-use super::ledger::{account_summary, Ledger::Harvest};
+use super::ledger::{account_summary, stats_response, Ledger::Harvest};
 use super::sessions::normalize_stale_running_sessions;
-use maapetit_storage::{get_app_data_dir, read_json};
+use maapetit_storage::{get_app_data_dir, read_json, read_json_with};
 
 const VALID_KINDS: [&str; 2] = ["shore", "insect"];
 
@@ -156,6 +156,84 @@ fn island_session_in(
 pub fn build_harvest_stats_response(account_key: Option<String>) -> Result<Value, String> {
     let root = get_app_data_dir()?;
     build_harvest_stats_response_in(&root, account_key)
+}
+
+#[derive(serde::Deserialize)]
+struct HarvestLedgerSummary {
+    schema_version: u64,
+    #[serde(default)]
+    account_key: Value,
+    #[serde(default)]
+    scope: Value,
+    #[serde(default)]
+    updated_at: Value,
+}
+
+/// Newest first, read-only. Mirrors `island_fishing_keys` for auto-beachcombing island reads.
+pub fn island_harvest_keys() -> Result<Vec<String>, String> {
+    island_harvest_keys_in(&get_app_data_dir()?)
+}
+
+fn island_harvest_keys_in(root: &Path) -> Result<Vec<String>, String> {
+    if !multi_account_stats_enabled_in(root) {
+        return Ok(vec!["default".into()]);
+    }
+    let mut entries = Vec::new();
+    for key in Harvest.keys(root) {
+        let path = Harvest.path(root, &key)?;
+        let stamp = match read_json_with(&path, |text| {
+            serde_json::from_str::<HarvestLedgerSummary>(text)
+        }) {
+            Ok(Some(header))
+                if header.schema_version == 1
+                    && Harvest.matches(&key, &header.account_key, &header.scope) =>
+            {
+                header
+                    .updated_at
+                    .as_str()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            }
+            Ok(None) if key == "default" => None,
+            _ => continue,
+        };
+        entries.push((std::cmp::Reverse(stamp), key == "default", key));
+    }
+    entries.sort();
+    Ok(entries.into_iter().map(|(_, _, key)| key).collect())
+}
+
+fn build_harvest_stats_readonly_in_root(root: &Path, account_key: &str) -> Result<Value, String> {
+    let key = account_key.trim();
+    let path = Harvest.path(root, key)?;
+    let doc = read_stats_file(&path, key)?;
+    let active_key = read_json(&root.join("config/accounts/index.json"))
+        .ok()
+        .flatten()
+        .and_then(|index| {
+            index["active_game_account"]
+                .as_str()
+                .map(str::to_string)
+        });
+    let visible = key == "default" || path.is_file() || active_key.as_deref() == Some(key);
+    let accounts = if visible {
+        let mut row = account_summary(key, count_union_days(&doc), &doc["updated_at"]);
+        row["shore_days_count"] = json!(count_kind_days(&doc, "shore"));
+        row["insect_days_count"] = json!(count_kind_days(&doc, "insect"));
+        vec![row]
+    } else {
+        Vec::new()
+    };
+    Ok(stats_response(
+        key,
+        multi_account_stats_enabled_in(root),
+        accounts,
+        doc,
+    ))
+}
+
+pub fn build_harvest_stats_readonly(account_key: &str) -> Result<Value, String> {
+    let root = get_app_data_dir()?;
+    build_harvest_stats_readonly_in_root(&root, account_key)
 }
 
 pub fn clear_harvest_stats_file_in(
@@ -485,6 +563,44 @@ mod tests {
         assert!(keys.contains(&"default"));
         assert!(keys.contains(&"CN:100000001"));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn island_harvest_keys_and_readonly_sort_newest_without_modifying_files() {
+        let root = make_temp_root("island-harvest-readonly");
+        assert_eq!(island_harvest_keys_in(&root).unwrap(), ["default"]);
+        std::fs::create_dir_all(Harvest.dir(&root).join("CN")).unwrap();
+        let path = Harvest.path(&root, "default").unwrap();
+        let original = r#"{"schema_version":1,"scope":"harvest_stats","updated_at":"2026-12-21T14:00:00+08:00","kinds":{"shore":{"days":{}},"insect":{"days":{}}}}"#;
+        std::fs::write(&path, original).unwrap();
+        for (key, owner, hour) in [
+            ("CN:11", "CN:11", 12),
+            ("CN:22", "CN:22", 16),
+            ("CN:33", "CN:11", 18),
+        ] {
+            let doc = json!({
+                "schema_version": 1,
+                "scope": "harvest_stats",
+                "account_key": owner,
+                "updated_at": format!("2026-12-21T{hour}:00:00+08:00"),
+                "kinds": {"shore": {"days": {}}, "insect": {"days": {}}}
+            });
+            std::fs::write(Harvest.path(&root, key).unwrap(), doc.to_string()).unwrap();
+        }
+        assert_eq!(
+            island_harvest_keys_in(&root).unwrap(),
+            ["CN:22", "default", "CN:11"]
+        );
+        let readonly = build_harvest_stats_readonly_in_root(&root, "CN:22").unwrap();
+        assert_eq!(readonly["selected_key"], "CN:22");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::write(
+            root.join("config/mxu-MaaPetit.json"),
+            r#"{"settings":{"multiAccountStats":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(island_harvest_keys_in(&root).unwrap(), ["default"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

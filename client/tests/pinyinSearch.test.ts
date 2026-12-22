@@ -7,7 +7,7 @@ import { matchesHandbookQuery } from '@/utils/handbook';
 import { creatures, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
 import { filterNeighbors, neighbors } from '@/utils/handbookNeighbors';
 import { filterIslets, islets, starItems } from '@/utils/handbookStarsea';
-import { MATERIAL_PRICES, searchMaterials } from '@/utils/materialPrices';
+import { MATERIAL_PRICES } from '@/utils/materialPrices';
 import { isPinyinSearchQuery, matchesPinyinQuery, matchesPinyinText } from '@/utils/pinyinSearch';
 import { filterClientItems } from '@/components/aggregator/aggregatorUtils';
 
@@ -156,7 +156,8 @@ describe('pinyin search integration across handbooks and query surfaces', () => 
     expect(filterIslets('encounter', 'bk').map((i) => i.id)).toContain('duskshore'); // 贝壳
     expect(matchesHandbookQuery('hryj', '黑绒月季')).toBe(true);
     expect(matchesHandbookQuery('xm', '小麦')).toBe(true);
-    expect(searchMaterials('三色jl').map((m) => m.name)).toContain('三色锦鲤');
+    expect(MATERIAL_PRICES.filter((m) => matchesHandbookQuery('三色jl', m.name)).map((m) => m.name)).toContain('三色锦鲤');
+    for (const query of ['草鱼', 'caoyu', 'cy', 'CAO']) expect(matchesHandbookQuery(query, '草鱼'), query).toBe(true);
 
     const aggItems = [
       { id: 1, title: '今日高价番茄', crops_data: '番茄:280', author_name: '云果' },

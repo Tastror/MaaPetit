@@ -14,10 +14,19 @@ use tokio::{sync::watch, time::Instant};
 /// Revocation interrupts live sockets and outstanding preparations.
 #[derive(Clone)]
 pub(super) struct Lease {
+    device_id: String,
     revoked: watch::Receiver<()>,
     renewal: watch::Sender<Option<(String, Instant)>>,
 }
 impl Lease {
+    pub(super) fn active(&self) -> bool {
+        matches!(self.revoked.has_changed(), Ok(false))
+    }
+
+    pub(super) fn publication_scope(&self) -> String {
+        format!("web/{}", self.device_id)
+    }
+
     pub fn renew(&self, run: String) {
         self.renewal.send_replace(Some((run, Instant::now())));
     }
@@ -48,13 +57,55 @@ impl Lease {
         let _ = self.revoked.changed().await;
     }
 }
+/// An authenticated session may use settings. Only direct loopback may replace secrets.
+#[derive(Clone)]
+pub(super) struct Access {
+    local: bool,
+    revoked: watch::Receiver<()>,
+}
+
+impl Access {
+    fn new(request: &Request, lease: &Lease) -> Self {
+        let headers = request.headers();
+        let peer = request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<SocketAddr>>();
+        let local = peer.is_some_and(|addr| addr.0.ip().is_loopback())
+            && headers
+                .get(header::HOST)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|h| h.parse::<axum::http::uri::Authority>().ok())
+                .is_some_and(|h| is_loopback_host(h.host()))
+            && !headers.keys().any(|name| {
+                matches!(name.as_str(), "forwarded" | "via" | "x-real-ip")
+                    || name.as_str().starts_with("x-forwarded-")
+            });
+        Self {
+            local,
+            revoked: lease.revoked.clone(),
+        }
+    }
+
+    pub(super) fn check(&self) -> Result<bool, StatusCode> {
+        if matches!(self.revoked.has_changed(), Ok(false)) {
+            Ok(self.local)
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    }
+
+    pub(super) fn manage(&self) -> Result<(), StatusCode> {
+        self.check()?.then_some(()).ok_or(StatusCode::FORBIDDEN)
+    }
+}
+
 /// Only the owning host may issue a new pairing code.
 #[derive(Default)]
 pub(super) struct Sessions {
     path: Option<PathBuf>,
     registry: Mutex<Registry>,
     /// Wakes the terminal host to provide the next one-use pairing code.
-    pub redeemed: tokio::sync::Notify,
+    redeemed: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -165,6 +216,11 @@ impl Sessions {
             .pair = Some((code.clone(), Instant::now() + Duration::from_secs(600)));
         code
     }
+    /// Wait until the current pairing code has been redeemed.
+    pub(super) async fn wait_redeemed(&self) {
+        self.redeemed.notified().await;
+    }
+
     /// Close existing sockets and deny further requests during shutdown.
     pub fn close(&self) {
         let mut state = self
@@ -210,6 +266,20 @@ impl Sessions {
         self.update(&mut state, |active| {
             active.retain(|_, v| id != "all" && v.id != id)
         })
+    }
+
+    fn revoke_as(&self, id: &str, actor: &Access) -> Result<(), RevokeError> {
+        let mut state = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(status) = actor.manage() {
+            return Err(RevokeError::Denied(status));
+        }
+        self.update(&mut state, |active| {
+            active.retain(|_, v| id != "all" && v.id != id)
+        })
+        .map_err(RevokeError::Storage)
     }
     fn redeem(&self, code: &str, device: &str) -> Result<String, StatusCode> {
         let mut state = self
@@ -272,10 +342,23 @@ impl Sessions {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let active = state.active.get(&verifier(key))?;
         Some(Lease {
+            device_id: active.id.clone(),
             revoked: active.tx.subscribe(),
             renewal: active.renewal.clone(),
         })
     }
+
+    #[cfg(test)]
+    pub(crate) fn issue_test_lease(&self, device: &str) -> Lease {
+        let code = self.issue();
+        let key = self.redeem(&code, device).unwrap();
+        self.lease(&key).unwrap()
+    }
+}
+
+enum RevokeError {
+    Denied(StatusCode),
+    Storage(io::Error),
 }
 
 fn storage_error(error: io::Error) -> StatusCode {
@@ -305,8 +388,38 @@ pub(super) async fn require(
     let Some(lease) = key.and_then(|key| state.sessions.lease(key)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    let access = Access::new(&request, &lease);
+    let path = request.uri().path();
+    let is_revoke = path == "/sessions/revoke";
+    let management = is_revoke
+        || matches!(
+            path,
+            "/credentials/set"
+                | "/credentials/remove"
+                | "/updates/proxy"
+                | "/notifications/test"
+                | "/notifications/qq/start"
+                | "/notifications/qq/poll"
+        );
+    if management {
+        if let Err(status) = access.manage() {
+            return status.into_response();
+        }
+    }
+    let sensitive =
+        (management && !is_revoke) || (path == "/config" && request.method() != Method::GET);
+    request.extensions_mut().insert(access);
+    let cancellation = lease.clone();
     request.extensions_mut().insert(lease);
-    let mut response = next.run(request).await;
+    let mut response = if sensitive {
+        tokio::select! {
+            biased;
+            _ = cancellation.expired() => return StatusCode::UNAUTHORIZED.into_response(),
+            result = next.run(request) => result,
+        }
+    } else {
+        next.run(request).await
+    };
 
     response
         .headers_mut()
@@ -378,15 +491,27 @@ pub(super) struct Revocation {
 /// Remove one device or all sessions without issuing a new credential.
 pub(super) async fn revoke(
     State(state): State<WebState>,
-    Json(target): Json<Revocation>,
-) -> StatusCode {
+    axum::Extension(access): axum::Extension<Access>,
+    axum::Extension(lease): axum::Extension<Lease>,
+    request: Request,
+) -> axum::response::Response {
+    use axum::extract::FromRequest;
+    let target = tokio::select! {
+        biased;
+        _ = lease.expired() => return StatusCode::UNAUTHORIZED.into_response(),
+        parsed = Json::<Revocation>::from_request(request, &state) => match parsed {
+            Ok(Json(target)) => target,
+            Err(rejection) => return rejection.into_response(),
+        },
+    };
     let sessions = state.sessions.clone();
-    match tokio::task::spawn_blocking(move || sessions.revoke(&target.id)).await {
-        Ok(Ok(())) => StatusCode::NO_CONTENT,
-        Ok(Err(err)) => storage_error(err),
+    match tokio::task::spawn_blocking(move || sessions.revoke_as(&target.id, &access)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(RevokeError::Denied(status))) => status.into_response(),
+        Ok(Err(RevokeError::Storage(err))) => storage_error(err).into_response(),
         Err(err) => {
             log::error!("Web session revocation task failed: {err}");
-            StatusCode::INTERNAL_SERVER_ERROR
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
 }
@@ -525,6 +650,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paired_webhook_test_rejects_loopback_before_submission() {
+        let sessions = Arc::new(Sessions::default());
+        let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
+        let mut host = state(sessions);
+        let dir = tempfile::tempdir().unwrap();
+        host.app_config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+        let sink = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        sink.set_nonblocking(true).unwrap();
+        let mut payload = serde_json::json!({"config": {
+            "type": "customWebhook", "id": "sample", "body": "{}",
+            "url": format!("http://{}/private", sink.local_addr().unwrap())
+        }});
+        host.app_config.commit(0, serde_json::json!({"version":"1.0","instances":[],
+            "settings":{"externalNotification":{"configs":[payload["config"]]}}
+        })).unwrap();
+        payload["config"]["privateAccess"] = serde_json::json!(true);
+        payload["config"]["guard"] = serde_json::json!(true);
+        let request = axum::http::Request::post("/api/notifications/test")
+            .header("host", "127.0.0.1:12701")
+            .header("origin", "http://127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let response = router(host).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let receipt: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(receipt["safeErrorCode"], "private_webhook_denied");
+        assert_eq!(receipt["currentSegment"]["state"], "not_started");
+        assert!(!receipt.to_string().contains("/private"));
+        assert_eq!(
+            sink.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[tokio::test]
     async fn paired_browser_cannot_test_or_grant_desktop_delivery() {
         let sessions = Arc::new(Sessions::default());
         let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
@@ -540,15 +703,21 @@ mod tests {
             .header("origin", "http://127.0.0.1:12701")
             .header("cookie", format!("maapetit_session={key}"))
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"config":{"type":"systemNotification","id":"desktop","desktop":"Test"}}"#))
+            .body(Body::from(
+                r#"{"config":{"type":"systemNotification","id":"desktop","desktop":"Test"}}"#,
+            ))
             .unwrap();
         let response = api.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let history = maapetit_app::notification_delivery_history(&config);
-        assert_eq!(serde_json::to_value(history).unwrap(), serde_json::json!({"automatic":[],"tests":[]}));
+        assert_eq!(
+            serde_json::to_value(history).unwrap(),
+            serde_json::json!({"automatic":[],"tests":[]})
+        );
 
         // A headless failure is still a valid receipt. The browser gets only evidence.
-        maapetit_app::test_notification(&config, maapetit_notification::desktop::sample(), None).await;
+        maapetit_app::test_notification(&config, maapetit_notification::desktop::sample(), None)
+            .await;
         let read = axum::http::Request::builder()
             .uri("/api/notifications/history")
             .header("host", "127.0.0.1:12701")
@@ -557,7 +726,9 @@ mod tests {
             .unwrap();
         let response = api.oneshot(read).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let channel = &value["tests"][0]["channels"][0];
         assert_eq!(channel["type"], "systemNotification");
@@ -587,14 +758,20 @@ mod tests {
         let response = api.clone().oneshot(request("GET", valid)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["cache-control"], "no-store");
-        let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
             serde_json::json!({"automatic": [], "tests": []})
         );
         let response = api.clone().oneshot(request("POST", valid)).await.unwrap();
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
-        let response = api.clone().oneshot(request("GET", "https://invalid.test")).await.unwrap();
+        let response = api
+            .clone()
+            .oneshot(request("GET", "https://invalid.test"))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         sessions.revoke("all").unwrap();
         let response = api.oneshot(request("GET", valid)).await.unwrap();
@@ -629,6 +806,107 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn management_needs_real_loopback_and_a_live_lease() {
+        let sessions = Arc::new(Sessions::default());
+        let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
+        let api = super::router(state(sessions.clone()));
+        let lease = sessions.lease(&key).unwrap();
+        let request = |ip: &str, forwarded: bool, path: &str| {
+            let mut builder = axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/api{path}"))
+                .header("host", "127.0.0.1:12701")
+                .header("cookie", format!("maapetit_session={key}"))
+                .header("content-type", "application/json")
+                .extension(axum::extract::ConnectInfo(
+                    ip.parse::<SocketAddr>().unwrap(),
+                ));
+            if forwarded {
+                builder = builder.header("x-forwarded-for", "127.0.0.1");
+            }
+            builder.body(Body::from("{}")).unwrap()
+        };
+        for path in [
+            "/credentials/set",
+            "/credentials/remove",
+            "/updates/proxy",
+            "/notifications/test",
+            "/notifications/qq/start",
+            "/sessions/revoke",
+        ] {
+            for (ip, forwarded) in [("192.0.2.1:80", false), ("127.0.0.1:80", true)] {
+                let response = api
+                    .clone()
+                    .oneshot(request(ip, forwarded, path))
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            }
+        }
+        let local = request("127.0.0.1:80", false, "/credentials/set");
+        let pending = Access::new(&local, &lease);
+        assert!(pending.manage().is_ok());
+        assert_eq!(
+            api.clone().oneshot(local).await.unwrap().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        sessions.logout_key(&key).unwrap();
+        assert_eq!(pending.manage(), Err(StatusCode::UNAUTHORIZED));
+        let other = sessions.redeem(&sessions.issue(), "other").unwrap();
+        assert!(matches!(
+            sessions.revoke_as("all", &pending),
+            Err(RevokeError::Denied(StatusCode::UNAUTHORIZED))
+        ));
+        assert!(sessions.lease(&other).is_some());
+        assert_eq!(
+            api.clone()
+                .oneshot(request("127.0.0.1:80", false, "/credentials/set"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let revoke_all = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/sessions/revoke")
+            .header("host", "127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={other}"))
+            .header("content-type", "application/json")
+            .extension(axum::extract::ConnectInfo(
+                "127.0.0.1:80".parse::<SocketAddr>().unwrap(),
+            ))
+            .body(Body::from(r#"{"id":"all"}"#))
+            .unwrap();
+        assert_eq!(
+            api.clone().oneshot(revoke_all).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert!(sessions.lease(&other).is_none());
+        let after_revoke = axum::http::Request::builder()
+            .method("GET")
+            .uri("/api/sessions")
+            .header("host", "127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={other}"))
+            .extension(axum::extract::ConnectInfo(
+                "127.0.0.1:80".parse::<SocketAddr>().unwrap(),
+            ))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            api.oneshot(after_revoke).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    // In-process requests skip the listener. Model the same loopback peer as the test host.
+    fn router(host: WebState) -> Router {
+        super::router(host).layer(axum::Extension(axum::extract::ConnectInfo(
+            SocketAddr::from(([127, 0, 0, 1], 12701)),
+        )))
     }
 
     fn state(sessions: Arc<Sessions>) -> WebState {
@@ -700,6 +978,9 @@ mod tests {
         let code = sessions.issue();
         assert!(sessions.list(None).pairing_seconds_left.is_some());
         let key = sessions.redeem(&code, "browser").unwrap();
+        tokio::time::timeout(Duration::from_secs(1), sessions.wait_redeemed())
+            .await
+            .unwrap();
         assert!(sessions.list(None).pairing_seconds_left.is_none());
         assert!(sessions.redeem(&code, "browser").is_err());
         let lease = sessions.lease(&key).unwrap();

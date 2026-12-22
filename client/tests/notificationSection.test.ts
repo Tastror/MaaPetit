@@ -9,6 +9,7 @@ import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel } from '@/notifications/channel';
 import { reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
+import { WebhookAccess } from '@/components/settings/notification/WebhookAccess';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
@@ -25,6 +26,7 @@ const settings = vi.hoisted(() => ({
   markdown: false,
   qqSecret: '',
   detailLevel: 'detailed' as 'detailed' | 'compact',
+  telegram: false,
   serverchan: '' as '' | 'valid' | 'invalid',
 }));
 
@@ -78,7 +80,11 @@ vi.mock('@/stores/appStore', async () => {
         configs: settings.restoredEmpty ? [
           { id: 'constructor', type: 'customWebhook', url: '', headers: '', body: '{}' },
           { id: '__proto__', type: 'serverChanMax', sendKey: '' },
-        ] : settings.serverchan ? [{
+          { id: 'tg', type: 'telegram', enabled: false, botToken: '', chatId: '', messageThreadId: '' },
+        ] : settings.telegram ? [{
+          id: 'tg', type: 'telegram', enabled: false,
+          botToken: '123456:synthetic-test-token-only', chatId: '-987654321', messageThreadId: '72819',
+        }] : settings.serverchan ? [{
           id: 'scm', type: 'serverChanMax',
           sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
         }] : settings.markdown ? [
@@ -96,6 +102,19 @@ vi.mock('@/stores/appStore', async () => {
 vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
   useNotificationHistory: () => ({ status: 'legacy' }),
 }));
+
+it('explains local Webhook consent without displaying credentials or body', () => {
+  const config = { id: 'sample', url: 'http://localhost/sensitive', headers: 'X-Key: sensitive', body: '"sensitive"' };
+  const markup = renderToStaticMarkup(createElement(WebhookAccess, { config }));
+  expect(markup).toContain(i18n.t('notification.lanAllow'));
+  expect(markup).not.toContain('sensitive');
+  const result = {
+    status: 'failed' as const, safeErrorCode: 'private_webhook_denied', phase: 'validation' as const,
+    totalSegments: null, acceptedSegments: 0,
+  };
+  const receipt = renderToStaticMarkup(createElement(DeliveryReceipt, { result }));
+  expect(receipt).toContain(i18n.t('notification.lanDenied'));
+});
 
 function fishingToggle(markup: string): string | undefined {
   const label = i18n.t('notificationReport.includeFishingStats').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -135,7 +154,7 @@ it('keeps restored empty destinations editable without reopening their forms', (
   try {
     const html = renderToStaticMarkup(createElement(NotificationSection));
     const cards = html.match(/<article[\s\S]*?<\/article>/g) ?? [];
-    expect(cards).toHaveLength(2);
+    expect(cards).toHaveLength(3);
     for (const card of cards) {
       expect(card).toContain(i18n.t('notification.edit'));
       expect(card).toContain('aria-expanded="false"');
@@ -373,6 +392,23 @@ it.each([
   [{ body: '[{"{title}":1}]' }, 'badBody'],
 ] as const)('rejects an invalid webhook field without echoing it (%j)', (fields, issue) => {
   expect(inspectChannel({ ...hook, ...fields })).toEqual({ issue });
+});
+
+it('validates Telegram IDs and keeps the collapsed target private', () => {
+  const target = { type: 'telegram' as const, botToken: '123456:synthetic-test-token-only', chatId: '-1234', messageThreadId: '' };
+  expect(inspectChannel(target)).toEqual({ summary: undefined });
+  expect(inspectChannel({ ...target, botToken: target.botToken + '/bad' }).issue).toBe('badTelegramToken');
+  expect(inspectChannel({ ...target, chatId: '4503599627370496' }).issue).toBe('badTelegramChat');
+  expect(inspectChannel({ ...target, messageThreadId: '-2' }).issue).toBe('badTelegramTopic');
+  settings.telegram = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain('Telegram');
+    expect(markup).toContain(i18n.t('notification.channelConfigured'));
+    expect(markup).not.toMatch(/synthetic|987654321|72819/);
+  } finally {
+    settings.telegram = false;
+  }
 });
 
 it('validates and summarizes ServerChan Max without exposing the SendKey', () => {

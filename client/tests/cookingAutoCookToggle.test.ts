@@ -25,7 +25,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (key: string) => values.delete(key),
 });
 
-const { AutoCookToggleButton, PlanButton } = await import('@/components/CookingAutoCookPanel');
+const { AutoCookToggleButton, CookingAutoCookPanel, PlanButton } = await import('@/components/CookingAutoCookPanel');
 const { useAutoCookPlanStore, useExplorePlanStore } = await import('@/stores/cookingAutoCookPlanStore');
 const { AUTO_COOK_MAX_DISHES } = await import('@/utils/cookingAutoCookPlan');
 
@@ -65,6 +65,35 @@ const dialog = () => dom.document.body.elements().find((element) => element.getA
 const dialogButton = (key: string) => dialog()!.elements('button').find((button) => button.textContent === key)!;
 const cooking = () => useAutoCookPlanStore.getState().plan.entries.map((entry) => entry.recipe);
 const exploring = () => useExplorePlanStore.getState().plan.entries.map((entry) => entry.recipe);
+
+describe('clearing a cooking plan', () => {
+  it.for(['cook', 'explore'] as const)('asks before clearing only the current %s list', async (mode, { onTestFinished }) => {
+    useAutoCookPlanStore.getState().add(soup.id);
+    useExplorePlanStore.getState().add(soup.id, 0, 'unlock');
+    const current = mode === 'cook' ? useAutoCookPlanStore : useExplorePlanStore;
+    const previous = current.getState().plan.reserve;
+    onTestFinished(() => current.getState().setReserveAll(previous));
+    current.getState().setReserve('all_fish', { keep: { 1: 10 } });
+    const before = current.getState().plan;
+    await React.act(async () => root.render(React.createElement(CookingAutoCookPanel, {
+      mode, statusById: new Map([[soup.id, info('locked')]]), inventory: null,
+    })));
+    const clear = () => dom.document.body.elements('button').find((el) => el.textContent === 'cookingWorkbench.autoCookClear')!;
+    await click(clear());
+    const message = mode === 'cook' ? 'autoCookClearConfirm' : 'exploreClearConfirm';
+    expect(dialog()?.textContent).toContain(message + '(count=1)');
+    expect([cooking(), exploring()]).toEqual([[soup.id], [soup.id]]);
+    await click(dialogButton('common.cancel'));
+    expect(dialog()).toBeUndefined();
+    expect([cooking(), exploring()]).toEqual([[soup.id], [soup.id]]);
+    await click(clear());
+    await click(dialogButton('cookingWorkbench.autoCookClear'));
+    expect(dialog()).toBeUndefined();
+    expect([cooking(), exploring()]).toEqual(mode === 'cook' ? [[], [soup.id]] : [[soup.id], []]);
+    expect(current.getState().plan).toEqual({ ...before, entries: [] });
+    expect(clear()).toBeUndefined();
+  });
+});
 
 describe('the + Auto-Cook button on a recipe card', () => {
   it('adds and removes a learned dish without asking', async () => {

@@ -438,9 +438,9 @@ class FreeCookUnlockTest(unittest.TestCase):
         for reserve, used in cases:
             with self.subTest(reserve=reserve):
                 self.assertEqual(self.unlock(FakeFreeKitchen(STACKS), dish(reserve)).used[0], used)
-        # Disjoint ranges must not spend the 3★ stack during exploration either.
-        self.assertEqual(self.unlock(FakeFreeKitchen(STACKS), dish(Reserve(stars=(3,))), max_stars=1).outcome,
-                         "skipped")
+        # Its own range replaces the task's star limit; without one the task's applies.
+        self.assertEqual(self.unlock(FakeFreeKitchen(STACKS), dish(Reserve(stars=(3,))), max_stars=1).used[0],
+                         Stack(0, 3, "香菇"))
         self.assertEqual(self.unlock(FakeFreeKitchen(STACKS), dish(Reserve((0, 0, 0, 1))), max_stars=1).used[0],
                          Stack(0, 1, "香菇"))
         result = self.unlock(FakeFreeKitchen(STACKS), dish(Reserve((0, 6, 0, 5))))

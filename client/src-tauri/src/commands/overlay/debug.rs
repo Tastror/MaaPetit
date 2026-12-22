@@ -755,6 +755,8 @@ fn ensure_tracker_running(app: &AppHandle) {
                         let options = lock_state().options.clone();
                         if options.enabled && options.visible && options.island {
                             super::island::diagnostics::tick(&mut host, &options, &app_handle);
+                        } else {
+                            host.hide();
                         }
                     }
                     std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));

@@ -68,7 +68,8 @@ fn select(
 /// Integrity metadata must originate at GitHub, even if a download uses a mirror.
 pub async fn check(state: &AppConfigState) -> Result<Option<Offer>, String> {
     let project = state.project().ok_or("Project unavailable")?;
-    let current = project.version
+    let current = project
+        .version
         .ok_or("Missing version")?
         .trim_start_matches('v');
     let current = Version::parse(current).map_err(|_| "Invalid project version")?;
@@ -78,7 +79,7 @@ pub async fn check(state: &AppConfigState) -> Result<Option<Offer>, String> {
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("MaaPetit");
-    if let Some(proxy) = settings["proxy"]["url"].as_str().filter(|s| !s.is_empty()) {
+    if let Some(proxy) = state.update_proxy()? {
         client = client.proxy(reqwest::Proxy::all(proxy).map_err(|_| "Invalid proxy")?);
     }
     let url = format!(
@@ -127,9 +128,7 @@ pub async fn install(state: &AppConfigState, version: &str) -> Result<(), String
         .to_ascii_lowercase();
     let stage = tempfile::tempdir().map_err(|e| e.to_string())?;
     let destination = stage.path().join(&package.name);
-    let proxy = state.snapshot().value["settings"]["proxy"]["url"]
-        .as_str()
-        .map(str::to_owned);
+    let proxy = state.update_proxy()?;
     let result = crate::download_file(
         |_| {},
         package.browser_download_url,
@@ -196,5 +195,34 @@ mod tests {
             .package
             .is_none());
         assert!(select(releases(&sha), &Version::new(2, 0, 1), true, true).is_none());
+    }
+
+    #[tokio::test]
+    async fn locked_proxy_blocks_portable_check_without_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("interface.json"),
+            r#"{"name":"MaaPetit","version":"v0.3.0"}"#,
+        )
+        .unwrap();
+        let config_dir = root.join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(
+            config_dir.join("mxu-MaaPetit.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "version": "1.0",
+                "settings": { "proxy": { "url": "enc:v2:damaged" } },
+                "instances": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let state = AppConfigState::acquire(root, root).unwrap();
+        let error = match check(&state).await {
+            Err(error) => error,
+            Ok(_) => panic!("expected locked proxy to fail portable update check"),
+        };
+        assert!(error.contains("无法验证"), "{error}");
     }
 }

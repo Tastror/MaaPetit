@@ -220,6 +220,27 @@ _Progress = StaticStallDetector
 select_target = select_priority_target
 
 
+_TARGET_KIND_KEY: dict[int, str] = {
+    0: "shrimp",
+    1: "crab",
+    2: "hermit_crab",
+    3: "urchin",
+    4: "shell",
+    5: "langoustine",
+    6: "langoustine",
+    7: "clawed_lobster",
+    8: "clawed_lobster",
+    9: "clawed_lobster",
+    10: "spiny_lobster",
+}
+
+
+def _target_kind_key(target: BeachDetection | None) -> str:
+    if target is None:
+        return ""
+    return _TARGET_KIND_KEY.get(target.class_id, "")
+
+
 def _target_info(target: BeachDetection | None) -> str:
     if target is None:
         return "未锁定"
@@ -701,6 +722,9 @@ class _BeachRun:
                     meta={
                         "target_mode": options.target_mode,
                         "patrol_direction": options.patrol_direction,
+                        "max_catches": options.max_catches,
+                        "confidence_percent": round(100 * options.confidence),
+                        "rechase_confidence_percent": round(100 * options.rechase_confidence),
                     },
                 )
                 if options.record_harvest
@@ -733,6 +757,50 @@ class _BeachRun:
             return 360 + 60 * self.rt.capture_vertical_scale
         offset = _LEVEL_FEET_Y - 360 - self.chase_dy * 0.06 / self._pitch_scale
         return 360 + offset * self.rt.capture_vertical_scale
+
+    def _sync_harvest_meta(self) -> None:
+        tracker = self._harvest_stats
+        meta = getattr(tracker, "meta", None)
+        if not isinstance(meta, dict):
+            return
+        meta["attempts"] = self.attempts
+        meta["unconfirmed"] = self.unconfirmed
+        meta["max_catches"] = self.options.max_catches
+        if self.patrol_dir in ("ccw", "cw"):
+            meta["patrol_direction"] = self.patrol_dir
+
+    def _emit_hud(
+        self,
+        phase: str,
+        phase_label: str,
+        detail: str = "",
+        *,
+        patrol: dict[str, object] | None = None,
+        target: dict[str, object] | None = None,
+        clamp: dict[str, object] | None = None,
+        elapsed_s: float | None = None,
+        timeout_s: float | None = None,
+        clear_timer: bool = False,
+        force: bool = False,
+    ) -> None:
+        if not debug_hud.is_active():
+            return
+        debug_hud.update_beachcombing(
+            phase=phase,
+            phase_label=phase_label,
+            detail=detail,
+            catches=self.catches,
+            max_catches=self.options.max_catches,
+            attempts=self.attempts,
+            unconfirmed=self.unconfirmed,
+            patrol=patrol,
+            target=target,
+            clamp=clamp,
+            elapsed_s=elapsed_s,
+            timeout_s=timeout_s,
+            clear_timer=clear_timer,
+            force=force,
+        )
 
     def _guard(self) -> None:
         if self.rt.stopped:
@@ -909,6 +977,7 @@ class _BeachRun:
                 self._harvest_account_checked = True
                 self._next_harvest_update = task_time.monotonic() + 2.0
             else:
+                self._sync_harvest_meta()
                 tracker.flush()
                 self._next_harvest_update = task_time.monotonic() + 20.0
         return frame
@@ -945,6 +1014,7 @@ class _BeachRun:
         if not low_toast and self.food.ready and self.food.inspect(frame).low_stamina_toast:
             low_toast = True
         if low_toast:
+            self._emit_hud("eating", "补充体力", "检测到力气不足，准备进食", clear_timer=True, force=True)
             out = try_fallback_eat(
                 self.rt,
                 self.food,
@@ -1597,6 +1667,15 @@ class _BeachRun:
             self.taps += 1
         # Persist the input before confirmation, even if focus is lost immediately.
         self._save_summary("running")
+        self._emit_hud(
+            "clamping",
+            "出钳捕获",
+            f"第 {self.attempts} 次出钳（{'松键' if held else '点按'}）",
+            clamp={"held": held, "attempt_no": self.attempts},
+            target={"kind": _target_kind_key(target), "claw_warning": False} if target is not None else None,
+            clear_timer=True,
+            force=True,
+        )
         self.rt.log(
             f"赶海第 {self.attempts} 次出钳，{'松键' if held else '点按'}，最后识别 {_target_info(target)}。",
             detail=True,
@@ -1912,6 +1991,21 @@ class _BeachRun:
                 state.pose_since = task_time.monotonic()
                 if decision.log_message:
                     self._trace(decision.log_message)
+            self._emit_hud(
+                "claw_warning",
+                "龙虾举钳预警",
+                f"等待放钳（持续 {max(0.0, task_time.monotonic() - state.pose_since):.1f}s）",
+                target={
+                    "kind": _target_kind_key(current),
+                    "x": round(current.center[0]),
+                    "y": round(current.center[1]),
+                    "dist_px": round(plan.raw_dist),
+                    "claw_warning": True,
+                    "move_mode": "wait_pose",
+                },
+                elapsed_s=max(0.0, task_time.monotonic() - state.pose_since),
+                timeout_s=8.0,
+            )
             if not state.misses and course.sweep_dx:
                 correction = -course.sweep_dx
                 self._camera(correction)
@@ -1970,6 +2064,21 @@ class _BeachRun:
             elif state.misses >= (1 if strategy.cautious else 2):
                 self._walk()
             elif state.misses == 0:
+                self._emit_hud(
+                    "chasing",
+                    "追捕赶海目标",
+                    f"跟踪目标 ({int(current.center[0])},{int(current.center[1])}) 距 {int(plan.raw_dist)}px",
+                    target={
+                        "kind": _target_kind_key(current),
+                        "x": round(current.center[0]),
+                        "y": round(current.center[1]),
+                        "dist_px": round(plan.raw_dist),
+                        "claw_warning": False,
+                        "move_mode": decision.move_mode,
+                        "cautious": strategy.cautious,
+                    },
+                    clear_timer=True,
+                )
                 if not self._advance_visible(frame, state, plan, was_waiting=was_waiting):
                     return "abort"
         if step_species:
@@ -2438,6 +2547,20 @@ class _BeachRun:
         self._last_approach_target = target
         self.acquired += 1
         self.next_trace = 0.0
+        self._emit_hud(
+            "target_spotted",
+            "发现赶海目标",
+            f"锁定目标 ({int(target.center[0])},{int(target.center[1])})",
+            target={
+                "kind": _target_kind_key(target),
+                "x": round(target.center[0]),
+                "y": round(target.center[1]),
+                "claw_warning": lobster_warning(target) is not None,
+                "cautious": entry_strategy.cautious,
+            },
+            clear_timer=True,
+            force=True,
+        )
         self.rt.log(f"赶海追捕 #{self.acquired}，{_target_info(target)}，策略 {entry_strategy.name}。", detail=True)
         try:
             # A visible target or a confirmed lobster can stay alert indefinitely.
@@ -2700,14 +2823,17 @@ class _BeachRun:
         if self._harvest_stats is not None:
             if self._harvest_stats.account_key == "default":
                 self._harvest_stats.try_detect_account(self.rt, frame=frame)
+            self._sync_harvest_meta()
             self._harvest_stats.record_catch(name, is_radiant=radiant, is_new=new)
-        if debug_hud.is_active():
-            debug_hud.set_stage(
-                "caught", "确认赶海收获", f"已捕获「{name}」({self.catches}/{self.options.max_catches})",
-                mode="beachcombing",
-                extra={"catches": self.catches, "max_catches": self.options.max_catches, "last_species": name},
-                force=True,
-            )
+        self._emit_hud(
+            "caught",
+            "确认赶海收获",
+            f"已捕获「{name}」({self.catches}/{self.options.max_catches})",
+            clamp={"last_species": name, "radiant": radiant, "is_new": new},
+            target={"claw_warning": False},
+            clear_timer=True,
+            force=True,
+        )
         self.rt.log(
             f"第 {pending.number} 次出钳，赶海收获「{name}」({self.catches}/{self.options.max_catches})。"
             f"{'捕获展示' if dialogue else '收获提示'}延迟 {now - pending.issued:.2f} 秒。"
@@ -3167,6 +3293,13 @@ class _BeachRun:
     def _survey_shoal(self, side: str, hint: BeachDetection | None) -> bool:
         """Stop, look straight ahead and scan gradually toward the flats."""
         self._walk()
+        self._emit_hud(
+            "sweeping",
+            "浅滩环顾复查",
+            "扫描周围浅滩与沙滩目标",
+            patrol={"ocean_side": side, "patrol_dir": self.patrol_dir or ""},
+            clear_timer=True,
+        )
         try:
             angle = survey_yaw(side, hint)
             dx = round(angle * _SURVEY_PX_PER_DEG)
@@ -3279,6 +3412,13 @@ class _BeachRun:
         self, tracker: CoastalAdaptiveTracker, side: str | None,
     ) -> bool | Literal["sand"] | _RouteSight:
         """Search once at eye level, stopping as soon as two fresh views agree."""
+        self._emit_hud(
+            "lost_coast",
+            "重寻海岸线",
+            "环顾定位海面与海岸边界",
+            patrol={"ocean_side": self.side or "", "patrol_dir": self.patrol_dir or "", "recovery": "find_coast"},
+            clear_timer=True,
+        )
         self._contour_view(0, down=False)
         # Vary the viewing distance on retries. The normal 1300px downward
         # stroke still reaches the hard limit after the extra 180px of lift.
@@ -3708,6 +3848,14 @@ class _BeachRun:
             pivots = 0
             if self._held("forward") and progress.stalled(frame, ocean, side, now, water_mask_full=water):
                 progress.unstick_attempts += 1
+                self._emit_hud(
+                    "unstuck",
+                    "卡路绕障脱困",
+                    f"沿岸巡线受阻，尝试脱困 ({progress.unstick_attempts}/3)",
+                    patrol={"ocean_side": side or "", "patrol_dir": self.patrol_dir or "", "recovery": "reef_bypass" if reef_ahead else "backstep", "stall_streak": progress.unstick_attempts},
+                    clear_timer=True,
+                    force=True,
+                )
                 if progress.unstick_attempts > 3:
                     raise _RouteLost("沿岸巡线持续受阻，已停步。")
                 self._walk()
@@ -3739,6 +3887,21 @@ class _BeachRun:
             self._walk("forward")
             self._sync_sprint(frame, mode="detour" if has_pier else "cruise")
             self._record_path_step(now, phase="detour" if has_pier else "patrol")
+            self._emit_hud(
+                "patrolling",
+                "海岸巡逻赶海中",
+                "",
+                patrol={
+                    "ocean_side": side or "",
+                    "patrol_dir": self.patrol_dir or "",
+                    "sprinting": self._move_mode == "cruise",
+                    "ocean_ratio": ocean_ratio,
+                    "pier_bypass": has_pier,
+                    "recovery": None,
+                },
+                target={"claw_warning": False},
+                clear_timer=True,
+            )
             if dx:
                 self._camera(dx, in_patrol=True)
             if not has_pier:
@@ -4186,6 +4349,7 @@ class _BeachRun:
         frame = self._frame()
         if is_map_overlay_frame(frame):
             raise _Abort("地图遮挡游戏画面，已停止赶海。")
+        self._emit_hud("equip_tongs", "检查赶海钳", "确认赶海钳已装备", clear_timer=True, force=True)
         return ensure_tongs_equipped(self.rt, self.adapter, self.hud, self.tongs_equip, frame=frame)
 
     def _trace(self, text: str) -> None:
@@ -4263,15 +4427,14 @@ class _BeachRun:
             if not self.options.patrol_only and not self.tongs.ready:
                 stop_reason = "缺少黄色赶海钳提示模板"
                 return False
-            if debug_hud.is_active():
-                debug_hud.set_stage(
-                    "patrolling",
-                    "海岸巡逻赶海中",
-                    f"目标 {self.options.max_catches} 次，策略 {self.options.target_mode}",
-                    mode="beachcombing",
-                    extra={"catches": 0, "max_catches": self.options.max_catches},
-                    force=True,
-                )
+            self._emit_hud(
+                "patrolling",
+                "海岸巡逻赶海中",
+                f"目标 {self.options.max_catches} 只，方向 {self.options.patrol_direction}",
+                patrol={"patrol_dir": self.options.patrol_direction},
+                clear_timer=True,
+                force=True,
+            )
             while self.catches < self.options.max_catches:
                 self.generation = self.adapter.generation
                 try:
@@ -4307,6 +4470,7 @@ class _BeachRun:
             try:
                 self.adapter.release()
                 if self._harvest_stats is not None:
+                    self._sync_harvest_meta()
                     self._harvest_stats.finish(status=stop_status, stop_reason=stop_reason)
             except Exception as exc:
                 stop_status = "interrupted"

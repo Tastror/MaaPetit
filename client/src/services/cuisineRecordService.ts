@@ -2,7 +2,8 @@
  * 按账号的料理记录（烹饪等级、每道菜的状态、库存、图鉴收集的菜）。
  *
  * 存储在应用数据目录 `config/cuisine/CN/<uid>.json`，还没有识别到游戏账号时用
- * `config/cuisine/default.json`。桌面端和局域网 Web 读写同一份文件，以后智能体扫描也写这里。
+ * `config/cuisine/default.json`。库存单独存在同一账号的背包文件 `config/backpack/` 里，读的时候合在一起。
+ * 桌面端、局域网 Web 和智能体扫描读写同一份文件。
  */
 import { command, query } from './hostClient';
 
@@ -44,6 +45,8 @@ export interface CuisineInventory {
   unresolved?: UnresolvedStack[];
   /** partial：这次扫描没覆盖整个列表；没有这个字段表示覆盖完整（旧记录都是这样） */
   coverage?: 'full' | 'partial';
+  /** 选料只读过部分星级时，记录每种食材尚未盘点的星级。 */
+  unread_levels?: Record<string, number[]>;
   /** 覆盖不完整时，这次没看到的星级沿用的旧数量，形状同 items */
   carried?: Record<string, number[]>;
   /** carried 里最早的数量是什么时候读到的 */

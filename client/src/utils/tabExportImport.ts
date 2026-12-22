@@ -15,6 +15,7 @@ import { generateId, initializeAllOptionValues, sanitizeOptionValues } from '@/s
 import { loggers } from '@/utils/logger';
 import { isTauri } from '@/utils/paths';
 import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
+import { migrateAutoCookTask } from '@/utils/autoCookMigration';
 import { normalizeLegacyTaskName } from '@/utils/startGameTask';
 import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
 import { toast } from 'sonner';
@@ -153,7 +154,7 @@ function decodeOptionValue(w: WireOptionValue): OptionValue {
 }
 
 function decodeTask(w: WireTask): SavedTask {
-  return {
+  return migrateAutoCookTask({
     id: w.i,
     taskName: normalizeLegacyTaskName(w.tn),
     customName: w.cn,
@@ -162,7 +163,7 @@ function decodeTask(w: WireTask): SavedTask {
     optionValues: Object.fromEntries(
       Object.entries(w.ov).map(([k, v]) => [k, decodeOptionValue(v)]),
     ),
-  };
+  });
 }
 
 function decodeAction(w: WireAction): ActionConfig {

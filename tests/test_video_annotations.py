@@ -300,7 +300,7 @@ def test_score_privacy_and_parity_between_window_and_video(channel, tmp_path, mo
 
 
 def test_shop_fixture_draws_every_slot_with_its_own_score(channel, monkeypatch):
-    from .test_glen_sell_vision import FIXTURE_UNDONATED, gv, read_image
+    from .test_glenn_sell_vision import FIXTURE_UNDONATED, gv, read_image
 
     source = read_image(FIXTURE_UNDONATED)
     frame = task_video.cv2.resize(source, (1280, 720))

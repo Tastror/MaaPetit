@@ -1,24 +1,18 @@
 /**
- * 《星布谷地》（Petit Planet）料理食谱数据、力气性价比与手头食材反查引擎。
+ * 《星布谷地》（Petit Planet）料理食谱数据、筛选和各语言的名称。
  *
  * 收录全量 165 道料理（简单菜 / 招牌菜 / 宴客菜 / 自由烹饪 / 秘制菜 / 奇迹盛宴 / 神秘料理），涵盖：
  * - 厨具分类：煮锅、烤箱、榨汁机及随原菜/特殊触发
- * - 恢复力气、按各槽位合规候选最低价之和计算的菜品材料价及力气/碎钱性价比
+ * - 恢复力气
  * - 劳作与探索增益 Buff：钓鱼之力、轻盈潜行、大力敲伐、大力播洒、快速翻土、快乐传递及神秘的味道
- * - 手头食材反查（支持父类隐含匹配与普通/特优/顶级品质模式）
+ * - 食材标签和它们隐含的父类（如海鱼 -> 鱼类 + 荤菜）
  */
 
 import { uiLanguage } from '@/i18n';
 import recipeData from '@resource-data/cuisine_recipes.json';
 import { isVietnameseLanguage, localizedPackName, matchesHandbookQuery, vietnameseName } from './handbook';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale, type CookingLocaleTables } from './cuisineRecipesLocales';
-import {
-  JUICER_BANNED_TAGS,
-  calculateRecipeMaterialCost,
-  type RecipeSlotSelections,
-  type SlotPriceDetail,
-  type SlotSelections,
-} from './materialPrices';
+import { JUICER_BANNED_TAGS } from './materialPrices';
 import {
   EN_APPLIANCE_LABELS,
   EN_BUFF_FAMILIES,
@@ -26,9 +20,7 @@ import {
   EN_CATEGORY_LABELS,
   EN_DETAIL_NOTES,
   EN_NOTES,
-  EN_PANTRY_GROUPS,
   EN_PANTRY_OPTION_LABELS,
-  EN_PANTRY_PRESETS,
   EN_QUALITY_LABELS,
   EN_RECIPE_NAMES,
   EN_SLOT_LABELS,
@@ -41,9 +33,7 @@ import {
   VI_CATEGORY_LABELS,
   VI_DETAIL_NOTES,
   VI_NOTES,
-  VI_PANTRY_GROUPS,
   VI_PANTRY_OPTION_LABELS,
-  VI_PANTRY_PRESETS,
   VI_QUALITY_LABELS,
   VI_SLOT_LABELS,
   VI_TAG_LABELS,
@@ -129,9 +119,7 @@ export type IngredientId =
 
 export type PantryGroupId = 'fish' | 'seafood' | 'grain_dairy' | 'vegetable' | 'fruit_flower';
 
-export type PantryQualityMode = 'ignore' | 'normal_only' | 'up_to_purple';
-
-export type RecipeSortMode = 'default' | 'stamina_desc' | 'efficiency_desc' | 'price_desc';
+export type RecipeSortMode = 'default' | 'stamina_desc';
 
 export interface IngredientSlot {
   /** 该槽位接受的任意一种食材或类别 ID */
@@ -171,14 +159,6 @@ export interface PantryOption {
   implies: IngredientId[];
 }
 
-export interface PantryPreset {
-  id: string;
-  label: string;
-  description: string;
-  ingredients: IngredientId[];
-  qualityMode: PantryQualityMode;
-}
-
 export interface RecipeFilterOptions {
   query?: string;
   appliance?: CookingApplianceId | 'all';
@@ -187,16 +167,6 @@ export interface RecipeFilterOptions {
   quality?: DishQuality | 'all';
   zeroRareOnly?: boolean;
   sortBy?: RecipeSortMode;
-  /** 用户自定义槽位选择（影响材料价与性价比排序） */
-  slotSelections?: RecipeSlotSelections;
-}
-
-export interface PantryMatchResult {
-  craftable: CuisineRecipe[];
-  almostReady: Array<{
-    recipe: CuisineRecipe;
-    missingSlots: IngredientSlot[];
-  }>;
 }
 
 /** 旧版本曾使用的菜名 ID 到公测正式名称的迁移映射，防止已有本地收集记录丢失 */
@@ -248,14 +218,6 @@ export const BUFF_FAMILIES: ReadonlyArray<{
   { id: 'happy', label: '快乐传递', summary: '赠送有趣的食物给他人可恢复力气并共享部分效果' },
   { id: 'mystery', label: '神秘的味道', summary: '神秘料理附带的趣味负面状态（持续 180 秒，上厕所可缓解）' },
   { id: 'none', label: '纯回体', summary: '专注回复力气，常用于日常挂机自动吃食物' },
-];
-
-export const PANTRY_GROUPS: ReadonlyArray<{ id: PantryGroupId; label: string }> = [
-  { id: 'fish', label: '鱼类（钓鱼）' },
-  { id: 'seafood', label: '海鲜（赶海）' },
-  { id: 'grain_dairy', label: '谷物与蛋奶肉' },
-  { id: 'vegetable', label: '蔬菜与菌菇' },
-  { id: 'fruit_flower', label: '水果与鲜花' },
 ];
 
 export const PANTRY_OPTIONS: ReadonlyArray<PantryOption> = [
@@ -311,37 +273,6 @@ export const PANTRY_OPTIONS: ReadonlyArray<PantryOption> = [
   { id: 'blueberry', label: '蓝莓', group: 'fruit_flower', implies: ['blue_fruit', 'any_fruit', 'veg_dish'] },
   { id: 'passion_fruit', label: '百香果', group: 'fruit_flower', implies: ['any_fruit', 'veg_dish'] },
   { id: 'flower', label: '鲜花', group: 'fruit_flower', isCategory: true, implies: ['veg_dish'] },
-];
-
-export const QUICK_PANTRY_PRESETS: ReadonlyArray<PantryPreset> = [
-  {
-    id: 'fishing_loop',
-    label: '钓鱼巡逻自给',
-    description: '仅用普通鱼获即可做出的挂机补给菜（零稀有材料）',
-    ingredients: ['any_fish', 'freshwater_fish', 'sea_fish'],
-    qualityMode: 'normal_only',
-  },
-  {
-    id: 'beachcombing_loop',
-    label: '赶海巡逻自给',
-    description: '仅用普通海鲜/虾蟹贝即可做出的力气补给菜',
-    ingredients: ['any_seafood', 'shrimp', 'crab', 'shellfish', 'lobster', 'sea_urchin'],
-    qualityMode: 'normal_only',
-  },
-  {
-    id: 'fishing_plus_farm',
-    label: '鱼获 + 常见作物',
-    description: '钓鱼搭配小麦/水稻/番茄，解锁钓鱼之力与高性价比主食',
-    ingredients: ['any_fish', 'freshwater_fish', 'sea_fish', 'wheat', 'rice', 'tomato', 'any_veg'],
-    qualityMode: 'up_to_purple',
-  },
-  {
-    id: 'farm_basics',
-    label: '农田基础作物',
-    description: '仅普通谷物、常见蔬果与蘑菇可做的日常料理',
-    ingredients: ['wheat', 'rice', 'tomato', 'carrot', 'potato', 'cucumber', 'any_veg', 'any_fruit', 'mushroom'],
-    qualityMode: 'normal_only',
-  },
 ];
 
 const PANTRY_OPTION_MAP: ReadonlyMap<IngredientId, PantryOption> = new Map(
@@ -422,32 +353,11 @@ export function getBuffFamilySummary(family: BuffFamilyId): string {
   return BUFF_FAMILIES.find((b) => b.id === family)?.summary ?? '';
 }
 
-export function getPantryGroupLabel(group: PantryGroupId): string {
-  const extra = extraCooking();
-  if (extra) return extra.pantryGroups[group] ?? group;
-  if (!isZhLocale()) return viLabel(VI_PANTRY_GROUPS, group) ?? EN_PANTRY_GROUPS[group] ?? group;
-  return PANTRY_GROUPS.find((g) => g.id === group)?.label ?? group;
-}
-
 export function getPantryOptionLabel(option: PantryOption): string {
   const extra = extraCooking();
   if (extra) return localizedGameName(option.label) ?? extra.pantryOptions[option.id] ?? option.label;
   if (!isZhLocale()) return localizedGameName(option.label) ?? viLabel(VI_PANTRY_OPTION_LABELS, option.id) ?? EN_PANTRY_OPTION_LABELS[option.id] ?? option.label;
   return option.label;
-}
-
-export function getPantryPresetLabel(preset: PantryPreset): string {
-  const extra = extraCooking();
-  if (extra) return extra.pantryPresets[preset.id]?.label ?? preset.label;
-  if (!isZhLocale()) return (viLabel(VI_PANTRY_PRESETS, preset.id) ?? EN_PANTRY_PRESETS[preset.id])?.label ?? preset.label;
-  return preset.label;
-}
-
-export function getPantryPresetDescription(preset: PantryPreset): string {
-  const extra = extraCooking();
-  if (extra) return extra.pantryPresets[preset.id]?.description ?? preset.description;
-  if (!isZhLocale()) return (viLabel(VI_PANTRY_PRESETS, preset.id) ?? EN_PANTRY_PRESETS[preset.id])?.description ?? preset.description;
-  return preset.description;
 }
 
 export function getRecipeName(recipe: CuisineRecipe): string {
@@ -501,84 +411,6 @@ export function isZeroRareRecipe(recipe: CuisineRecipe): boolean {
   return recipe.ingredients.every((slot) => slot.quality === 'normal');
 }
 
-/** 菜谱所需的最高食材品质 */
-export function getMaxIngredientQuality(recipe: CuisineRecipe): IngredientQuality {
-  if (recipe.ingredients.some((s) => s.quality === 'gold')) return 'gold';
-  if (recipe.ingredients.some((s) => s.quality === 'purple')) return 'purple';
-  return 'normal';
-}
-
-export type { SlotPriceDetail, SlotSelections, RecipeSlotSelections } from './materialPrices';
-
-const RECIPE_COST_CACHE_LIMIT = 512;
-const recipeCostCache = new Map<string, ReturnType<typeof calculateRecipeMaterialCost>>();
-
-/** 规范化选择键：槽位下标升序，避免对象键顺序不同产生重复缓存项 */
-function selectionCacheKey(selections?: SlotSelections): string {
-  if (!selections) return '';
-  return Object.keys(selections)
-    .sort((a, b) => Number(a) - Number(b))
-    .map((slotIndex) => `${slotIndex}:${selections[slotIndex]}`)
-    .join(',');
-}
-
-function getRecipeMaterialCostResult(recipe: CuisineRecipe, selections?: SlotSelections) {
-  const cacheKey = `${recipe.id}|${recipe.appliance}|${selectionCacheKey(selections)}`;
-  let cached = recipeCostCache.get(cacheKey);
-  if (!cached) {
-    cached = calculateRecipeMaterialCost(recipe.ingredients, selections, recipe.appliance);
-    // 简单的 FIFO 上限：正常使用组合数远小于该值，防止极端交互下无限增长
-    if (recipeCostCache.size >= RECIPE_COST_CACHE_LIMIT) {
-      const oldestKey = recipeCostCache.keys().next().value;
-      if (oldestKey !== undefined) recipeCostCache.delete(oldestKey);
-    }
-    recipeCostCache.set(cacheKey, cached);
-  }
-  return cached;
-}
-
-/**
- * 按所有槽位最低材料价之和计算的菜品材料价（碎钱）。
- * selections 为用户自定义槽位选择（槽位下标 -> 材料 ID），被指定的槽位取该材料单价。
- * 神秘料理、奇迹盛宴等无固定配方槽位的料理返回 null。
- */
-export function getRecipeMaterialCost(
-  recipe: CuisineRecipe,
-  selections?: SlotSelections,
-): number | null {
-  return getRecipeMaterialCostResult(recipe, selections).total;
-}
-
-/** 获取各槽位的材料价明细（用于悬浮说明与校验）；被指定的槽位候选仅含指定材料 */
-export function getRecipeMaterialCostBreakdown(
-  recipe: CuisineRecipe,
-  selections?: SlotSelections,
-): readonly SlotPriceDetail[] {
-  return getRecipeMaterialCostResult(recipe, selections).slots;
-}
-
-/** 格式化材料价显示（保留最多 1 位小数，整数省略 .0） */
-export function formatMaterialCost(cost: number): string {
-  const rounded = Math.round(cost * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
-}
-
-/** 单位碎钱恢复的力气值（恢复力气 / 材料价之和，用于性价比排序） */
-export function getStaminaPerCoin(
-  recipe: CuisineRecipe,
-  selections?: SlotSelections,
-): number | null {
-  if (recipe.stamina === null) return null;
-  const cost = getRecipeMaterialCost(recipe, selections);
-  if (cost === null || cost <= 0) return null;
-  return recipe.stamina / cost;
-}
-
-/** 格式化性价比显示（保留 2 位小数） */
-export function formatStaminaPerCoin(ratio: number): string {
-  return ratio.toFixed(2);
-}
-
 /** 判断某食材标签是否允许放入指定厨具（榨汁机不收鱼类、肉和贝类以外的海鲜；「任意海鲜」不保证是贝类，也不算） */
 export function isIngredientAllowedForAppliance(
   id: IngredientId,
@@ -611,32 +443,9 @@ export function expandPantrySelection(
   return expanded;
 }
 
-function sortRecipes(
-  list: CuisineRecipe[],
-  sortBy: RecipeSortMode,
-  slotSelections?: RecipeSlotSelections,
-): CuisineRecipe[] {
-  if (sortBy === 'default') return list;
-  return [...list].sort((a, b) => {
-    const selA = slotSelections?.[a.id];
-    const selB = slotSelections?.[b.id];
-    if (sortBy === 'price_desc') {
-      const pa = getRecipeMaterialCost(a, selA) ?? Number.NEGATIVE_INFINITY;
-      const pb = getRecipeMaterialCost(b, selB) ?? Number.NEGATIVE_INFINITY;
-      if (pa !== pb && Math.abs(pb - pa) > 1e-9) return pb - pa;
-      return (b.stamina ?? -1) - (a.stamina ?? -1);
-    }
-    if (sortBy === 'stamina_desc') {
-      const sa = a.stamina ?? -1;
-      const sb = b.stamina ?? -1;
-      if (sb !== sa) return sb - sa;
-      return a.ingredients.length - b.ingredients.length;
-    }
-    const ea = getStaminaPerCoin(a, selA) ?? Number.NEGATIVE_INFINITY;
-    const eb = getStaminaPerCoin(b, selB) ?? Number.NEGATIVE_INFINITY;
-    if (ea !== eb && Math.abs(eb - ea) > 1e-9) return eb - ea;
-    return (b.stamina ?? -1) - (a.stamina ?? -1);
-  });
+/** 力气从高到低，相同时食材少的在前 */
+function byStamina(a: CuisineRecipe, b: CuisineRecipe): number {
+  return (b.stamina ?? -1) - (a.stamina ?? -1) || a.ingredients.length - b.ingredients.length;
 }
 
 /** 按多维条件筛选与排序食谱 */
@@ -683,68 +492,5 @@ export function filterRecipes(options: RecipeFilterOptions): CuisineRecipe[] {
     return true;
   });
 
-  return sortRecipes(filtered, options.sortBy ?? 'default', options.slotSelections);
-}
-
-function matchesQualityMode(recipe: CuisineRecipe, mode: PantryQualityMode): boolean {
-  if (mode === 'ignore') return true;
-  const maxQ = getMaxIngredientQuality(recipe);
-  if (mode === 'normal_only') return maxQ === 'normal';
-  return maxQ === 'normal' || maxQ === 'purple';
-}
-
-/** 根据手头已选食材反查立即可做与只差 1 种食材的菜谱 */
-export function findCraftableRecipes(
-  selected: Iterable<IngredientId>,
-  qualityMode: PantryQualityMode = 'ignore',
-  sortBy: RecipeSortMode = 'stamina_desc',
-  appliance: CookingApplianceId | 'all' = 'all',
-  slotSelections?: RecipeSlotSelections,
-): PantryMatchResult {
-  const selectedList = [...selected];
-  const expandedDefault = expandPantrySelection(selectedList);
-  if (expandedDefault.size === 0) {
-    return { craftable: [], almostReady: [] };
-  }
-  const expandedJuicer = expandPantrySelection(selectedList, 'juicer');
-
-  const craftable: CuisineRecipe[] = [];
-  const almostReady: Array<{ recipe: CuisineRecipe; missingSlots: IngredientSlot[] }> = [];
-
-  for (const recipe of CUISINE_RECIPES) {
-    if (appliance !== 'all' && recipe.appliance !== appliance) continue;
-    if (!matchesQualityMode(recipe, qualityMode)) continue;
-    if (recipe.ingredients.length === 0) continue;
-
-    const expanded = recipe.appliance === 'juicer' ? expandedJuicer : expandedDefault;
-    if (expanded.size === 0) continue;
-
-    const missingSlots: IngredientSlot[] = [];
-    for (const slot of recipe.ingredients) {
-      const satisfied = slot.accepts.some((id) => expanded.has(id));
-      if (!satisfied) {
-        missingSlots.push(slot);
-      }
-    }
-
-    if (missingSlots.length === 0) {
-      craftable.push(recipe);
-    } else if (missingSlots.length === 1) {
-      almostReady.push({ recipe, missingSlots });
-    }
-  }
-
-  const sortedCraftable = sortRecipes(craftable, sortBy, slotSelections);
-  const sortedAlmost = [...almostReady].sort((a, b) => {
-    const sa = a.recipe.stamina ?? -1;
-    const sb = b.recipe.stamina ?? -1;
-    if (sb !== sa) return sb - sa;
-    return a.recipe.ingredients.length - b.recipe.ingredients.length;
-  });
-
-  return { craftable: sortedCraftable, almostReady: sortedAlmost };
-}
-
-export function getAllRecipeIds(): string[] {
-  return CUISINE_RECIPES.map((r) => r.id);
+  return options.sortBy === 'stamina_desc' ? filtered.sort(byStamina) : filtered;
 }

@@ -18,10 +18,14 @@ export function dialogOrigin() {
 function handleActivation(event: MouseEvent) {
   const el = event.target instanceof Element ? event.target.closest<HTMLElement>(actionable) : null;
   if (!(el instanceof HTMLElement) || el.matches(':disabled,[aria-disabled=true]') ||
-      el.closest('[data-mp-entering]') || !motionAllowed()) return;
+    el.closest('[data-mp-entering]') || !motionAllowed()) return;
   activation = el;
   window.setTimeout(() => { if (activation === el) activation = null; }, 0);
-  if (!el.matches('button') || el.matches('[role=switch],[role=checkbox],[data-selection-key]')) return;
+  // `data-mp-no-press` opts a control out of the ripple and scale feedback: it either drives
+  // its own motion (e.g. the sidebar collapse toggle rides a 240ms width transition) or the
+  // ripple's fixed-positioned snapshot would be left behind once the trigger moves.
+  if (!el.matches('button') || el.closest('[data-mp-no-press]') ||
+    el.matches('[role=switch],[role=checkbox],[data-selection-key]')) return;
   const rect = el.getBoundingClientRect();
   if (!rect.width || !rect.height || rect.height > 80 || el.closest('[data-tauri-drag-region]')) return;
 

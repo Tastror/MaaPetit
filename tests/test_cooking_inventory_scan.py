@@ -13,10 +13,12 @@ import cv2
 import numpy as np
 
 from maapetit.agent import cuisine_record
+from maapetit.agent.backpack_record import INGREDIENTS, backpack_path, read_backpack, write_section
 from maapetit.agent.cuisine_record import (
     Collected,
     CuisineRecordError,
     MaterialIndex,
+    apply_recipe_scan,
     carried_counts,
     clean_unresolved,
     default_account_key,
@@ -272,6 +274,66 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(saved["inventory"]["items"], {"41002": [1, 2, 3]})
         self.assertEqual(saved["inventory"]["source"], "scan")
         self.assertTrue((self.root / "config/cuisine/store.lock").exists())
+        # The sample holds its ingredients itself, as before the backpack: they moved out of it.
+        self.assertNotIn("inventory", json.loads(path.read_text(encoding="utf-8")))
+
+    def old_record(self, key="CN:123456789"):
+        """A record written before the backpack, with its ingredients in the own file."""
+        path = record_path(key, self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        inventory = {"items": {"41002": [1, 0, 2]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+                     "unresolved": [{"rank": 1, "stars": 0, "count": None}]}
+        path.write_text(json.dumps({"schema_version": 1, "cooking_level": 4, "recipes": {}, "inventory": inventory,
+                                    "collected": None, "updated_at": "2026-12-01T08:00:00Z"}), encoding="utf-8")
+        return path, inventory
+
+    def test_old_ingredients_move_to_the_backpack_with_the_first_write(self):
+        key = "CN:123456789"
+        path, inventory = self.old_record()
+        self.assertEqual(read_record(key, self.root)["inventory"], inventory)  # read where they are
+        self.assertFalse(backpack_path(self.root, key).exists())
+        apply_recipe_scan(key, {"菌菇汤": 2}, [], None, root=self.root)  # a write that is not about them
+        self.assertEqual(read_backpack(self.root, key)["sections"][INGREDIENTS], inventory)
+        self.assertNotIn("inventory", json.loads(path.read_text(encoding="utf-8")))
+        record = read_record(key, self.root)
+        self.assertEqual(record["inventory"], inventory)
+        self.assertEqual(record["cooking_level"], 4)
+
+    def test_the_backpack_wins_over_ingredients_left_in_the_old_place(self):
+        # A move cut short after its first half: the backpack is written, the own file not yet.
+        key = "CN:123456789"
+        path, _ = self.old_record()
+        write_section(self.root, key, INGREDIENTS, {"items": {"41002": [9]}, "source": "scan", "updated_at": None}, "2026-12-02T00:00:00Z")
+        record = read_record(key, self.root)
+        self.assertEqual(record["inventory"]["items"], {"41002": [9]})
+        self.assertEqual(record["updated_at"], "2026-12-02T00:00:00Z")
+        apply_recipe_scan(key, {"菌菇汤": 2}, [], None, root=self.root)
+        self.assertEqual(read_record(key, self.root)["inventory"]["items"], {"41002": [9]})
+        self.assertNotIn("inventory", json.loads(path.read_text(encoding="utf-8")))
+
+    def test_only_the_file_that_changes_is_written(self):
+        key = "CN:123456789"
+        replace_inventory(key, {"41002": [1]}, root=self.root)
+        self.assertFalse(record_path(key, self.root).exists())
+        write_section(self.root, key, "furniture", {"items": {"1": [2]}}, "2026-12-02T00:00:00Z")
+        before = backpack_path(self.root, key).stat().st_mtime_ns
+        apply_recipe_scan(key, {"菌菇汤": 2}, [], None, root=self.root)
+        self.assertEqual(backpack_path(self.root, key).stat().st_mtime_ns, before)
+        replace_inventory(key, {"41002": [3]}, root=self.root)  # the other sections stay
+        self.assertEqual(read_backpack(self.root, key)["sections"]["furniture"], {"items": {"1": [2]}})
+
+    def test_a_backpack_in_an_unknown_format_is_refused_and_kept(self):
+        key = "CN:123456789"
+        path = backpack_path(self.root, key)
+        path.parent.mkdir(parents=True)
+        for text in ('{"schema_version": 9, "sections": {}}', '{"schema_version": 1}', "[]", "{"):
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(text=text):
+                with self.assertRaises(CuisineRecordError):
+                    read_record(key, self.root)
+                with self.assertRaises(CuisineRecordError):
+                    replace_inventory(key, {"41002": [1]}, root=self.root)
+                self.assertEqual(path.read_text(encoding="utf-8"), text)
 
     def test_unknown_files_and_bad_items_are_refused(self):
         path = record_path("default", self.root)
@@ -338,7 +400,7 @@ class RecordTest(unittest.TestCase):
                     {"rank": 0, "stars": 0, "count": None, "name": ""}):
             with self.assertRaises(CuisineRecordError, msg=str(bad)):
                 replace_inventory("CN:123456789", {}, root=self.root, unresolved=[bad])
-        self.assertFalse(record_path("CN:123456789", self.root).exists())
+        self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
     def test_an_unread_stack_that_is_not_an_object_is_refused(self):
         for bad in (123, "bad", None, ["rank", 0]):
@@ -346,7 +408,7 @@ class RecordTest(unittest.TestCase):
                 clean_unresolved([{"rank": 0, "stars": 0, "count": None}, bad])  # type: ignore[list-item]
         with self.assertRaises(CuisineRecordError):
             replace_inventory("CN:123456789", {}, root=self.root, unresolved=[123])  # type: ignore[list-item]
-        self.assertFalse(record_path("CN:123456789", self.root).exists())
+        self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
 
 class FakeMsvcrt:
@@ -395,7 +457,7 @@ class StoreLockTest(unittest.TestCase):
             self.write(fake)
         self.assertIn("10 秒", str(raised.exception))
         self.assertEqual([call[0] for call in fake.calls], [FakeMsvcrt.LK_LOCK])  # nothing to unlock
-        self.assertFalse(record_path("CN:123456789", self.root).exists())
+        self.assertFalse(backpack_path(self.root, "CN:123456789").exists())
 
     def test_collected_list_is_read_and_kept_by_inventory_writes(self):
         self.assertIsNone(read_collected("CN:123456789", self.root))
@@ -427,6 +489,8 @@ class StoreLockTest(unittest.TestCase):
         (self.root / "config/cuisine/CN").mkdir(parents=True)
         (self.root / "config/cuisine/CN/987654321.json").write_text("{}", encoding="utf-8")
         self.assertEqual(default_account_key(self.root), "CN:987654321")
+        write_section(self.root, "CN:111222333", INGREDIENTS, None, "2026-12-02T00:00:00Z")  # a backpack alone counts
+        self.assertEqual(default_account_key(self.root), "CN:111222333")
         (self.root / "config/accounts").mkdir(parents=True)
         (self.root / "config/accounts/index.json").write_text('{"active_game_account": "CN:123456789"}', encoding="utf-8")
         self.assertEqual(default_account_key(self.root), "CN:123456789")

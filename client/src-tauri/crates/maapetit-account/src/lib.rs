@@ -1,11 +1,13 @@
 //! Account journals, fishing history and redemption catalogs shared by both transports.
 mod account_rules;
 mod account_state;
+mod backpack;
 mod bot_stats;
 mod cuisine;
 mod fishing_report;
 mod fishing_stats;
 mod harvest_stats;
+mod ingredient_groups;
 mod ledger;
 mod redeem_codes;
 mod report_stats;
@@ -21,8 +23,10 @@ pub use fishing_stats::{
     get_bot_fishing_stats_readonly, get_fishing_stats_readonly, island_fishing_keys,
 };
 pub use harvest_stats::{
-    build_harvest_stats_response, clear_harvest_stats, get_harvest_stats, island_harvest_session,
+    build_harvest_stats_readonly, build_harvest_stats_response, clear_harvest_stats,
+    get_harvest_stats, island_harvest_keys, island_harvest_session,
 };
+pub use ingredient_groups::{get_ingredient_groups, update_ingredient_groups};
 pub use redeem_codes::{get_redeem_codes_state, set_redeem_code_status};
 pub use report_stats::{FishingMetric, FishingReportStats, FishingStop};
 pub use sessions::{FishingRun, track_fishing_run};

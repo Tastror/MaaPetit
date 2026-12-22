@@ -2,9 +2,12 @@ import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { randomUUID } from '@/utils/randomUUID';
 import {
+  ALBUM_SECTIONS,
   AlbumMismatchError,
   commitAlbumSync,
   CREATURE_TABS,
+  livingSectionOf,
+  loadLivingNames,
   readCreatureCounts,
   resolveAlbumItemId,
   type CreatureTab,
@@ -16,6 +19,7 @@ import {
   type AlbumSectionKey,
   type AlbumSyncPlan,
   type AlbumSuggestion,
+  type AlbumTab,
   type AlbumTabSummary,
 } from '@/utils/albumProgress';
 import { recallChoices, rememberChoices } from '@/utils/albumCorrections';
@@ -61,7 +65,7 @@ export type AlbumSyncReport = {
   sections?: AlbumSectionKey[];
   lines: string[];
   results: AlbumResults | null;
-  skipped?: Partial<Record<CreatureTab, number>>;
+  skipped?: Partial<Record<AlbumTab, number>>;
 };
 
 export interface AlbumReview {
@@ -124,6 +128,29 @@ async function readAlbumReport(session: string): Promise<AlbumSyncReport | null>
     return invoke<AlbumSyncReport | null>('read_album_sync', { session });
   }
   return apiGet<AlbumSyncReport | null>(`/album-sync?session=${encodeURIComponent(session)}`);
+}
+
+/** 读扫描的最终结果，并准备好核对名字要用的物品表 */
+async function readFinalReport(session: string): Promise<AlbumSyncReport | null> {
+  const report = await readAlbumReport(session);
+  await loadLivingNames(report?.results);
+  return report;
+}
+
+/** 从家具或服饰页打开同步前选的分类；回到别的页面再打开时恢复 */
+let sectionsBeforePreset: AlbumSectionKey[] | null = null;
+
+/** 打开同步窗口时调用：家具页、服饰页（`section`）只选自己，其他页面用平时的选择 */
+export function presetAlbumSections(section?: AlbumSectionKey): void {
+  const { sections, pendingPlan } = useAlbum.getState();
+  if (albumLocked() || pendingPlan) return;
+  if (section) {
+    sectionsBeforePreset ??= sections;
+    useAlbum.setState({ sections: [section] });
+  } else if (sectionsBeforePreset) {
+    useAlbum.setState({ sections: sectionsBeforePreset });
+    sectionsBeforePreset = null;
+  }
 }
 
 export function setAlbumOverwrite(overwrite: boolean): void {
@@ -231,7 +258,8 @@ async function applyReport(
       }
     }
     await applyAlbumPlan(plan, safeReportLines(report), report.results ?? undefined);
-    if (!overwrite) offerReview(plan.summaries);
+    // 覆盖时别的分类数量对得上才会走到这里，不用再核对；家具和服饰不核对数量，认不准的名字仍然给出候选
+    offerReview(overwrite ? plan.summaries.filter(({ tab }) => livingSectionOf(tab) !== null) : plan.summaries);
   } catch (error) {
     if (error instanceof AlbumMismatchError) {
       offerReview(error.mismatches);
@@ -431,7 +459,7 @@ export async function retryAlbum(): Promise<void> {
     } catch {
       session = null;
     }
-    const report = session ? await readAlbumReport(session) : null;
+    const report = session ? await readFinalReport(session) : null;
     if (!report?.results) throw new Error(i18n.t('album.noCache'));
     await alignDishProgress();
     const { overwrite } = useAlbum.getState();
@@ -461,10 +489,14 @@ export async function startAlbum(): Promise<void> {
   if (cancellation || albumLocked()) return;
   const { speed, sections, creatureTabs, skipUnchanged, overwrite } = useAlbum.getState();
   if (!sections.length || (sections.includes('creature') && !creatureTabs.length)) return;
-  const creatureOptions = sections.includes('creature') ? {
-    creature_tabs: creatureTabs,
-    ...(skipUnchanged && !overwrite ? { creature_counts: readCreatureCounts() } : {}),
-  } : {};
+  const tabs = ALBUM_SECTIONS.filter(({ key }) => sections.includes(key))
+    .flatMap<AlbumTab>(({ key, tabs: all }) => (key === 'creature' ? creatureTabs : all));
+  const options = {
+    tabs,
+    ...(sections.includes('creature') && skipUnchanged && !overwrite ? { known_counts: readCreatureCounts() } : {}),
+    // 覆盖家具、服饰时要连没收集的名字一起读，才知道该取消哪些勾选
+    ...(overwrite && tabs.some((tab) => livingSectionOf(tab)) ? { missing_names: true } : {}),
+  };
 
   const session = randomUUID().replace(/-/g, '');
   cancellation = new AbortController();
@@ -507,8 +539,8 @@ export async function startAlbum(): Promise<void> {
       instanceId: INSTANCE_ID,
       taskName: 'album_sync',
       label: i18n.t('album.task'),
-      entry: 'MaaPetit_AlbumSync',
-      params: { session, speed, sections, ...creatureOptions },
+      entry: 'MaaPetit_AlbumScanNext',
+      params: { session, speed, ...options },
       signal,
       allowWeb: true,
       pollIntervalMs: 750,
@@ -522,7 +554,7 @@ export async function startAlbum(): Promise<void> {
       poll: pollStatus,
       failureDetail: async () => {
         finished = true;
-        const report = await readAlbumReport(session).catch(() => null);
+        const report = await readFinalReport(session).catch(() => null);
         if (report && !signal.aborted) {
           // 失败时可能还会在纠错框里保存部分菜品，先加载料理记录（保存时会再对齐一次）
           await alignDishProgress();
@@ -539,7 +571,7 @@ export async function startAlbum(): Promise<void> {
       },
       onSuccess: async () => {
         finished = true;
-        const report = await readAlbumReport(session);
+        const report = await readFinalReport(session);
         if (signal.aborted) throw new Error(i18n.t('album.stopped'));
         const lines = safeReportLines(report);
         if (report) useAlbum.setState({ lines });

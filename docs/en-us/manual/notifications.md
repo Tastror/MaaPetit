@@ -13,10 +13,21 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 | QQ Bot | Scan with the receiving QQ account and add the bot as a friend, or pair with BotKey below. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
 | ServerChan Max | Copy the SendKey from the console. The collapsed card shows the configuration status. Long reports can arrive in several messages. If rate limited, wait as directed. For partial or unknown results, check the console before resending to avoid duplicates. |
+| Telegram | Get a Bot Token from [@BotFather](https://t.me/BotFather). Send `/start` in private or allow the bot to post in the group. Enter the numeric chat ID including any minus sign. Add a topic ID to target a specific topic. Test and check where the message arrived. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
 | Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
 
+Telegram sends plain text only. It never reads chats, looks up IDs or handles commands. For a forum group's default General topic, leave the topic ID blank even though its link contains `/1` (passing `1` causes the Bot API to return `400 message thread not found`). Group members may see task names, statistics and shopping details. The token and destination are encrypted at rest. On the web, enter the token, chat ID and any topic ID you want to keep together. Entering only the token or chat ID pauses delivery and preserves the previous destination. Adding or editing a target leaves the master switch unchanged and turns off automatic delivery for that target. After testing, check which other channels may resume and enable both switches. To stop, disable automatic delivery for Telegram or delete the channel. Long messages arrive in parts. Wait if rate limited. Check the chat before resending a partial or unconfirmed delivery.
+
 A Custom Webhook template must be valid JSON. Only literal `{title}`, `{content}` and `{time}` in string values expand, each exactly once. Keys cannot contain these placeholders. Ordinary keys such as `__MXU_PH_TITLE__` are valid. Quotes, line breaks and placeholder-like text in the message remain intact. Use printable ASCII or tabs for header values. Header names must be unique regardless of case.
+
+### Local and LAN Webhooks
+
+Public destinations work by default. Use the final URL for every Custom Webhook. The client connects directly without redirects or system proxies. Omit the client-managed `Host`, `Content-Length` and `Transfer-Encoding` headers.
+
+For a local or LAN receiver, expand the channel on the desktop, review its URL, headers and body template, then select **Allow local network access** and confirm. Existing local channels also need approval once after upgrading. This covers both tests and automatic delivery. Paired Web clients can test the exact same configuration. Select **Revoke local access** to stop future local requests. Saving changes to these fields, changing the channel ID or deleting the channel invalidates approval.
+
+For a headless host, stop any host using the same data directory. Run `maapetitd --private-webhook allow` with the usual `--base-dir` and `--data-dir` options. Find the channel ID in `settings.externalNotification.configs`. Supply only the original values of `id`, `url`, `headers` and `body` as JSON on standard input and close the stream. Omit extra fields such as `type` and `enabled`. Do not paste `enc:v2` ciphertext. An example is `{"id":"receiver","url":"http://localhost:8080/notify","headers":"","body":"{}"}`. The command exits after the update. Restart the daemon normally. To revoke, use `--private-webhook revoke` with the same JSON. Keep credentials out of command-line arguments.
 
 ## Pair a QQ bot with BotKey
 

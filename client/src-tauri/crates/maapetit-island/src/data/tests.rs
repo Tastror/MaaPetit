@@ -162,3 +162,537 @@ fn missing_timestamp_never_creates_an_eight_am_bucket() {
         vec![[11., 0., 0., 1., 0.]]
     );
 }
+
+fn beach_fixture() -> Value {
+    let sessions: Vec<_> = (0..4)
+        .map(|i| {
+            json!({
+                "kind": "shore",
+                "mode": "beachcombing",
+                "session_id": format!("shore-000000000{i}"),
+                "meta": {
+                    "maa_run_id": format!("brun{i}"),
+                    "patrol_direction": if i < 2 { "ccw" } else { "cw" },
+                    "confidence_percent": if i < 2 { 25 } else { 30 },
+                    "target_mode": "all",
+                    "attempts": if i < 2 { 10 } else { 15 },
+                    "unconfirmed": 1,
+                    "max_catches": 20
+                },
+                "started_at": format!("2026-12-21T1{i}:00:00+08:00"),
+                "duration_secs": 600,
+                "app_version": if i < 2 { "0.3.0-beta.2" } else { "0.3.0-beta.3" },
+                "catches": if i < 2 { 8 } else { 12 },
+                "species": { "椰子螺": if i < 2 { 2 } else { 4 }, "海胆": 6 },
+                "species_rarity": { "椰子螺": "gold" },
+                "radiant_species": { "椰子螺": 1 },
+                "last_catch": { "name": "椰子螺", "time": "2026-12-21T13:05:00+08:00", "rarity": "gold", "radiant": true },
+                "status": "completed",
+                "hourly": { "13": { "active_secs": 600, "catches": if i < 2 { 8 } else { 12 } } }
+            })
+        })
+        .collect();
+    json!({
+        "stats": {
+            "kinds": {
+                "shore": {
+                    "days": {
+                        "2026-12-21": {
+                            "sessions": sessions,
+                            "summary": { "sessions": 4, "catches": 40, "duration_secs": 2400 },
+                            "species": { "椰子螺": 12, "海胆": 24 },
+                            "species_rarity": { "椰子螺": "gold" },
+                            "radiant_species": { "椰子螺": 4 }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn beach_config() -> Value {
+    json!({
+        "scene": "beachcombing",
+        "theme": "dark",
+        "more": "更多",
+        "unpriced": "—",
+        "weights": [0.5, 0.3, 0.2],
+        "sellRadiant": false,
+        "shorePrices": {
+            "椰子螺": { "name": "椰子螺", "prices": [100, 150, 200], "rarity": "gold", "book": 100 },
+            "海胆": { "name": "海胆", "prices": [20, 30, 40], "rarity": "normal", "book": 20 }
+        },
+        "words": {
+            "perHour": "/时",
+            "beachCountUnit": "只",
+            "beachCaughtLabel": "已赶海数",
+            "actualEfficiency": "实际效率",
+            "estimatedEfficiency": "预估效率",
+            "estimatedIncome": "预计收益"
+        }
+    })
+}
+
+#[test]
+fn beachcombing_projection_covers_kpis_prices_trend_and_all_analysis_tabs() {
+    let now = DateTime::parse_from_rfc3339("2026-12-21T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+    let doc = beach_fixture();
+    let cfg = beach_config();
+
+    let tab0 = project_beachcombing(&doc, &cfg, Selection::default(), Some("brun3"), true, now);
+    let c: Capsule = serde_json::from_value(tab0.clone()).unwrap();
+    assert_eq!(c.scene, "beachcombing");
+    assert_eq!(c.labels[0], "已赶海数");
+    assert_eq!(c.values[0], "12只");
+    assert_eq!(c.values[1], "72.0/时");
+    assert!(c.values[3].starts_with('≈'));
+    assert_eq!(tab0["trend"][0][3], 12.0);
+    assert_eq!(tab0["trend"][0][4], 1.0);
+    assert_eq!(tab0["catchNotice"]["label"], "椰子螺");
+    assert!(!tab0.to_string().contains("brun3"));
+
+    let today = project_beachcombing(
+        &doc,
+        &cfg,
+        Selection {
+            today: true,
+            ..Default::default()
+        },
+        Some("brun3"),
+        true,
+        now,
+    );
+    assert_eq!(today["values"][0], "40只");
+
+    let tab1 = project_beachcombing(
+        &doc,
+        &cfg,
+        Selection {
+            tab: 1,
+            ..Default::default()
+        },
+        Some("brun3"),
+        true,
+        now,
+    );
+    assert_eq!(tab1["analysis"]["history"]["count"], 4);
+    assert_eq!(tab1["analysis"]["history"]["unit"], "只/时");
+    assert_eq!(tab1["analysis"]["history"]["modes"], json!(["全部", "自动", "常驻"]));
+    assert_eq!(tab1["analysis"]["pair"][0]["catches"], 12.0);
+    let mut cmp = crate::comparison::Cache::default();
+    let metrics = cmp.project_for(&tab1["analysis"]["pair"], true).unwrap();
+    assert_eq!(metrics[1].label, "捕获率");
+    assert_eq!(metrics[4].label, "收获数");
+    assert!(metrics[4].values[0].ends_with('只'));
+
+    let tab2 = project_beachcombing(
+        &doc,
+        &cfg,
+        Selection {
+            tab: 2,
+            ..Default::default()
+        },
+        Some("brun3"),
+        true,
+        now,
+    );
+    assert_eq!(tab2["analysis"]["versions"][0]["title"], "v0.3.0-beta.3");
+    let mut versions = crate::comparison::Versions::default();
+    let vlist = versions
+        .visible_for(&tab2["analysis"]["versions"], &mut 0, true, vec!["全部".into(), "自动".into(), "常驻".into()])
+        .unwrap();
+    assert!(vlist.cards[0].summary.contains('只'));
+    assert!(vlist.cards[0].detail.contains("捕获率"));
+
+    let tab3 = project_beachcombing(
+        &doc,
+        &cfg,
+        Selection {
+            tab: 3,
+            ..Default::default()
+        },
+        Some("brun3"),
+        true,
+        now,
+    );
+    let sp = crate::strategy::recommend(&tab3["analysis"]["strategy"], &mut 0).unwrap();
+    assert_eq!(sp.goal_labels, ["效率", "捕获率"]);
+    assert!(sp.header[0].contains("赶海搭配推荐"));
+    assert!(sp.header[2].contains("顺时针"));
+}
+
+#[test]
+fn beachcombing_live_telemetry_handles_claw_warning_and_isolates_from_fishing() {
+    let mut frame = Capsule {
+        scene: "beachcombing".into(),
+        ..Default::default()
+    };
+    let words = json!({
+        "beachCountUnit": "只",
+        "beachLiveClawWarn": "龙虾举钳",
+        "beachWaitClawLower": "等待放钳",
+        "beachTargetClawedLobster": "螯龙虾",
+        "beachLiveCaught": "已捕获",
+        "beachCaughtWord": "捕获"
+    });
+    // Fishing packets must never mutate beachcombing frames.
+    live::apply(
+        &mut frame,
+        &json!({"category":"fishing","phase":"reeling","fishing":{"reel":{"line_state":"red_danger"}}}),
+        &words,
+    );
+    assert!(!frame.danger);
+    assert!(frame.status.is_empty());
+
+    // Lobster claw warning triggers danger alert.
+    live::apply(
+        &mut frame,
+        &json!({
+            "category": "beachcombing",
+            "mode": "beachcombing",
+            "phase": "claw_warning",
+            "timer": {"elapsed_s": 2.4, "timeout_s": 8.0},
+            "beachcombing": {
+                "catches": 4,
+                "max_catches": 20,
+                "target": {"kind": "clawed_lobster", "x": 640, "y": 320, "dist_px": 120, "claw_warning": true}
+            }
+        }),
+        &words,
+    );
+    assert!(frame.danger);
+    assert_eq!(frame.status, "龙虾举钳");
+    assert!(frame.detail.contains("螯龙虾"));
+    assert!(frame.detail.contains("2.4s"));
+
+    // Caught clears danger and shows quota progress.
+    live::apply(
+        &mut frame,
+        &json!({
+            "category": "beachcombing",
+            "mode": "beachcombing",
+            "phase": "caught",
+            "beachcombing": {
+                "catches": 5,
+                "max_catches": 20,
+                "clamp": {"last_species": "椰子螺"}
+            }
+        }),
+        &words,
+    );
+    assert!(!frame.danger);
+    assert_eq!(frame.status, "已捕获");
+    assert!(frame.detail.contains("椰子螺"));
+    assert!(frame.detail.contains("5/20只"));
+}
+
+#[test]
+fn species_panel_splits_radiant_and_computes_rarity_counts_for_fish_and_beachcombing() {
+    let now = DateTime::parse_from_rfc3339("2026-12-21T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+
+    // Beachcombing: 椰子螺 total=4 with radiant=1 (gold) -> radiant=1, gold=3; 海胆 normal=6
+    let bdoc = beach_fixture();
+    let bcfg = beach_config();
+    let btab = project_beachcombing(&bdoc, &bcfg, Selection::default(), Some("brun3"), true, now);
+    let bsp = &btab["speciesPanel"];
+    assert_eq!(bsp["counts"], json!([1, 3, 0, 6]));
+    assert_eq!(bsp["latest_name"], "椰子螺");
+    assert_eq!(bsp["latest_radiant"], true);
+    assert!(bsp["summary"].as_str().unwrap().contains("捕获率"));
+    let bitems = bsp["items"].as_array().unwrap();
+    assert_eq!(bitems.len(), 3);
+    assert_eq!(bitems[0]["name"], "椰子螺");
+    assert_eq!(bitems[0]["radiant"], true);
+    assert_eq!(bitems[0]["count"], 1);
+    assert_eq!(bitems[1]["name"], "椰子螺");
+    assert_eq!(bitems[1]["radiant"], false);
+    assert_eq!(bitems[1]["count"], 3);
+    assert_eq!(bitems[2]["name"], "海胆");
+    assert_eq!(bitems[2]["count"], 6);
+
+    // Fishing: 黄金锦鲤 total=3 radiant=1 (gold) -> radiant=1, gold=2; 红鲷鱼 purple=4; 鲫鱼 normal=5
+    let mut fdoc = fixture();
+    fdoc["stats"]["days"]["2026-12-20"]["sessions"][3]["fish"] =
+        json!({"黄金锦鲤": 3, "红鲷鱼": 4, "鲫鱼": 5});
+    fdoc["stats"]["days"]["2026-12-20"]["sessions"][3]["fish_rarity"] =
+        json!({"黄金锦鲤": "gold", "红鲷鱼": "purple", "鲫鱼": "normal"});
+    fdoc["stats"]["days"]["2026-12-20"]["sessions"][3]["radiant_fish"] = json!({"黄金锦鲤": 1});
+    fdoc["stats"]["days"]["2026-12-20"]["sessions"][3]["last_catch"] = json!({
+        "name": "黄金锦鲤",
+        "time": "2026-12-20T05:05:00Z",
+        "rarity": "gold",
+        "radiant": true
+    });
+    let fcfg = json!({
+        "theme": "dark",
+        "more": "更多",
+        "unpriced": "—",
+        "weights": [0.5, 0.3, 0.2],
+        "sellRadiant": false,
+        "prices": {
+            "黄金锦鲤": {"name": "黄金锦鲤", "prices": [300, 400, 500], "rarity": "gold"},
+            "红鲷鱼": {"name": "红鲷鱼", "prices": [100, 150, 200], "rarity": "purple"},
+            "鲫鱼": {"name": "鲫鱼", "prices": [20, 30, 40], "rarity": "normal"}
+        },
+        "words": {"countUnit": "条", "perHour": "/时"}
+    });
+    let fnow = DateTime::parse_from_rfc3339("2026-12-20T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+    let ftab = project(&fdoc, &fcfg, Selection::default(), Some("run3"), true, fnow);
+    let fsp = &ftab["speciesPanel"];
+    assert_eq!(fsp["counts"], json!([1, 2, 4, 5]));
+    assert_eq!(fsp["latest_name"], "黄金锦鲤");
+    assert_eq!(fsp["latest_radiant"], true);
+    assert!(fsp["summary"].as_str().unwrap().contains("上鱼率"));
+    let fitems = fsp["items"].as_array().unwrap();
+    assert_eq!(fitems.len(), 4);
+    assert_eq!(fitems[0]["name"], "黄金锦鲤");
+    assert_eq!(fitems[0]["radiant"], true);
+    assert_eq!(fitems[0]["count"], 1);
+    assert_eq!(fitems[1]["name"], "黄金锦鲤");
+    assert_eq!(fitems[1]["radiant"], false);
+    assert_eq!(fitems[1]["count"], 2);
+}
+
+#[test]
+fn selection_change_for_clamps_out_of_range_mode_and_empty_unit_is_preserved() {
+    let mut sel = Selection {
+        tab: 1,
+        mode: 4,
+        ..Default::default()
+    };
+    sel.change_for(4, 3);
+    assert_eq!(sel.mode, 0);
+    sel.change_for(4, 3);
+    assert_eq!(sel.mode, 1);
+
+    let now = DateTime::parse_from_rfc3339("2026-12-21T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+    let bdoc = beach_fixture();
+    let mut bcfg = beach_config();
+    bcfg["words"] = json!({"beachCountUnit": ""});
+    let btab = project_beachcombing(&bdoc, &bcfg, Selection::default(), Some("brun3"), true, now);
+    assert!(!btab["values"][0].as_str().unwrap().contains('只'));
+
+    let mut cap = crate::Capsule {
+        scene: "beachcombing".into(),
+        ..Default::default()
+    };
+    let pkt = json!({
+        "category": "beachcombing",
+        "phase": "patrolling",
+        "beachcombing": {"catches": 2, "max_catches": 10, "attempts": 3}
+    });
+    live::apply(&mut cap, &pkt, &bcfg["words"]);
+    assert!(!cap.detail.contains('只'));
+}
+
+#[test]
+fn species_panel_hardening_covers_today_fallback_book_prices_i18n_and_missing_attempts() {
+    let now = DateTime::parse_from_rfc3339("2026-12-20T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+    // 1. Today mode falls back to latest session last_catch, supports book flat-price,
+    // hides ≈0 for unsold radiant-only catches, omits bogus 100.0% rate when meta.attempts is 0,
+    // and respects non-zh-CN localized words.
+    let bdoc = json!({
+        "stats": {
+            "kinds": {
+                "shore": {
+                    "days": {
+                        "2026-12-20": {
+                            "summary": {"catches": 3, "duration_secs": 300},
+                            "species": {"神秘贝": 2, "波士顿龙虾": 1},
+                            "radiant_species": {"波士顿龙虾": 1},
+                            "species_rarity": {"神秘贝": "normal", "波士顿龙虾": "gold"},
+                            "sessions": [{
+                                "started_at": "2026-12-20T05:00:00Z",
+                                "catches": 3,
+                                "duration_seconds": 300,
+                                "species": {"神秘贝": 2, "波士顿龙虾": 1},
+                                "radiant_species": {"波士顿龙虾": 1},
+                                "species_rarity": {"神秘贝": "normal", "波士顿龙虾": "gold"},
+                                "last_catch": {
+                                    "name": "波士顿龙虾",
+                                    "time": "2026-12-20T05:04:00Z",
+                                    "rarity": "gold",
+                                    "radiant": true
+                                },
+                                "meta": {"maa_run_id": "run-shore", "mode": "assist"}
+                            }]
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let cfg = json!({
+        "lang": "en-US",
+        "theme": "dark",
+        "more": "More",
+        "unpriced": "—",
+        "weights": [0.5, 0.3, 0.2],
+        "sellRadiant": false,
+        "shorePrices": {
+            "神秘贝": {"name": "Mystery Shell", "book": 50.0, "rarity": "normal"},
+            "波士顿龙虾": {"name": "Boston Lobster", "prices": [200, 300, 400], "rarity": "gold"}
+        },
+        "words": {
+            "beachCountUnit": "",
+            "perHour": "/h",
+            "beachSpeciesMeta": "{{kinds}} kinds · {{total}} caught",
+            "filterAll": "All",
+            "filterRadiant": "Radiant {{count}}",
+            "filterGold": "Gold {{count}}",
+            "filterPurple": "Purple {{count}}",
+            "latest": "Latest",
+            "beachMissSummary": "Capture rate {{rate}} · unconfirmed {{unconfirmed}}"
+        }
+    });
+    let out = project_beachcombing(
+        &bdoc,
+        &cfg,
+        Selection {
+            today: true,
+            ..Default::default()
+        },
+        Some("run-shore"),
+        false,
+        now,
+    );
+    let sp = &out["speciesPanel"];
+    assert_eq!(sp["latest_name"], "Boston Lobster");
+    assert_eq!(sp["latest_badge"], "Latest");
+    assert_eq!(sp["meta"], "2 kinds · 3 caught");
+    assert_eq!(sp["filters"], json!(["All", "Radiant 1", "Gold 0", "Purple 0"]));
+    assert_eq!(sp["summary"], "Capture rate — · unconfirmed 0");
+    assert_eq!(out["values"][0], "3");
+    // Book flat price (2 * 50 = 100) is priced even without prices[2] array,
+    // and unsold radiant-only lobster does not render "≈0" in legacy rows.
+    assert_eq!(out["values"][3], "≈100");
+    let legacy_rows = out["tabs"][0]["rows"].as_array().unwrap();
+    assert!(!legacy_rows
+        .iter()
+        .any(|r| r.as_str().unwrap_or_default().contains("≈0")));
+}
+
+#[test]
+fn session_mode_does_not_leak_prior_last_catch_and_today_capture_rate_aligns_numerator() {
+    let now = DateTime::parse_from_rfc3339("2026-12-20T13:10:00+08:00")
+        .unwrap()
+        .to_utc();
+
+    // 1. In session mode (today == false), a fresh session with 0 catches must NOT
+    // fall back to an earlier session's last_catch.
+    let mixed_shore = json!({
+        "stats": {
+            "kinds": {
+                "shore": {
+                    "days": {
+                        "2026-12-20": {
+                            "summary": {"catches": 16, "duration_secs": 900},
+                            "species": {"海胆": 16},
+                            "sessions": [
+                                {
+                                    "started_at": "2026-12-20T04:00:00Z",
+                                    "catches": 10,
+                                    "duration_seconds": 300,
+                                    "species": {"海胆": 10},
+                                    "last_catch": {"name": "海胆", "time": "2026-12-20T04:04:00Z", "rarity": "normal"},
+                                    "meta": {"maa_run_id": "run-resident", "mode": "assist", "attempts": 0}
+                                },
+                                {
+                                    "started_at": "2026-12-20T04:30:00Z",
+                                    "catches": 6,
+                                    "duration_seconds": 300,
+                                    "species": {"海胆": 6},
+                                    "last_catch": {"name": "海胆", "time": "2026-12-20T04:34:00Z", "rarity": "normal"},
+                                    "meta": {"maa_run_id": "run-auto", "mode": "beachcombing", "attempts": 10, "unconfirmed": 2}
+                                },
+                                {
+                                    "started_at": "2026-12-20T05:00:00Z",
+                                    "catches": 0,
+                                    "duration_seconds": 15,
+                                    "species": {},
+                                    "meta": {"maa_run_id": "run-fresh", "mode": "beachcombing", "attempts": 0}
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let bcfg = beach_config();
+    let fresh = project_beachcombing(
+        &mixed_shore,
+        &bcfg,
+        Selection {
+            today: false,
+            ..Default::default()
+        },
+        Some("run-fresh"),
+        false,
+        now,
+    );
+    assert_eq!(fresh["speciesPanel"]["latest_name"], "");
+
+    // 2. In today mode mixing resident (attempts=0, catches=10) and auto (attempts=10, catches=6),
+    // capture_rate numerator must count only attempts>0 sessions: 6 / 10 = 60.0% (not 100.0%).
+    let today_out = project_beachcombing(
+        &mixed_shore,
+        &bcfg,
+        Selection {
+            today: true,
+            ..Default::default()
+        },
+        Some("run-auto"),
+        false,
+        now,
+    );
+    assert_eq!(today_out["speciesPanel"]["summary"], "捕获率 60.0% · 未确认 2");
+
+    // 3. Same session-mode guard for fishing: fresh session with no last_catch stays empty.
+    let mut fdoc = fixture();
+    fdoc["stats"]["days"]["2026-12-20"]["sessions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "mode": "inland_lake",
+            "session_id": "fresh",
+            "meta": {"maa_run_id": "run-fresh-fish"},
+            "started_at": "2026-12-20T05:09:00Z",
+            "duration_secs": 10,
+            "casts": 0,
+            "catches": 0,
+            "fish": {},
+            "status": "running"
+        }));
+    let fcfg = json!({
+        "theme": "dark",
+        "more": "更多",
+        "unpriced": "—",
+        "weights": [0.5, 0.3, 0.2],
+        "prices": {},
+        "words": {"countUnit": "条", "perHour": "/时"}
+    });
+    let fresh_fish = project(
+        &fdoc,
+        &fcfg,
+        Selection {
+            today: false,
+            ..Default::default()
+        },
+        Some("run-fresh-fish"),
+        false,
+        now,
+    );
+    assert_eq!(fresh_fish["speciesPanel"]["latest_name"], "");
+}

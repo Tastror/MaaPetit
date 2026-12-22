@@ -3,8 +3,8 @@
 //! transition a live request from not_started to in_flight.
 use super::{
     report_reqwest_error, ChannelDeliveryResult, CurrentSegment, DeliveryCode, DeliveryPhase,
-    DeliveryStatus, NotificationChannelResult, NotificationOperation,
-    RequestStage, SegmentState, CHANNEL_TIMEOUT_SECS,
+    DeliveryStatus, NotificationChannelResult, NotificationOperation, RequestStage, SegmentState,
+    CHANNEL_TIMEOUT_SECS,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -64,25 +64,18 @@ impl DeliveryProgress {
         progress
     }
 
-    /// A permit covers one submission. Implicit retries and redirects must not
-    /// replay that request. Preserve legacy webhook tests and direct callers.
-    fn client_builder(&self, operation: NotificationOperation) -> reqwest::ClientBuilder {
-        let builder = reqwest::Client::builder();
-        // Loopback fixtures need the original disconnects and partial replies.
-        #[cfg(test)]
-        let builder = builder.no_proxy();
-        if self.guard.is_some()
-            || matches!(
-                operation,
-                NotificationOperation::QqSend | NotificationOperation::ServerChanMax
-            )
-        {
-            builder
-                .retry(reqwest::retry::never())
-                .redirect(reqwest::redirect::Policy::none())
-        } else {
-            builder
-        }
+    /// An event grant alone never authorizes access to a private network.
+    pub(super) fn bind_webhook(
+        &mut self,
+        spec: &maapetit_config::WebhookSpec,
+        deadline: Deadline,
+    ) -> Result<bool, Failure> {
+        let allowed = self
+            .guard
+            .as_mut()
+            .is_some_and(|guard| guard.bind_webhook(spec));
+        authorize(self.guard.as_ref(), deadline, || Ok(()))?;
+        Ok(allowed)
     }
 
     pub(super) fn prepare(&mut self, index: usize, total: usize, phase: DeliveryPhase) {
@@ -138,6 +131,8 @@ impl DeliveryProgress {
             code,
             DeliveryCode::QqRejected
                 | DeliveryCode::WebhookHttpError
+                | DeliveryCode::TelegramRejected
+                | DeliveryCode::TelegramRateLimited
                 | DeliveryCode::ServerChanMaxRejected
                 | DeliveryCode::ServerChanMaxRateLimited
                 | DeliveryCode::WeixinRevoked
@@ -162,12 +157,7 @@ impl DeliveryProgress {
         }
     }
 
-    pub(super) fn snapshot(
-        &self,
-        id: &str,
-        kind: &str,
-        timed_out: bool,
-    ) -> ChannelDeliveryResult {
+    pub(super) fn snapshot(&self, id: &str, kind: &str, timed_out: bool) -> ChannelDeliveryResult {
         let mut current_segment = self.segment;
         let status = if current_segment.state == SegmentState::InFlight {
             current_segment.state = SegmentState::Unknown;
@@ -189,6 +179,7 @@ impl DeliveryProgress {
                 let detail = match &self.failure {
                     Some((
                         DeliveryCode::WeixinUnconfirmed
+                        | DeliveryCode::TelegramUnconfirmed
                         | DeliveryCode::ServerChanMaxUnavailable
                         | DeliveryCode::ServerChanMaxUnconfirmed,
                         detail,
@@ -204,6 +195,8 @@ impl DeliveryProgress {
                     format!("部分受理（{} 段）。请先核对已收到的内容。", self.accepted);
                 if let Some((
                     DeliveryCode::QqRejected
+                    | DeliveryCode::TelegramRejected
+                    | DeliveryCode::TelegramRateLimited
                     | DeliveryCode::ServerChanMaxRejected
                     | DeliveryCode::ServerChanMaxRateLimited,
                     detail,
@@ -301,13 +294,15 @@ pub(super) async fn send_request(
 }
 
 pub(super) fn delivery_client(
-    progress: &Progress,
+    builder: reqwest::ClientBuilder,
     operation: NotificationOperation,
 ) -> Result<reqwest::Client, Failure> {
-    let builder = progress
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .client_builder(operation);
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    // One submission covers one destination, even for a manual test.
+    let builder = builder
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none());
     builder.build().map_err(|error| {
         (
             DeliveryCode::ClientInit,

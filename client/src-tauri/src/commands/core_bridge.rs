@@ -35,8 +35,7 @@ pub async fn aggregator_fetch(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorFetchRequest,
 ) -> Result<AggregatorFetchResponse, String> {
-    state
-        .fetch(request)
+    maapetit_web::publication::fetch(&state, "desktop", request)
         .await
         .map_err(|error| serde_json::json!({"error": error}).to_string())
 }
@@ -46,7 +45,12 @@ pub async fn aggregator_mutate(
     state: State<'_, Arc<AggregatorState>>,
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
-    state.mutate(request).await
+    maapetit_web::publication::mutate(&state, "desktop", request, || true).await
+}
+
+#[tauri::command]
+pub fn aggregator_prepare(legacy: maapetit_web::publication::Snapshot) -> Result<maapetit_web::publication::Snapshot, AggregatorError> {
+    maapetit_web::publication::prepare("desktop",legacy)
 }
 
 /// JSON representation of an icon for the desktop IPC transport.
@@ -153,6 +157,25 @@ pub async fn update_cuisine_record(
         },
         account_key,
         patch,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_ingredient_groups() -> Result<Value, String> {
+    maapetit_account::get_ingredient_groups().await
+}
+
+#[tauri::command]
+pub async fn update_ingredient_groups(
+    events: State<'_, Arc<EventBus>>,
+    groups: serde_json::Map<String, Value>,
+) -> Result<Value, String> {
+    maapetit_account::update_ingredient_groups(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        groups,
     )
     .await
 }
@@ -1085,10 +1108,12 @@ pub async fn get_github_release_by_version(
     owner: String,
     repo: String,
     target_version: String,
-    proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, GitHubFetchError> {
+    let proxy_url = state
+        .update_proxy()
+        .map_err(|message| GitHubFetchError::InvalidResponse { message })?;
     maapetit_update::get_github_release_by_version(
         &state,
         owner,
@@ -1106,10 +1131,12 @@ pub async fn get_github_releases(
     state: State<'_, Arc<AppConfigState>>,
     owner: String,
     repo: String,
-    proxy_url: Option<String>,
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, GitHubFetchError> {
+    let proxy_url = state
+        .update_proxy()
+        .map_err(|message| GitHubFetchError::InvalidResponse { message })?;
     maapetit_update::get_github_releases(
         &state,
         owner,
@@ -1124,6 +1151,7 @@ pub async fn get_github_releases(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn download_file(
+    state: State<'_, Arc<AppConfigState>>,
     app: tauri::AppHandle,
     url: String,
     save_path: String,
@@ -1133,6 +1161,7 @@ pub async fn download_file(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<DownloadResult, String> {
+    let proxy_url = state.desktop_update_proxy(proxy_url, maapetit_update::is_official_asset(&url))?;
     maapetit_update::download_file(
         move |progress| {
             use tauri::Emitter;
@@ -1256,6 +1285,19 @@ pub async fn wx_set_automatic(
 pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), Value> {
     check_weixin(&window).map_err(weixin::Fault::wire)?;
     weixin::unlink().await.map_err(weixin::Fault::wire)
+}
+
+#[tauri::command]
+pub fn private_webhook_access(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    spec: maapetit_config::WebhookSpec,
+    allow: Option<bool>,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    state.private_webhook_access(&spec, allow)
 }
 
 #[tauri::command]
@@ -1395,6 +1437,7 @@ pub fn save_config(
     degraded: Option<bool>,
 ) -> Result<maapetit_config::CommitReceipt, maapetit_config::CommitError> {
     let next = state.save_desktop(revision, config, degraded.unwrap_or(false))?;
+    maapetit_telemetry::reconcile_from_config(&state);
     maapetit_maa::emit_config_changed(&events, next.revision, change);
     Ok(next)
 }
@@ -1414,6 +1457,13 @@ pub async fn telemetry_init(config: TelemetryInitConfig) {
 #[tauri::command]
 pub async fn telemetry_set_enabled(enabled: bool, route_telemetry_enabled: Option<bool>) {
     maapetit_telemetry::telemetry_set_enabled(enabled, route_telemetry_enabled).await;
+}
+
+#[tauri::command]
+pub fn get_telemetry_identifiers(
+    state: State<'_, Arc<AppConfigState>>,
+) -> maapetit_telemetry::TelemetryIdentifiers {
+    maapetit_telemetry::get_telemetry_identifiers(state.data())
 }
 
 /// Copy a desktop file into the managed background store.
@@ -1474,7 +1524,8 @@ pub fn config_import(
     events: State<'_, Arc<EventBus>>,
     payload: maapetit_config::ConfigChange,
 ) -> Result<u64, maapetit_config::CommitError> {
-    let revision = state.apply_web(payload)?.revision;
+    let revision = state.import_web(payload)?.revision;
+    maapetit_telemetry::reconcile_from_config(&state);
     maapetit_maa::emit_config_changed(&events, revision, None);
     Ok(revision)
 }

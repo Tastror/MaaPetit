@@ -40,6 +40,7 @@ from typing import Literal
 
 from maapetit.agent.cuisine_catalog import CuisineCatalog, Recipe, load_catalog
 from maapetit.agent.next.l3 import (
+    NO_RESERVE,
     FreeCookMacros,
     FreeDish,
     FreeSlot,
@@ -148,8 +149,8 @@ class UnlockData:
     def dish(self, name: str, tab: Callable[[str], int], max_rank: int, choices: Sequence[SlotChoice] = (),
              keep: Mapping[str, Reserve] | None = None, *,
              slot_limit: int = SLOT_LIMIT) -> tuple[FreeDish | None, str]:
-        """What free cooking needs to make ``name``, or None and why it cannot. A slot with an
-        ingredient chosen in the plan takes only that one; ``keep`` is the reserve by name (per
+        """What free cooking needs to make ``name``, or None and why it cannot. A slot with
+        ingredients chosen in the plan takes only those; ``keep`` is the reserve by name (per
         star level, with a star range of its own), honoured by every slot here, since the task
         picks every ingredient in free cooking."""
         recipe = self.recipes.get(name)
@@ -160,7 +161,7 @@ class UnlockData:
             return None, "缺少这道菜的厨具资料"
         if len(groups) > slot_limit:
             return None, f"最多放 {slot_limit} 份食材，这道菜要 {len(groups)} 格"
-        chosen = {choice.index: tuple(choice.options) for choice in choices}
+        chosen = {choice.index: choice.names for choice in choices}
         free_slots = []
         for index, (slot, group) in enumerate(zip(recipe.slots, groups)):
             requirement = str(slot.quality)
@@ -173,8 +174,11 @@ class UnlockData:
         names = sorted({candidate for slot in free_slots for candidate in slot.candidates})
         reserve = {name: kept for name, kept in (keep or {}).items() if not kept.empty}  # an empty one would hide a choice's
         for choice in choices:
-            for ingredient, minimum in choice.options.items():
-                reserve.setdefault(ingredient, minimum)
+            reserve.setdefault(choice.name, choice.reserve)
+        # A star limit set for one slot holds the ingredient in every slot here: which slot a unit
+        # goes to is not decided per ingredient.
+        for ingredient, stars in (cap for choice in choices for cap in choice.caps):
+            reserve[ingredient] = reserve.get(ingredient, NO_RESERVE).capped(stars)
         return FreeDish(name, recipe.appliance, tuple(free_slots), tuple((n, tab(n)) for n in names),
                         self.rivals(name),
                         tuple((n, reserve[n]) for n in names if n in reserve and not reserve[n].empty)), ""

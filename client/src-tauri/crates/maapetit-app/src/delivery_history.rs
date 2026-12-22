@@ -43,6 +43,7 @@ enum ChannelKind {
     QqBot,
     SystemNotification,
     ServerChanMax,
+    Telegram,
     ClawbotLive,
     Other,
 }
@@ -53,6 +54,7 @@ impl From<&str> for ChannelKind {
             "customWebhook" => Self::CustomWebhook,
             "qqBot" => Self::QqBot,
             "systemNotification" => Self::SystemNotification,
+            "telegram" => Self::Telegram,
             "serverChanMax" => Self::ServerChanMax,
             "clawbotLive" => Self::ClawbotLive,
             _ => Self::Other,
@@ -271,7 +273,7 @@ pub async fn test_notification(
         None,
         std::iter::once((id.as_str(), kind.as_str())),
         async {
-            [maapetit_notification::test_external_notification_v2(config, Some(language.into())).await]
+            [maapetit_notification::test_on_host(Some(state), config, Some(language.into())).await]
         },
     )
     .await;

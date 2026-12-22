@@ -50,7 +50,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
   - 花田每色试算数量或自动配比总数上限为 999 株。`flowerSolver.ts` 提供快速排阵和完整基础搜索。`flowerSearch.ts` 在 Web Worker 中共用一次请求的截止时间，复核候选后才回传阶段结果。断点同时绑定输入和已复核的布局。工作台在提交结果前再次检查任务和下限，后台不可用时仅同步快速求解。
   - 固定花田由 `flowerExact.ts` 执行可续算的分支定界。开放、无障碍且不允许受阻的窄田若配对关系为完全二部图，`flowerRowBound.ts` 可合并同侧亲本，逐行计算判定上界。只有放宽条件后仍能排除全部达标布局时才报告不可行。超时或分支过多时回到常规搜索。`flowerRepair.ts` 帮助混种寻找第一个达标阵，最终仍由 `flowerCandidates.ts` 按原约束复核。
 - **其余工作台**：生物、邻居与星海分别由 `CreatureWorkbenchModal.tsx`、`NeighborWorkbenchModal.tsx` 和 `StarseaWorkbenchModal.tsx` 实现。工作台组件位于 `client/src/components/`。
-- **移动端布局**：`hooks/useIsMobile.ts` 监听视口变化，在宽度小于 768 px 时切换为窄屏布局。导航栏在任何宽度都常驻：低于 1080 px 时自动收起为 56 px 图标栏（图标 + 分组细线），达到 1080 px 及以上时重新展开，展开态始终在当前布局内推开主内容而不使用浮层；手动切换可覆盖当前状态，直到再次跨过断点。收起与展开由 `mp-nav-shell` 上的 `data-nav-collapsed` 驱动一段共享过渡（`maapetit.css` 中的 `.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed`）：导轨宽度与状态栏接缝块同速插值，展开态文字先淡出、图标栏标记后淡入，反之亦然；关闭「界面轻动效」或系统开启减少动态效果时立即切换。窄屏弹层复用 `components/shell/` 下的 `MobileSheet.tsx`。
+- **移动端布局**：`hooks/useIsMobile.ts` 监听视口变化，在宽度小于 768 px 时切换为窄屏布局。导航栏在任何宽度都常驻：低于 1080 px 时自动收起为 56 px 图标栏（图标 + 分组细线），达到 1080 px 及以上时重新展开，展开态始终在当前布局内推开主内容而不使用浮层；手动切换可覆盖当前状态，直到再次跨过断点。收起与展开由 `mp-nav-shell` 上的 `data-nav-collapsed` 驱动一段共享过渡（`maapetit.css` 中的 `.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed`）：导轨宽度按同一曲线插值，展开态文字先淡出、图标栏标记后淡入，反之亦然；关闭「界面轻动效」或系统开启减少动态效果时立即切换。收起/展开按钮本身是导轨底部的一条常规行，与设置行共用 `mp-nav-row` 的行高与内边距，因此它直接长在导航栏表面上：不需要独立的底色变量、边框、阴影或显隐动画，也不会在插值期间离开指针或留下残影。窄屏弹层复用 `components/shell/` 下的 `MobileSheet.tsx`。
 - **主题系统**：`client/src/themes/` 内置 8 套强调色预设（默认 `quece`，以及 `petit`、`starlight`、`sakura`、`terracotta`、`violet`、`twilight`、`crimson`），统一适配亮色与暗色高对比度色板。
 
 ## Rust 宿主与 HDR 色调映射管线（`client/src-tauri/`）
@@ -210,6 +210,14 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 `RedeemCodesPanel.tsx` 与 `redeemCodesStore.ts` 负责展示和状态管理。Rust 的 `commands/redeem_codes.rs` 与 Agent 的 `redeem_codes.py` 处理在线目录、缓存和按 UID 隔离的兑换记录。修改 `action/claim_tasks.py` 时须保持两端账号键一致（`CN:<uid>` 或 `default`）。
 
+## Web 凭证管理
+
+配对只授权当前设备。局域网 HTTP 可查看脱敏状态、使用已配置服务和修改普通设置。请勿在局域网页面输入新密钥。更新凭证的替换或删除、代理修改、通知测试、绑定、连接资料变更和撤销其他设备须在桌面或宿主本机回环页面操作。浏览器在发出请求前检查连接，宿主还要验证底层对端、请求来源和有效会话。
+
+无头部署可在宿主本机访问 `http://127.0.0.1:12701/`，也可以使用受保护的本地端口转发，保持两端端口一致并单独配对。按实际监听端口替换 12701。不要把本机管理入口转发为公共服务。仅有 HTTPS 或转发头不会提升权限。
+
+配对码一次有效。浏览器的 Cookie 有效期为一年，随使用续期。宿主设备登记没有固定到期日。丢失设备时在宿主撤销。撤销会拒绝新请求并中止仍在等待请求体的敏感请求，已开始的系统库写入或远端操作无法撤回。
+
 ## 遥测与隐私边界
 
 MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码层面的硬边界分布在 `interface.json`、`client/src/services/telemetryService.ts`、`client/src-tauri/crates/maapetit-telemetry/src/telemetry.rs` 与 `coastal_samples.py` 中：
@@ -219,3 +227,23 @@ MaaPetit 的诊断与遥测设计遵循最小化与默认脱敏原则，代码�
 3. **三项独立用户开关**：用户在设置中可随时分别开关 `helpImproveSoftware`（错误与崩溃诊断，含失败日志与遮罩 UID 的失败现场截图包）、`helpImproveUsageTelemetry`（匿名功能与性能统计，每日最多 40 条结构化 JSON，不含 UID 与路径）和 `helpImproveCoastalSamples`（视觉场景采样，覆盖钓鱼与白线路线任务，每日最多 8 张，优先异常与暗光场景）。
 4. **自由文本折叠脱敏**：前端 `summarizeInputValue` 在上报任务配置摘要时，会将所有自由文本输入字段（如官方启动器本地路径、自定义兑换码、过滤关键词、Webhook 地址）统一脱敏为 `'filled'` 或 `'empty'` 两个枚举状态，原始字符串绝不出本机。
 5. **游戏截图遮黑 UID**：无论是开发者采图（`InspectUIAction`）、失败现场诊断附件，还是 `coastal_samples.py` 的钓鱼与白线路线视觉采样，都会在编码 JPEG/PNG 前先调用 `diagnostics.diagnostic_image(frame, full_frame=True)` 将画面右下角玩家 UID 区域涂黑遮挡。
+
+## 聚合站发布的授权边界
+
+以下为 [#1437](https://github.com/architect9331/MaaPetit/issues/1437) 的迁移约定。统一查询、数量上限、有效窗口和手动与自动记录的互通由 [#719](https://github.com/architect9331/MaaPetit/issues/719) 定义。存储迁移落地前，旧浏览器存储和 Agent 的状态文件仍可能包含明文。
+
+| 发起方 | 凭证保管和管理范围 |
+| --- | --- |
+| 桌面 | 宿主按数据目录保管本地手动发布记录 |
+| 配对浏览器 | 桌面或无头宿主按数据目录与配对设备隔离，重新配对不继承旧设备权限 |
+| 自动任务 | 运行任务的宿主仅为该数据目录的 Agent 提供自动发布能力。独立 Agent 没有可用的受保护存储时停止发布 |
+
+管理记录以来源、区服、频道、有效窗口和条目 ID 区分。商品窗口按 UTC+8 每日 06:00 切换。同一批多条记录可以共用一个管理令牌，删除某条时要保留其他条目的授权。关闭或删除后的旧列表、旧窗口和缓存不能恢复权限。公开昵称、UID、星空码、草稿和客户端标识均不能证明所有权。跨来源查询结果只提供当前调用方可执行的操作。
+
+发布前若宿主不可用、凭据库锁定或已有状态不可读，应保留原件并停止提交。迁移时先写入并回读核对，再清除对应旧值。远端已受理但本地保存失败时，停止后续批次并提示核对记录。只允许重试本地保存，不能自动重发。
+
+### 发布凭证迁移
+
+首次进入聚合站时，桌面或已配对的浏览器将旧客户端标识、各频道管理记录交给宿主。浏览器只在安全上下文中发送旧值。局域网 HTTP 页面遇到旧值会保留原件并停止迁移。旧站点存储按浏览器来源隔离，改用新地址不自动搬迁旧值，请勿先清除原站点数据。点赞索引改用不透明引用。身份资料中的星空码、UID 和昵称仍留在当前浏览器或桌面，可以在身份管理中删除。未发送草稿可在发布对话框清空。
+
+自动任务从宿主启动，首次发布前迁移旧文件 `config/aggregator/publish_state.json`。独立 Agent 无法直接发布。宿主在 `config/aggregator` 写入按目录和来源隔离的加密文件。系统库中的密钥名以 `config-v2:MaaPetit-publication-` 开头，密钥与目录及设备绑定。迁移失败时保留旧值，排除锁定或磁盘问题后重新进入页面或启动任务。远端已受理时请先核对发布记录。

@@ -311,7 +311,7 @@ export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateIn
         return {
           hasUpdate,
           versionName: hasUpdate ? data.data.version_name : normalizedCurrent,
-          releaseNote: data.data.release_note || '',
+          releaseNote: stripReleaseDownloadSection(data.data.release_note),
           channel: data.data.channel,
           fileSize: data.data.filesize,
           updateType: data.data.update_type,
@@ -366,7 +366,7 @@ export async function checkUpdate(options: CheckUpdateOptions): Promise<UpdateIn
   return {
     hasUpdate,
     versionName: hasUpdate ? version_name : normalizedCurrent,
-    releaseNote: release_note || '',
+    releaseNote: stripReleaseDownloadSection(release_note),
     downloadUrl: usableUrl,
     sha256: usableUrl ? checksum : undefined,
     updateType: update_type,
@@ -951,7 +951,7 @@ async function checkGitHubUpdate(
     return {
       hasUpdate,
       versionName: hasUpdate ? release.tag_name : normalizedCurrent,
-      releaseNote: release.body || fallbackReleaseNote || '',
+      releaseNote: stripReleaseDownloadSection(release.body) || stripReleaseDownloadSection(fallbackReleaseNote),
       downloadUrl: hasUpdate ? selected.browser_download_url : undefined,
       filename: selected.name,
       fileSize: selected.size || undefined,
@@ -1397,12 +1397,29 @@ export interface PendingUpdateInfo {
   timestamp: number;
 }
 
+const RELEASE_DOWNLOAD_SECTION_RE =
+  /<!--\s*MAAPETIT-DOWNLOAD-TABLE:START\s*-->[\s\S]*?<!--\s*MAAPETIT-DOWNLOAD-TABLE:END\s*-->/g;
+
+/**
+ * 剥离 GitHub Release 顶部面向网页下载的平台徽章指引区块，
+ * 避免客户端应用内更新弹窗显示原始表格或请求外部徽章图片。
+ */
+export function stripReleaseDownloadSection(releaseNote: string | undefined | null): string {
+  if (!releaseNote) return '';
+  const stripped = releaseNote.replace(RELEASE_DOWNLOAD_SECTION_RE, '');
+  return stripped === releaseNote ? releaseNote : stripped.trim();
+}
+
 /**
  * 保存更新完成信息到本地存储
  */
 export function saveUpdateCompleteInfo(info: UpdateCompleteInfo): void {
   try {
-    localStorage.setItem(UPDATE_COMPLETE_STORAGE_KEY, JSON.stringify(info));
+    const normalized: UpdateCompleteInfo = {
+      ...info,
+      releaseNote: stripReleaseDownloadSection(info.releaseNote),
+    };
+    localStorage.setItem(UPDATE_COMPLETE_STORAGE_KEY, JSON.stringify(normalized));
     log.info('已保存更新完成信息');
   } catch (error) {
     log.warn('保存更新完成信息失败:', error);
@@ -1423,7 +1440,7 @@ export function peekUpdateCompleteInfo(): UpdateCompleteInfo | null {
     return typeof info.previousVersion === 'string'
       && typeof info.newVersion === 'string'
       && typeof info.releaseNote === 'string'
-      ? info
+      ? { ...info, releaseNote: stripReleaseDownloadSection(info.releaseNote) }
       : null;
   } catch {
     return null;
@@ -1528,7 +1545,7 @@ export function resolveUpdateCompletion(
   if (pending && (!pending.requireVersionCheck || compareVersions(currentVersion, pending.newVersion) === 0)) {
     return {
       ...pending,
-      releaseNote: pending.releaseNote || extractChangelogForVersion(changelog, currentVersion),
+      releaseNote: stripReleaseDownloadSection(pending.releaseNote) || extractChangelogForVersion(changelog, currentVersion),
     };
   }
 
@@ -1549,7 +1566,11 @@ export function resolveUpdateCompletion(
  */
 export function savePendingUpdateInfo(info: PendingUpdateInfo): void {
   try {
-    localStorage.setItem(PENDING_UPDATE_STORAGE_KEY, JSON.stringify(info));
+    const normalized: PendingUpdateInfo = {
+      ...info,
+      releaseNote: stripReleaseDownloadSection(info.releaseNote),
+    };
+    localStorage.setItem(PENDING_UPDATE_STORAGE_KEY, JSON.stringify(normalized));
     log.info('已保存待安装更新信息:', info.versionName);
   } catch (error) {
     log.warn('保存待安装更新信息失败:', error);
@@ -1606,7 +1627,10 @@ export async function getPendingUpdateInfo(
     }
 
     log.info('检测到待安装更新:', info.versionName);
-    return info;
+    return {
+      ...info,
+      releaseNote: stripReleaseDownloadSection(info.releaseNote),
+    };
   } catch (error) {
     log.warn('读取待安装更新信息失败:', error);
     return null;

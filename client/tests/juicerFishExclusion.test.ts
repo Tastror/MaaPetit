@@ -3,17 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import i18n from '@/i18n';
 import { CookingHandbookDetail } from '@/components/handbook/CookingHandbookDetail';
-import { sanitizeCuisineCustom } from '@/services/cuisineCustomService';
 import { saleIngredients } from '@/utils/cookingSale';
 import {
   CUISINE_RECIPES,
-  QUICK_PANTRY_PRESETS,
   expandPantrySelection,
-  findCraftableRecipes,
-  getRecipeMaterialCost,
   isIngredientAllowedForAppliance,
   type CuisineRecipe,
-  type IngredientId,
 } from '@/utils/cuisineRecipes';
 import { canCookFromInventory } from '@/utils/cuisineRecipeStatus';
 import {
@@ -25,11 +20,8 @@ import {
 import { creatures } from '@/utils/handbookCreatures';
 import {
   MATERIAL_PRICES,
-  calculateRecipeMaterialCost,
   getMaterialByName,
   getSlotCandidateMaterials,
-  getSlotMaterialPrice,
-  getSlotPricingMaterials,
   isMaterialAllowedForAppliance,
 } from '@/utils/materialPrices';
 
@@ -45,7 +37,7 @@ const FISH_ID_STRINGS = new Set<string>([
 ]);
 const FISH_ID_NUMBERS = new Set<number>([...FISH_ID_STRINGS].map(Number));
 
-describe('juicer recipes exclude fish across data, pricing, pantry, and handbook', () => {
+describe('juicer recipes exclude fish across data, slot candidates, and handbook', () => {
   it('removes all fish from cookingDetails.slotItems for every juicer recipe while keeping non-fish items price-sorted', () => {
     const juicerRecipes = CUISINE_RECIPES.filter((r) => r.appliance === 'juicer');
     expect(juicerRecipes.length).toBeGreaterThan(0);
@@ -97,7 +89,7 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
     expect(isIngredientAllowedForAppliance('meat_dish', 'juicer')).toBe(true);
   });
 
-  it('excludes fish from slot candidates, pricing, sale calculation, and custom sanitization for juicer mixed drinks', () => {
+  it('excludes fish from slot candidates and sale calculation for juicer mixed drinks', () => {
     const redSalmon = getMaterialByName('红鲑')!;
     const bluePearl = getMaterialByName('蓝翼蓝珍珠')!;
     const sole = getMaterialByName('费氏舌鳎')!;
@@ -108,11 +100,8 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
       const recipe = findRecipe(name);
       for (const slot of recipe.ingredients) {
         const candidates = getSlotCandidateMaterials(slot, recipe.appliance);
-        const pricing = getSlotPricingMaterials(slot, recipe.appliance);
         expect(candidates.length).toBeGreaterThan(0);
-        expect(pricing.length).toBeGreaterThan(0);
         expect(candidates.some((m) => FISH_ID_NUMBERS.has(m.id)), `${name} candidates`).toBe(false);
-        expect(pricing.some((m) => FISH_ID_NUMBERS.has(m.id)), `${name} pricing`).toBe(false);
       }
     }
 
@@ -122,42 +111,14 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
       expect(slot0Candidates.some((m) => m.id === fish.id)).toBe(false);
     }
 
-    // Slot 0 min price rises from 红鲑 (130) to non-fish gold ingredient (150); total = 150 + 2 = 152
-    const slot0Detail = getSlotMaterialPrice(dreamyDrink.ingredients[0], null, 'juicer');
-    expect(slot0Detail.price).toBe(150);
-    expect(getRecipeMaterialCost(dreamyDrink)).toBe(152);
-    expect(calculateRecipeMaterialCost(dreamyDrink.ingredients, undefined, 'juicer').total).toBe(152);
-
-    // Stale fish selectedId falls back to compliant non-fish minimum price
-    const staleDetail = getSlotMaterialPrice(dreamyDrink.ingredients[0], redSalmon.id, 'juicer');
-    expect(staleDetail.price).toBe(150);
-    expect(staleDetail.candidates.some((m) => FISH_ID_NUMBERS.has(m.id))).toBe(false);
-    expect(getRecipeMaterialCost(dreamyDrink, { '0': redSalmon.id })).toBe(152);
-
     // Cache isolation: querying same IngredientSlot with undefined/pot vs juicer must not alias
     const sharedSlot = dreamyDrink.ingredients[0];
     expect(getSlotCandidateMaterials(sharedSlot, 'pot').some((m) => m.id === redSalmon.id)).toBe(true);
     expect(getSlotCandidateMaterials(sharedSlot, 'juicer').some((m) => m.id === redSalmon.id)).toBe(false);
-    expect(getSlotPricingMaterials(sharedSlot, 'pot').some((m) => m.id === redSalmon.id)).toBe(true);
-    expect(getSlotPricingMaterials(sharedSlot, 'juicer').some((m) => m.id === redSalmon.id)).toBe(false);
 
     // Sale ingredients reject fish on juicer mixed drinks
     expect(saleIngredients(dreamyDrink, { '0': redSalmon.id, '1': apple.id })).toEqual([undefined, apple]);
     expect(saleIngredients(dreamyDrink, { '0': wheatKing.id, '1': apple.id })).toEqual([wheatKing, apple]);
-
-    // Saved custom selections sanitize stale fish out of juicer dishes while keeping pot dishes and valid items
-    const sanitized = sanitizeCuisineCustom({
-      version: 1,
-      dishes: {
-        梦幻什锦饮: { '0': redSalmon.id, '1': apple.id },
-        珍稀什锦饮: { '0': redSalmon.id },
-        梦幻什锦砂锅: { '0': redSalmon.id, '1': apple.id },
-      },
-    });
-    expect(sanitized.dishes).toEqual({
-      梦幻什锦饮: { '1': apple.id },
-      梦幻什锦砂锅: { '0': redSalmon.id, '1': apple.id },
-    });
   });
 
   it('preserves fish for pot/oven mixed dishes and preserves shellfish for 潮汐优格', () => {
@@ -168,16 +129,13 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
       const recipe = findRecipe(name);
       const slot0 = getSlotCandidateMaterials(recipe.ingredients[0], recipe.appliance);
       expect(slot0.some((m) => m.id === redSalmon.id)).toBe(true);
-      expect(getRecipeMaterialCost(recipe)).toBe(132);
       expect(cookingDetails[name].slotItems[0]).toContain(String(redSalmon.id));
     }
 
     const tidalYogurt = findRecipe('潮汐优格');
     expect(tidalYogurt.appliance).toBe('juicer');
     const shellfishCandidates = getSlotCandidateMaterials(tidalYogurt.ingredients[1], tidalYogurt.appliance);
-    const shellfishPricing = getSlotPricingMaterials(tidalYogurt.ingredients[1], tidalYogurt.appliance);
     expect(shellfishCandidates.some((m) => m.id === pearlOyster.id)).toBe(true);
-    expect(shellfishPricing.some((m) => m.id === pearlOyster.id)).toBe(true);
     expect(recipeUsesItem(tidalYogurt, String(pearlOyster.id))).toBe(true);
     expect(recipeUsesItem(tidalYogurt, '41002')).toBe(false);
   });
@@ -255,40 +213,6 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
     expect(html).toContain('梦幻果王小麦');
   });
 
-  it('excludes juicer mixed drinks when pantry only has fish, while still matching with non-fish ingredients', () => {
-    expect(expandPantrySelection(['any_fish', 'freshwater_fish', 'sea_fish'], 'juicer').size).toBe(0);
-    expect(expandPantrySelection(['any_fish'], 'pot').has('meat_dish')).toBe(true);
-
-    const fishingPreset = QUICK_PANTRY_PRESETS.find((p) => p.id === 'fishing_loop')!;
-    for (const selection of [
-      ['any_fish'] as IngredientId[],
-      ['freshwater_fish'] as IngredientId[],
-      ['sea_fish'] as IngredientId[],
-      fishingPreset.ingredients,
-    ]) {
-      const result = findCraftableRecipes(selection, 'ignore', 'stamina_desc', 'all');
-      const allMatched = [...result.craftable, ...result.almostReady.map((item) => item.recipe)];
-      expect(allMatched.some((r) => r.appliance === 'juicer')).toBe(false);
-      expect(result.craftable.some((r) => r.name === '家常什锦砂锅')).toBe(true);
-      expect(result.craftable.some((r) => r.name === '家常什锦烧烤')).toBe(true);
-    }
-
-    // Single-pass generator iterable works identically
-    function* oneShotFish(): Generator<IngredientId> {
-      yield 'any_fish';
-    }
-    const fromGen = findCraftableRecipes(oneShotFish(), 'ignore');
-    expect(fromGen.craftable.some((r) => r.appliance === 'juicer')).toBe(false);
-    expect(fromGen.craftable.some((r) => r.name === '家常什锦砂锅')).toBe(true);
-
-    // Adding shellfish or apple unlocks juicer mixed drinks
-    const fishAndShellfish = findCraftableRecipes(['any_fish', 'shellfish'], 'normal_only');
-    expect(fishAndShellfish.craftable.some((r) => r.name === '家常什锦饮')).toBe(true);
-
-    const fishAndApple = findCraftableRecipes(['any_fish', 'apple'], 'ignore');
-    expect(fishAndApple.craftable.some((r) => r.name === '梦幻什锦饮')).toBe(true);
-  });
-
   it('takes only shellfish, eggs and milk among meat ingredients in the juicer', () => {
     const meatDish = MATERIAL_PRICES.filter((m) => m.cookingTags?.includes('meat_dish'));
     const allowed = meatDish.filter((m) => isMaterialAllowedForAppliance(m, 'juicer'));
@@ -304,10 +228,7 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
     for (const name of ['家常什锦饮', '珍稀什锦饮', '梦幻什锦饮'] as const) {
       const recipe = findRecipe(name);
       for (const slot of recipe.ingredients) {
-        const offered = [
-          ...getSlotCandidateMaterials(slot, recipe.appliance),
-          ...getSlotPricingMaterials(slot, recipe.appliance),
-        ];
+        const offered = getSlotCandidateMaterials(slot, recipe.appliance);
         expect(offered.filter((m) => bannedIds.has(m.id)).map((m) => m.name), name).toEqual([]);
       }
       const listed = cookingDetails[name].slotItems.flat();
@@ -323,19 +244,16 @@ describe('juicer recipes exclude fish across data, pricing, pantry, and handbook
     expect(banned.filter((m) => recipeUsesItem(synthetic, String(m.id))).map((m) => m.name)).toEqual([]);
   });
 
-  it('does not match juicer drinks from pantry picks the juicer rejects', () => {
-    const drinks = (picks: IngredientId[]) => {
-      const { craftable, almostReady } = findCraftableRecipes(picks, 'ignore');
-      return [...craftable, ...almostReady.map((item) => item.recipe)].filter((r) => r.appliance === 'juicer');
-    };
+  it('drops tags the juicer rejects when expanding the ingredients at hand', () => {
+    expect(expandPantrySelection(['any_fish', 'freshwater_fish', 'sea_fish'], 'juicer').size).toBe(0);
+    expect(expandPantrySelection(['any_fish'], 'pot').has('meat_dish')).toBe(true);
     for (const pick of ['crab', 'shrimp', 'lobster', 'sea_urchin', 'any_seafood', 'meat'] as const) {
       expect(isIngredientAllowedForAppliance(pick, 'juicer'), pick).toBe(false);
       expect(isIngredientAllowedForAppliance(pick, 'pot'), pick).toBe(true);
-      expect(drinks([pick]), pick).toEqual([]);
-      expect(findCraftableRecipes([pick], 'ignore').craftable.some((r) => r.name === '家常什锦砂锅'), pick).toBe(true);
+      expect(expandPantrySelection([pick], 'juicer').size, pick).toBe(0);
     }
     for (const pick of ['shellfish', 'egg'] as const) {
-      expect(drinks([pick]).some((r) => r.name === '家常什锦饮'), pick).toBe(true);
+      expect(expandPantrySelection([pick], 'juicer').has('meat_dish'), pick).toBe(true);
     }
   });
 });

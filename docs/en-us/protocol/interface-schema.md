@@ -167,14 +167,13 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `redeem_codes` | `tasks/Routine.json` | `MaaPetit_RedeemCodes` | `routine` | `false` | `Redeem_UseBuiltin`, `Redeem_Codes` |
 | `fishing_coastal` | `tasks/Fishing.json` | `MaaPetit_CoastalFishing` | `periodic` | `false` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_AutoRecover`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | `tasks/Fishing.json` | `MaaPetit_BazaarBridgeFishing` | `periodic` | `false` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
-| `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_MaxQuality`, `AutoCook_MaxRounds` |
+| `auto_cook` | `tasks/Cooking.json` | `MaaPetit_AutoCook` | `periodic` | `false` | `AutoCook_Scope` (case `selected` reveals `AutoCook_MaxRounds`, case `plan` reveals `AutoCook_Plan`, `AutoCook_MaxStars`, `AutoCook_Reserve`), `AutoCook_MaxQuality`, `AutoCook_MaxBatch`, `AutoCook_StopWhenFull`, `AutoCook_MiracleFeastScreenshot` |
 | `shop_bulk_buy` | `tasks/Cooking.json` | `MaaPetit_ShopBulkBuy` | `periodic` | `false` | `ShopBuy_Items`, `ShopBuy_Loops`, `ShopBuy_CustomLoops` |
 | `close_game` | `tasks/CloseGame.json` | `MaaPetit_CloseGame` | `game_control` | `false` | `CloseGame_Mode` |
 | `coastal_patrol_test` | `tasks/Fishing.json` | `MaaPetit_CoastalPatrolTest` | `developer` (hidden) | `false` | None |
 | `inspect_daily_ui` | `tasks/Fishing.json` | `MaaPetit_InspectUI` | `developer` (hidden) | `false` | `Inspect_Tag` |
 | `auto_recovery` | `tasks/AutoRecovery.json` | `MaaPetit_AutoRecovery` | `experimental` | `false` | `AutoRecovery_UseStarCode` (off by default) enables `AutoRecovery_StarCode` on Windows; `AutoRecovery_CustomMovement` switch with an ordered list of steps in `AutoRecovery_Movements` |
 | `custom_movement` | `tasks/CustomMovement.json` | `MaaPetit_CustomMovement` | `experimental` | `false` | `CustomMovement_Movements` with an ordered list of movement or wait steps |
-| `auto_cook_next` | `tasks/Cooking.json` | `MaaPetit_AutoCookNext` | `experimental` | `false` | `AutoCookNext_Scope` (case `selected` reveals `AutoCookNext_SelectedPortions`, case `plan` reveals `AutoCookNext_Plan`, `AutoCookNext_MaxStars`, `AutoCookNext_Reserve`), `AutoCookNext_MaxQuality`, `AutoCookNext_MaxBatch`, `AutoCookNext_StopWhenFull`, `AutoCookNext_MiracleFeastScreenshot` |
 | `daily_routine` | `tasks/Daily.json` | `MaaPetit_DailyRoutine` | `daily` (dev placeholder) | `false` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | `tasks/Daily.json` | `MaaPetit_CropMarket` | `daily` (dev placeholder) | `false` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | `tasks/Daily.json` | `MaaPetit_GalacticBazaar` | `daily` (dev placeholder) | `false` | `GameKey_Map`, `GameKey_Phone` |
@@ -266,19 +265,14 @@ All 13 Resident Assist items are `switch` options (`Yes` / `No`) overriding thei
 | `BazaarFishing_AutoEat` | `fishing_bazaar_bridge` | `switch` | `Yes`, `No` | `"Yes"` |
 | `BazaarFishing_RecordHarvest` | `fishing_bazaar_bridge` | `switch` | `Yes`, `No` | `"Yes"` |
 | `Inspect_Tag` | `inspect_daily_ui` | `input` | `tag` | `"fishing"` |
-| `AutoCook_MaxQuality` | `auto_cook` | `select` | `blue`, `purple`, `gold` | `"blue"` |
-| `AutoCook_MaxRounds` | `auto_cook` | `select` | `unlimited`, `5`, `10`, `20`, `50` | `"unlimited"` |
-| `AutoCookNext_Scope` | `auto_cook_next` | `select` | `selected` (empties `plan`, reveals `AutoCookNext_SelectedPortions`), `plan` (reveals `AutoCookNext_Plan`, `AutoCookNext_MaxStars`, `AutoCookNext_Reserve`) | `"selected"` |
-| `AutoCookNext_SelectedPortions` | `auto_cook_next` | `input` | `portions` (`pipeline_type: "int"`, `^(0\|[1-9][0-9]{0,2})$`), sent as `max_portions`: how many portions of the selected dish to cook, 0 until the ingredients run out; shown only under `selected` | `"0"` |
-| `AutoCookNext_Plan` | `auto_cook_next` | `input` | `plan` (`input_type: "cooking_plan"`): edited as a list in the UI and saved as JSON text in the shape of the `plan` the workbench Auto-Cook tab sends: `[{"recipe": recipe id, "portions": 0 to 999, "materials": [material id, fish id array or null per slot], "followPrevious": [zero-based indices linked to the preceding matching slot], "target": "unlock"}]`; 0 portions cook until the ingredients run out, and `target` appears only when the Auto-Explore tab starts the task (explore only, 0 portions, sent with `explore: true`); the Auto-Cook task options only cook learned dishes and never write `target`, and the agent does not explore an old `target: "unlock"` entry left there: with 0 portions it is dropped and named in the log, with portions it is cooked as usual | `"[]"` |
-| `AutoCookNext_MaxStars` | `auto_cook_next` | `select` | `max_stars` caps chosen ingredients at 1, 2 or 3 stars. Individual `stars` can narrow that range. | `"3"` |
-| `AutoCookNext_Reserve` | `auto_cook_next` | `input` | `reserve` (`input_type: "cooking_reserve"`) keyed by material ID or `all_fish`, e.g. `{"all_fish":{"keep":{"1":10,"2":-1}}}`. Keep 0 to 999 per level or -1 for all. Use key `"0"` for unstarred items. The largest reserve wins per level. Numeric totals and individual `stars` remain supported. | `"{}"` |
-| `AutoCookNext_MaxQuality` | `auto_cook_next` | `select` | `white`, `blue`, `purple`, `gold` | `"blue"` |
-| `AutoCookNext_MaxBatch` | `auto_cook_next` | `switch` | `Yes`, `No` | `"Yes"` |
-| `AutoCookNext_StopWhenFull` | `auto_cook_next` | `switch` | `Yes`, `No` | `"No"` |
-| `AutoCookNext_MiracleFeastScreenshot` | `auto_cook_next` | `switch` | `Yes` (reveals `AutoCookNext_MiracleFeastScreenshotDir`, `AutoCookNext_MiracleFeastScreenshotMaskUid`), `No` | `"No"` |
-| `AutoCookNext_MiracleFeastScreenshotDir` | `auto_cook_next` | `input` | `directory` (`input_type: "directory"`) | `""` |
-| `AutoCookNext_MiracleFeastScreenshotMaskUid` | `auto_cook_next` | `switch` | `Yes`, `No` | `"Yes"` |
+| `AutoCook_MaxQuality` | `auto_cook` | `select` | `white`, `blue`, `purple`, `gold` | `"blue"` |
+| `AutoCook_MaxRounds` | `auto_cook` | `select` | `unlimited` (`0`), `5`, `10`, `20`, `50`, sent as `max_rounds`; `custom` (reveals `AutoCook_CustomRounds`), `portions` (reveals `AutoCook_SelectedPortions`); shown only with `AutoCook_Scope` set to `selected` | `"unlimited"` |
+| `AutoCook_Scope` | `auto_cook` | `select` | `selected` (empties `plan`, reveals `AutoCook_MaxRounds`), `plan` (reveals `AutoCook_Plan`, `AutoCook_MaxStars`, `AutoCook_Reserve`) | `"selected"` |
+| `AutoCook_SelectedPortions` | `auto_cook` | `input` | `portions` (`pipeline_type: "int"`, `^[1-9][0-9]{0,2}$`), sent as `max_portions`: how many portions of the selected dish to cook; shown only with `AutoCook_MaxRounds` set to `portions` | `"5"` |
+| `AutoCook_Plan` | `auto_cook` | `input` | `plan` (`input_type: "cooking_plan"`): edited as a list in the UI and saved as JSON text in the shape of the `plan` the workbench Auto-Cook tab sends: `[{"recipe": recipe id, "portions": 0 to 999, "materials": [material id, list of material ids, or null per slot], "target": "unlock"}]`; 0 portions cook until the ingredients run out, a list in `materials` means any of them may be used (the next one when one runs out), an ingredient group `"group:<group>"` may stand where a material id does, and `target` appears only when the Auto-Explore tab starts the task (explore only, 0 portions, sent with `explore: true`); the Auto-Cook task options only cook learned dishes and never write `target`, and the agent does not explore an old `target: "unlock"` entry left there: with 0 portions it is dropped and named in the log, with portions it is cooked as usual | `"[]"` |
+| `AutoCook_MaxStars` | `auto_cook` | `select` | `1` (1★ only), `2` (2★ and below), `3` (any stars), sent as `max_stars`; limits only the ingredients chosen in the plan, and an ingredient with a star range of its own in `AutoCook_Reserve` follows its own | `"3"` |
+| `AutoCook_Reserve` | `auto_cook` | `input` | `reserve` (`input_type: "cooking_reserve"`): edited as a list in the UI and saved as JSON text `{"material id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`, the shape of the tab's `reserve`: `stars` are the star levels the ingredient may use (1 to 3; `max_stars` when left out), `keep` how many of each star level to leave (0 to 999, a level left out keeps none), and a material without star levels uses `"0"` only and no `stars`; the old format `{"material id": 0 to 999}` (all star levels together) still reads; kept only in slots whose ingredient the plan chooses | `"{}"` |
+| `AutoCook_StopWhenFull` | `auto_cook` | `switch` | `Yes`, `No` | `"No"` |
 | `ShopBuy_Items` | `shop_bulk_buy` | `checkbox` | `meat`, `egg`, `milk` | All 3 checked |
 | `ShopBuy_Loops` | `shop_bulk_buy` | `select` | `5`, `10`, `20`, `30`, `50`, `custom` (reveals `ShopBuy_CustomLoops`) | `"10"` |
 | `ShopBuy_CustomLoops` | `shop_bulk_buy` | `input` | `custom_loops` (`^[1-9][0-9]{0,2}$`, `pipeline_type: "int"`, 1-999) | `"15"` |
@@ -440,6 +434,7 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `TreeChopping_LineWalk` | Walking Mode | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
+| `TreeChopping_PickupOnMove` | Pick Up Along the Way | switch | No | `Yes`, `No` |
 | `TreeChopping_AutoEat` | Auto-Eat Food at 0 Strength | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |

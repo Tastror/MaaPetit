@@ -4,6 +4,7 @@ import i18n, { uiLanguage } from '@/i18n';
 import { creatures, localizedCreatureName } from '@/utils/handbookCreatures';
 import { FISH_TRAD_TO_SIMP, OCR_FISH_ALIASES } from '@/utils/fishRarity';
 import { MATERIAL_PRICES } from '@/utils/materialPrices';
+import { lookupHarvestPriceInfo } from '@/utils/harvestStats';
 import { lookupFishHandbookPrice } from '@/utils/fishingOverlayStats';
 import { loadFishingProfitSettings, getEffectiveSoupMultiplier, lookupFishPriceInfo,
   normalizeStarWeights, FISHING_PROFIT_STORAGE_KEY } from '@/utils/fishingProfit';
@@ -48,14 +49,30 @@ export function islandResources(lang: ReturnType<typeof uiLanguage>) {
     return info ? [[name, { name: localizedCreatureName(name, lang) || name,
       prices: info.sellPrices, rarity: info.rarity, soup: info.soupEligible, book: lookupFishHandbookPrice(name) }]] : [];
   }));
+  const shorePrices = Object.fromEntries(
+    MATERIAL_PRICES.filter(e => e.category === 'coastal').flatMap(e => {
+      const info = lookupHarvestPriceInfo(e.name, 'shore');
+      return info ? [[e.name, {
+        name: localizedCreatureName(e.name, lang) || e.name,
+        prices: info.sellPrices,
+        rarity: info.rarity,
+        book: info.sellPrices[0],
+      }]] : [];
+    }),
+  );
   const names = Object.fromEntries(creatures.filter(item => item.kind !== 'fish').map(item => {
     const name = item.names['zh-CN'];
     return [name, localizedCreatureName(name, lang)];
   }));
-  return { lang, words, prices, names, variants: FISH_TRAD_TO_SIMP, aliases: OCR_FISH_ALIASES, unpriced: '—' };
+  return { lang, words, prices, shorePrices, names, variants: FISH_TRAD_TO_SIMP, aliases: OCR_FISH_ALIASES, unpriced: '—' };
 }
 
-export function useIslandResources(enabled: boolean, theme: string, appTheme: string) {
+export function useIslandResources(
+  enabled: boolean,
+  theme: string,
+  appTheme: string,
+  scene: 'fish' | 'beachcombing' = 'fish',
+) {
   const { t, i18n } = useTranslation();
   const [revision, refresh] = useState(0);
   const lang = uiLanguage(i18n.language);
@@ -89,8 +106,8 @@ export function useIslandResources(enabled: boolean, theme: string, appTheme: st
     const { p1, p2, p3 } = normalizeStarWeights(settings.starWeights);
     return { ...resources, harvestBase, attempt,
       insect: t('stats.harvest.kinds.insect.shortLabel'), shore: t('stats.harvest.kinds.shore.shortLabel'),
-      newCount: t('stats.harvest.common.newCount', { n: '{{n}}' }), scene: 'fish', theme: resolved, more: t('common.more'),
+      newCount: t('stats.harvest.common.newCount', { n: '{{n}}' }), scene, theme: resolved, more: t('common.more'),
       weights: [p1, p2, p3], multiplier: getEffectiveSoupMultiplier(settings),
       sellRadiant: settings.radiantPolicy === 'sell_star3', all: settings.soupScope === 'all_eligible' };
-  }, [resources, revision, theme, appTheme, t]);
+  }, [resources, revision, theme, appTheme, scene, t]);
 }

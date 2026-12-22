@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import tomllib
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from changelog_fragments import CANONICAL_HEADINGS, FRAGMENTS_DIR, collect_fragments
@@ -65,11 +67,12 @@ def api(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
         raise RuntimeError(f"GitHub {method} {path} failed: HTTP {error.code}") from error
 
 
-def find_release(tag: str):
+def find_release(tag: str, *, fetch=None):
     # List authenticated releases so interrupted drafts are included as well.
+    getter = fetch or api
     page = 1
     while True:
-        releases = api(f"releases?per_page=100&page={page}")
+        releases = getter(f"releases?per_page=100&page={page}")
         for release in releases:
             if release["tag_name"] == tag:
                 return release
@@ -185,7 +188,148 @@ def report(message: str):
             stream.write(message + "\n")
 
 
-def release_notes(version: str, tag: str, sha: str, *, assets: Collection[str] = ()) -> str:
+DOWNLOAD_SECTION_START = "<!-- MAAPETIT-DOWNLOAD-TABLE:START -->"
+DOWNLOAD_SECTION_END = "<!-- MAAPETIT-DOWNLOAD-TABLE:END -->"
+DOWNLOAD_SECTION_RE = re.compile(
+    rf"{re.escape(DOWNLOAD_SECTION_START)}.*?{re.escape(DOWNLOAD_SECTION_END)}",
+    re.DOTALL,
+)
+REFRESH_RETRY_DELAYS = (2.0, 4.0)
+TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+TRANSIENT_HTTP_RE = re.compile(r"\bHTTP (429|500|502|503|504)\b")
+
+
+def _shields_segment(text: str) -> str:
+    escaped = text.replace("-", "--").replace("_", "__").replace(" ", "_")
+    return urllib.parse.quote(escaped, safe="_.-")
+
+
+def _badge(label: str, message: str, color: str, logo: str | None = None) -> str:
+    encoded_label = _shields_segment(label)
+    encoded_message = _shields_segment(message)
+    query = f"?logo={urllib.parse.quote(logo, safe='')}&logoColor=white" if logo else ""
+    return f"https://img.shields.io/badge/{encoded_label}-{encoded_message}-{color}{query}"
+
+
+def _download_badge(label: str, message: str, color: str, logo: str | None, url: str) -> str:
+    alt = f"{label} {message}"
+    return f"[![{alt}]({_badge(label, message, color, logo)})]({url})"
+
+
+def _pending_badge(label: str, message: str, logo: str | None = None) -> str:
+    alt = f"{label} {message}"
+    return f"![{alt}]({_badge(label, message, 'lightgrey', logo)})"
+
+
+def _is_transient_api_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in TRANSIENT_HTTP_CODES
+    if isinstance(error, (urllib.error.URLError, TimeoutError)):
+        return True
+    cause = error.__cause__
+    if isinstance(cause, urllib.error.HTTPError) and cause.code in TRANSIENT_HTTP_CODES:
+        return True
+    return isinstance(error, RuntimeError) and TRANSIENT_HTTP_RE.search(str(error)) is not None
+
+
+def _api_with_retry(path: str, method: str = "GET", data=None, *, missing_ok: bool = False):
+    for attempt in range(len(REFRESH_RETRY_DELAYS) + 1):
+        try:
+            return api(path, method=method, data=data, missing_ok=missing_ok)
+        except Exception as error:
+            if attempt >= len(REFRESH_RETRY_DELAYS) or not _is_transient_api_error(error):
+                raise
+            time.sleep(REFRESH_RETRY_DELAYS[attempt])
+
+
+def render_download_section(
+    version: str,
+    tag: str,
+    sha: str | None = None,
+    *,
+    assets: Collection[str] | None = None,
+) -> str:
+    repo = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}"
+    doc_ref = urllib.parse.quote(sha or tag, safe="/")
+    macos_guide = f"{repo}/blob/{doc_ref}/docs/zh-cn/manual/macos.md"
+    dl_base = f"{repo}/releases/download/{urllib.parse.quote(tag, safe='')}/"
+    prefix = f"MaaPetit-v{version}"
+
+    def dl_url(filename: str) -> str:
+        return dl_base + urllib.parse.quote(filename, safe="")
+
+    installer = f"{prefix}-win-x86_64-setup.exe"
+    win_zip = f"{prefix}-win-x86_64.zip"
+    mac_dmg = f"{prefix}-macos-aarch64.dmg"
+    mac_zip = f"{prefix}-macos-aarch64.zip"
+    linux_tar = f"{prefix}-linux-x86_64.tar.gz"
+
+    if assets is None:
+        # Backward compatibility for callers that do not pass an explicit asset list:
+        # only assume the always-built Windows portable archive, never optional/async installers.
+        has_installer = False
+        has_win_zip = True
+        has_mac_dmg = False
+        has_mac_zip = False
+        has_linux_tar = False
+    else:
+        has_installer = installer in assets
+        has_win_zip = win_zip in assets
+        has_mac_dmg = mac_dmg in assets
+        has_mac_zip = mac_zip in assets
+        has_linux_tar = linux_tar in assets
+
+    win_badges: list[str] = []
+    if has_installer:
+        win_badges.append(_download_badge("Setup", "x64", "1f6feb", None, dl_url(installer)))
+    if has_win_zip:
+        win_badges.append(_download_badge("Portable", "x64", "56b4d3", None, dl_url(win_zip)))
+    if not win_badges:
+        win_badges.append(_pending_badge("x64", "待上传"))
+
+    if has_installer and has_win_zip:
+        win_note = "推荐安装包（支持后台静默更新）；便携包解压即用"
+    elif has_installer:
+        win_note = "推荐安装包（支持后台静默更新）"
+    elif has_win_zip:
+        win_note = "便携包，完整解压到独立文件夹运行"
+    else:
+        win_note = "待上传"
+
+    mac_badges: list[str] = []
+    if has_mac_dmg:
+        mac_badges.append(_download_badge("DMG", "Apple Silicon", "000000", "apple", dl_url(mac_dmg)))
+    if has_mac_zip:
+        mac_badges.append(_download_badge("ZIP", "Apple Silicon", "2ea043", "apple", dl_url(mac_zip)))
+    if not mac_badges:
+        mac_badges.append(_pending_badge("Apple Silicon", "待上传", "apple"))
+    mac_note = f"仅 Apple Silicon，DMG 拖入应用程序目录（[macOS 指南]({macos_guide})）"
+
+    linux_badges: list[str] = []
+    if has_linux_tar:
+        linux_badges.append(_download_badge("Tar.gz", "x64", "e95420", "linux", dl_url(linux_tar)))
+    if not linux_badges:
+        linux_badges.append(_pending_badge("x64", "待上传", "linux"))
+    linux_note = "便携包，解压后运行 `./MaaPetit.sh`"
+
+    lines = [
+        DOWNLOAD_SECTION_START,
+        "### 下载指引",
+        "",
+        "| 系统 | 下载 | 说明 |",
+        "| --- | --- | --- |",
+        f"| Windows | {'<br>'.join(win_badges)} | {win_note} |",
+        f"| macOS | {'<br>'.join(mac_badges)} | {mac_note} |",
+        f"| Linux | {'<br>'.join(linux_badges)} | {linux_note} |",
+        "",
+        "> 底部附件中 `*.patch.zip`、`*-update.json` 仅供软件内自动更新使用，请勿手动下载。",
+        "",
+        DOWNLOAD_SECTION_END,
+    ]
+    return "\n".join(lines)
+
+
+def release_notes(version: str, tag: str, sha: str, *, assets: Collection[str] | None = None) -> str:
     changelog = ROOT / "CHANGELOG.md"
     if not changelog.is_file():
         return _require_str(
@@ -205,22 +349,45 @@ def release_notes(version: str, tag: str, sha: str, *, assets: Collection[str] =
     repo = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}"
     base = f"{repo}/blob/{sha}/"
     body = re.sub(r"(\]\()(docs/[^)]+)(\))", lambda m: m[1] + base + m[2] + m[3], body)
-    installer = f"MaaPetit-v{version}-win-x86_64-setup.exe"
-    windows = f"下载便携包 **`MaaPetit-v{version}-win-x86_64.zip`**，完整解压到独立文件夹运行。"
-    if installer in assets:
-        windows = f"推荐使用安装包 **`{installer}`**，默认支持后台静默更新。也可{windows}"
-    # macOS artifacts are attached separately after the Windows release goes public.
-    download_notice = (
-        "> [!IMPORTANT]\n"
-        f"> **Windows** {windows}\n"
-        ">\n"
-        f"> **Apple Silicon Mac** 安装包单独上传。请在[本版附件]({repo}/releases/tag/{tag})中查找 `*-macos-aarch64.dmg`。"
-        "若未列出，本版暂未提供 Mac 安装包。"
-        f"下载后将 `MaaPetit.app` 拖入应用程序目录，配置见 [macOS 指南]({base}docs/zh-cn/manual/macos.md)。\n"
-        ">\n"
-        "> 带 `*.patch.zip`、`*-update.json` 后缀的文件仅供软件内自动更新使用，**请勿手动下载直接解压**。\n\n"
-    )
-    return download_notice + body
+    download_notice = render_download_section(version, tag, sha, assets=assets)
+    return f"{download_notice}\n\n{body}"
+
+
+def refresh_release_notes(tag: str) -> bool:
+    """Refresh the OS download badge table on an existing GitHub Release from its uploaded assets."""
+    release = _api_with_retry(f"releases/tags/{urllib.parse.quote(tag, safe='')}", missing_ok=True)
+    if release is None:
+        release = find_release(tag, fetch=_api_with_retry)
+    if release is None:
+        raise ValueError(f"Release {tag} not found")
+    existing_body = release.get("body") or ""
+    if not DOWNLOAD_SECTION_RE.search(existing_body):
+        write_outputs(refreshed="false")
+        report(f"Release {tag} has no download table markers; leaving its body unchanged.")
+        return False
+    assets: set[str] = set()
+    page = 1
+    while True:
+        batch = _api_with_retry(f"releases/{release['id']}/assets?per_page=100&page={page}")
+        for asset in batch:
+            if asset.get("state") == "uploaded" and isinstance(asset.get("name"), str):
+                assets.add(asset["name"])
+        if len(batch) < 100:
+            break
+        page += 1
+    version = tag.removeprefix("v")
+    raw_sha = release.get("target_commitish")
+    sha = raw_sha if isinstance(raw_sha, str) and raw_sha else None
+    section = render_download_section(version, tag, sha, assets=assets)
+    updated_body = DOWNLOAD_SECTION_RE.sub(lambda _: section, existing_body, count=1)
+    if updated_body == existing_body:
+        write_outputs(refreshed="false")
+        report(f"Release {tag} download table is already up to date.")
+        return False
+    _api_with_retry(f"releases/{release['id']}", "PATCH", {"body": updated_body})
+    write_outputs(refreshed="true")
+    report(f"Refreshed download table on {tag} ({len(assets)} uploaded asset(s)).")
+    return True
 
 
 def write_outputs(**values: str):
@@ -788,12 +955,28 @@ def publish_release():
     report(f"Published prerelease [{tag}]({published['html_url']}) with verified attachments.")
 
 
-def main():
+def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", nargs="?", choices=("prepare", "publish"), default="publish")
-    args = parser.parse_args()
+    parser.add_argument("action", nargs="?", choices=("prepare", "publish", "refresh-notes"), default="publish")
+    parser.add_argument("--tag", default="", help="Release tag for refresh-notes (e.g. v0.3.0-beta.4)")
+    parser.add_argument(
+        "--best-effort",
+        action="store_true",
+        help="Warn instead of failing when refresh-notes hits a transient GitHub API/network error",
+    )
+    args = parser.parse_args(argv)
     if args.action == "prepare":
         prepare_release()
+    elif args.action == "refresh-notes":
+        if not args.tag:
+            parser.error("--tag is required for refresh-notes")
+        try:
+            refresh_release_notes(args.tag)
+        except (RuntimeError, urllib.error.URLError, TimeoutError, OSError) as error:
+            if not args.best_effort:
+                raise
+            write_outputs(refreshed="false")
+            report(f"::warning::Failed to refresh release download table for {args.tag}: {error}")
     else:
         publish_release()
 

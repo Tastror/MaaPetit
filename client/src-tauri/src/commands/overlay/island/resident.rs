@@ -355,7 +355,11 @@ impl Resident {
         changed: bool,
     ) -> (&'a FishingOverlayOptions, bool) {
         let requested = o.island_scene.as_deref().unwrap_or("fish");
-        let fixed_harvest = matches!(requested, "insect" | "shore");
+        let fixed_harvest = requested == "insect"
+            || (requested == "shore"
+                && o.native_summary
+                    .as_ref()
+                    .is_none_or(|c| c["scene"] != "beachcombing"));
         let listen = o.watch_harvest && !o.fishing_active && !o.preview;
         if !listen && !fixed_harvest {
             if self.derived.is_some() {
@@ -403,7 +407,12 @@ impl Resident {
             let v = &self.current;
             derived.visible |= !v.is_null();
             derived.fishing_active = v["scene"] == "fish";
-            if !derived.fishing_active {
+            if derived.fishing_active {
+                if let Some(mut c) = o.native_summary.clone() {
+                    c["scene"] = json!("fish");
+                    derived.native_summary = Some(c);
+                }
+            } else {
                 derived.fishing_run_id = None
             }
             let active_harvest = matches!(v["scene"].as_str(), Some("insect" | "shore"));

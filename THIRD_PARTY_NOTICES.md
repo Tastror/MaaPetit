@@ -43,6 +43,8 @@ JS 和 Rust 依赖的精确版本见 `client/pnpm-lock.yaml` 和 `client/src-tau
 
 `client/src/data/handbook/neighborGiftTags.json` 的友邻礼物标签物品清单（家具、服饰按颜色、材质、风格、细分归类，以及生物分组）整理自[星布谷地 BWIKI](https://wiki.biligame.com/xbgd/) 的[家具筛选](https://wiki.biligame.com/xbgd/家具筛选)、[服饰筛选](https://wiki.biligame.com/xbgd/服饰筛选)和[生物筛选](https://wiki.biligame.com/xbgd/生物筛选)页面（2026-12-20 获取），按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 使用，仅用于友邻图鉴里礼物标签的物品清单；这是玩家整理的资料，不是官方数据，可能不全；游戏数据权利归相应权利人。
 
+`client/src/data/handbook/furniture.json`、`client/src/data/handbook/clothing.json` 的家具和服饰资料（分类、尺寸、颜色、材质、套组、售价、制作材料与获取方式）以及 `client/src/data/handbook/locales/living.json` 的多语言标签，由 `scripts/sync_living_catalog.py` 从 [gameta.gg 星布谷地资料站](https://gameta.gg/petit-planet/zh-hans/) 公开页面整理，仅用于图鉴显示、检索和材料计算；该站是玩家资料站，不是官方数据，游戏数据权利归相应权利人。侧边栏「家具」「服饰」的图标（`client/src/assets/icons/nav-furniture.webp`、`nav-clothing.webp`）由[星布谷地 BWIKI](https://wiki.biligame.com/xbgd/) 的「花野栖居舞台」「寻梦星河连衣裙」物品图标裁边缩小而成，游戏美术素材权利归相应权利人。
+
 `resource/data/flower_inventory.npz` 由 `scripts/build_flower_atlas.py` 根据[星布谷地 BWIKI 花卉图鉴](https://wiki.biligame.com/xbgd/花卉图鉴)的花苞与花株图标生成。`resource/data/flower_ui.npz` 包含从游戏界面提取的按钮与数字识别模板。两者仅用于本地离线识别，相关游戏素材权利归相应权利人。
 
 ## PetitPlanet-TileArt

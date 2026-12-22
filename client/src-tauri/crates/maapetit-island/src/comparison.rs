@@ -54,27 +54,40 @@ type Comparison = Vec<Metric>;
 
 // One numeric pair per open drawer. Telemetry refreshes do not change the pair.
 #[derive(Default)]
-pub struct Cache(Option<([Session; 2], Comparison)>);
+pub struct Cache(Option<([Session; 2], bool, Comparison)>);
 
 impl Cache {
     pub fn project(&mut self, value: &serde_json::Value) -> Option<Comparison> {
+        self.project_for(value, false)
+    }
+
+    pub fn project_for(
+        &mut self,
+        value: &serde_json::Value,
+        beachcombing: bool,
+    ) -> Option<Comparison> {
         let Ok(pair) = <[Session; 2]>::deserialize(value) else {
             self.0 = None;
             return None;
         };
-        if let Some((previous, result)) = &self.0 {
-            if previous == &pair {
+        if let Some((previous, prev_beach, result)) = &self.0 {
+            if previous == &pair && *prev_beach == beachcombing {
                 return Some(result.clone());
             }
         }
-        let result = compare(&pair);
-        self.0 = Some((pair, result.clone()));
+        let result = compare(&pair, beachcombing);
+        self.0 = Some((pair, beachcombing, result.clone()));
         Some(result)
     }
 }
 
-fn compare([a, b]: &[Session; 2]) -> Comparison {
-    let labels = ["效率", "上鱼率", "失败率", "时均收益", "上鱼数", "耗时"];
+fn compare([a, b]: &[Session; 2], beachcombing: bool) -> Comparison {
+    let labels = if beachcombing {
+        ["效率", "捕获率", "未确认率", "时均收益", "收获数", "耗时"]
+    } else {
+        ["效率", "上鱼率", "失败率", "时均收益", "上鱼数", "耗时"]
+    };
+    let count_unit = if beachcombing { "只" } else { "条" };
     labels
         .into_iter()
         .zip(a.metrics())
@@ -109,7 +122,7 @@ fn compare([a, b]: &[Session; 2]) -> Comparison {
                 1 | 2 => format!("{v:.1}%"),
                 3 if v > 0. => format!("≈{v:.0}"),
                 3 => "—".to_owned(),
-                4 => format!("{v:.0}条"),
+                4 => format!("{v:.0}{count_unit}"),
                 _ => format!("{v:.1}分"),
             });
             Metric {
@@ -151,19 +164,29 @@ impl Group {
 // Keep just the four visible cards; a fifth group supplies the next-version delta.
 #[derive(Default)]
 pub struct Versions {
-    cached: Option<(serde_json::Value, usize, VersionList)>,
+    cached: Option<(serde_json::Value, usize, bool, VersionList)>,
 }
 
 impl Versions {
     pub fn visible(&mut self, data: &serde_json::Value, offset: &mut usize) -> Option<VersionList> {
+        self.visible_for(data, offset, false, Vec::new())
+    }
+
+    pub fn visible_for(
+        &mut self,
+        data: &serde_json::Value,
+        offset: &mut usize,
+        beachcombing: bool,
+        modes: Vec<String>,
+    ) -> Option<VersionList> {
         let count = data.as_array()?.len();
         if count == 0 {
             return None;
         }
 
         *offset = (*offset).min(count.saturating_sub(4));
-        if let Some((source, previous, result)) = &self.cached {
-            if *previous == *offset && source == data {
+        if let Some((source, previous, prev_beach, result)) = &self.cached {
+            if *previous == *offset && *prev_beach == beachcombing && source == data {
                 return Some(result.clone());
             }
         }
@@ -176,6 +199,11 @@ impl Versions {
                 best = Some(i);
             }
         }
+        let (count_unit, rate_label, fail_label) = if beachcombing {
+            ("只", "捕获率", "未确认率")
+        } else {
+            ("条", "上鱼率", "失败率")
+        };
         let cards = groups
             .iter()
             .enumerate()
@@ -199,7 +227,7 @@ impl Versions {
                 VersionCard {
                     title: g.title.chars().take(64).collect(),
                     summary: format!(
-                        "{} 场 · {} 条 · {:.0} 分",
+                        "{} 场 · {} {count_unit} · {:.0} 分",
                         g.count,
                         g.catches,
                         (g.seconds / 60.).round()
@@ -210,7 +238,7 @@ impl Versions {
                         "—".into()
                     },
                     detail: format!(
-                        "上鱼率 {:.1}%       失败率 {:.1}%       时均收益 ≈{income:.0}",
+                        "{rate_label} {:.1}%       {fail_label} {:.1}%       时均收益 ≈{income:.0}",
                         rate(g.catches),
                         rate(g.failures)
                     ),
@@ -229,8 +257,9 @@ impl Versions {
             cards,
             count,
             offset: *offset,
+            modes,
         };
-        self.cached = Some((data.clone(), *offset, result.clone()));
+        self.cached = Some((data.clone(), *offset, beachcombing, result.clone()));
         Some(result)
     }
 }

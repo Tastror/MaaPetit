@@ -1,21 +1,12 @@
 /**
- * 《星布谷地》（Petit Planet）全量材料价格目录与料理槽位材料价计算引擎。
+ * 《星布谷地》（Petit Planet）全量材料价格目录，和料理槽位能放哪些材料。
  *
- * 数据源（与 Python/Rust 端共享同一份 JSON）：
- * - `resource/data/material_prices.json`：616 条材料的回收价（生物含 1/2/3 星三档）与商店购买价；
- * - `resource/data/cooking_ingredients.json`：49 个槽位标签的显式「做菜可用食材表」。
- *
- * 料理槽位材料价口径（取合规候选中的最低价，不取均值）：
- * - 普通档槽位走做菜可用食材表：采摘材料 + 基础花优先；无采摘来源的标签（谷物、颜色蔬菜、
- *   具体作物等）回退普通培育作物；鱼鲜类为全部普通 1 星成员；瘦小作物不计入；
- * - 紫/金槽位不走食材表，按材料目录严格取特优(q2)/顶级(q3)成员；
- * - 商店直售食材（肉/蛋/奶）按购买价（10 碎钱），其余按 1 星回收价。
+ * 数据源（与 Python/Rust 端共享同一份 JSON）：`resource/data/material_prices.json`，616 条材料的回收价
+ * （生物含 1/2/3 星三档）与商店购买价。
  */
 
 import rawMaterialPrices from '@resource-data/material_prices.json';
-import rawCookingIngredients from '@resource-data/cooking_ingredients.json';
 import type { CookingApplianceId, IngredientId, IngredientSlot } from './cuisineRecipes';
-import { matchesPinyinText } from './pinyinSearch';
 
 export type MaterialCategory =
   | 'aquatic'
@@ -52,42 +43,14 @@ export interface MaterialPriceEntry {
 /** 单道菜的用户自定义槽位选择：槽位下标（字符串键） -> 材料 ID */
 export type SlotSelections = Record<string, number>;
 
-/** 全部菜品的自定义选择：菜谱 id -> 槽位选择 */
-export type RecipeSlotSelections = Record<string, SlotSelections>;
-
 interface RawMaterialPricesFile {
   readonly version: string;
   readonly items: readonly MaterialPriceEntry[];
 }
 
-export interface SlotPriceDetail {
-  readonly slot: IngredientSlot;
-  readonly candidates: readonly MaterialPriceEntry[];
-  /** 本槽位计入的材料价（合规候选最低价） */
-  readonly price: number | null;
-  readonly minPrice: number | null;
-  readonly maxPrice: number | null;
-}
-
-export interface RecipeMaterialCostResult {
-  readonly total: number | null;
-  readonly slots: readonly SlotPriceDetail[];
-}
-
 const dataset = rawMaterialPrices as unknown as RawMaterialPricesFile;
 
-export const MATERIAL_PRICES_VERSION: string = dataset.version;
-
 export const MATERIAL_PRICES: ReadonlyArray<MaterialPriceEntry> = dataset.items;
-
-interface RawCookingIngredientsFile {
-  readonly version: string;
-  readonly slots: Readonly<Record<string, { readonly materialIds: readonly number[] }>>;
-}
-
-const cookingTable = rawCookingIngredients as unknown as RawCookingIngredientsFile;
-
-export const COOKING_INGREDIENTS_VERSION: string = cookingTable.version;
 
 const MATERIAL_BY_ID = new Map<number, MaterialPriceEntry>(
   MATERIAL_PRICES.map((entry) => [entry.id, entry]),
@@ -125,33 +88,6 @@ export function getMaterialSellPrice(
   }
   return entry.sellPrices[0];
 }
-
-/**
- * 获取料理计算口径下的材料单价（碎钱）：
- * - 商店直售食材（肉/蛋/奶）按购买价（10 碎钱）
- * - 其余材料按指定星级回收价（默认 1 星）
- */
-export function getMaterialCookingCost(
-  entry: MaterialPriceEntry,
-  star: MaterialStar = 1,
-): number {
-  if (entry.buyPrice !== undefined) {
-    return entry.buyPrice;
-  }
-  return getMaterialSellPrice(entry, star);
-}
-
-/** 做菜可用食材表：标签 -> 材料条目（按表内顺序，去重） */
-const COOKING_SLOT_MATERIALS = new Map<IngredientId, readonly MaterialPriceEntry[]>(
-  Object.entries(cookingTable.slots).map(([tag, def]) => {
-    const entries: MaterialPriceEntry[] = [];
-    for (const id of def.materialIds) {
-      const entry = MATERIAL_BY_ID.get(id);
-      if (entry) entries.push(entry);
-    }
-    return [tag as IngredientId, entries];
-  }),
-);
 
 /** 不能放进榨汁机的食材标签（游戏内实测；荤菜里贝类、蛋能放，奶本来就有榨汁机菜谱在用） */
 export const JUICER_BANNED_TAGS: ReadonlySet<IngredientId> = new Set([
@@ -209,7 +145,6 @@ function filterByMinQuality(
 // 槽位对象在菜谱数据中是稳定的模块常量，用 WeakMap 按厨具缓存计算结果，
 // 避免每张卡片每次渲染重复扫描可烹饪材料表。
 type SlotCache = WeakMap<IngredientSlot, Map<string, readonly MaterialPriceEntry[]>>;
-const SLOT_PRICING_CACHE: SlotCache = new WeakMap();
 const SLOT_CANDIDATE_CACHE: SlotCache = new WeakMap();
 
 function readSlotCache(
@@ -232,41 +167,6 @@ function writeSlotCache(
     cache.set(slot, byAppliance);
   }
   byAppliance.set(appliance ?? '', value);
-}
-
-/**
- * 槽位的默认计价候选（决定「不指定」时的最低价）：
- * - 普通档槽位取做菜可用食材表（多标签槽位取并集，采摘优先口径）；
- * - 紫/金槽位按材料目录取达到最低品质要求的成员（最低价仍落在紫档）；
- * - 传入 appliance 时额外按厨具规则过滤（如榨汁机排除鱼类）。
- */
-export function getSlotPricingMaterials(
-  slot: IngredientSlot,
-  appliance?: CookingApplianceId,
-): readonly MaterialPriceEntry[] {
-  const cached = readSlotCache(SLOT_PRICING_CACHE, slot, appliance);
-  if (cached) return cached;
-
-  let result: readonly MaterialPriceEntry[];
-  if (slot.quality !== 'normal') {
-    // 紫/金槽的计价候选与下拉候选是同一集合
-    result = getSlotCandidateMaterials(slot, appliance);
-  } else {
-    const merged: MaterialPriceEntry[] = [];
-    const seen = new Set<number>();
-    for (const id of slot.accepts) {
-      for (const entry of COOKING_SLOT_MATERIALS.get(id) ?? []) {
-        if (!isMaterialAllowedForAppliance(entry, appliance)) continue;
-        if (!seen.has(entry.id)) {
-          seen.add(entry.id);
-          merged.push(entry);
-        }
-      }
-    }
-    result = merged;
-  }
-  writeSlotCache(SLOT_PRICING_CACHE, slot, appliance, result);
-  return result;
 }
 
 /**
@@ -296,85 +196,4 @@ export function getSlotCandidateMaterials(
   }
   writeSlotCache(SLOT_CANDIDATE_CACHE, slot, appliance, result);
   return result;
-}
-
-/** 按中文名 / 全拼 / 拼音首字母 / 中拼混输（不区分大小写、包含匹配）过滤材料列表 */
-export function searchMaterials(
-  query: string,
-  pool: readonly MaterialPriceEntry[] = MATERIAL_PRICES,
-): readonly MaterialPriceEntry[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return pool;
-  return pool.filter(
-    (m) =>
-      m.name.includes(q) ||
-      m.pinyin.includes(q) ||
-      m.pinyinInitials.includes(q) ||
-      matchesPinyinText(m.name, q),
-  );
-}
-
-/**
- * 计算单个料理槽位的材料价明细：
- * - 指定 selectedId 时直接取该材料单价（候选即该材料，用于悬停列举）；
- *   只接受该槽下拉候选内的材料，越界/错槽的脏数据回退为最低价；
- * - 未指定时取合规候选中的最低价。
- */
-export function getSlotMaterialPrice(
-  slot: IngredientSlot,
-  selectedId?: number | null,
-  appliance?: CookingApplianceId,
-): SlotPriceDetail {
-  if (selectedId != null) {
-    const entry = getSlotCandidateMaterials(slot, appliance).find((m) => m.id === selectedId);
-    if (entry) {
-      const value = getMaterialCookingCost(entry);
-      return {
-        slot,
-        candidates: [entry],
-        price: value,
-        minPrice: value,
-        maxPrice: value,
-      };
-    }
-  }
-  const candidates = getSlotPricingMaterials(slot, appliance);
-  if (candidates.length === 0) {
-    return { slot, candidates, price: null, minPrice: null, maxPrice: null };
-  }
-  let minPrice = Infinity;
-  let maxPrice = -Infinity;
-  for (const entry of candidates) {
-    const value = getMaterialCookingCost(entry);
-    if (value < minPrice) minPrice = value;
-    if (value > maxPrice) maxPrice = value;
-  }
-  return { slot, candidates, price: minPrice, minPrice, maxPrice };
-}
-
-/**
- * 计算整道食谱所有槽位的材料价之和。
- * selections 为用户自定义槽位选择（槽位下标 -> 材料 ID），被指定的槽位取该材料单价，其余取最低价。
- * 无固定槽位的料理（神秘料理 / 奇迹盛宴）返回 total: null。
- */
-export function calculateRecipeMaterialCost(
-  ingredients: readonly IngredientSlot[],
-  selections?: SlotSelections,
-  appliance?: CookingApplianceId,
-): RecipeMaterialCostResult {
-  if (ingredients.length === 0) {
-    return { total: null, slots: [] };
-  }
-  const slots = ingredients.map((slot, index) => {
-    const selectedId = selections ? selections[index] : undefined;
-    return getSlotMaterialPrice(slot, selectedId != null ? selectedId : null, appliance);
-  });
-  let total = 0;
-  for (const detail of slots) {
-    if (detail.price === null) {
-      return { total: null, slots };
-    }
-    total += detail.price;
-  }
-  return { total, slots };
 }

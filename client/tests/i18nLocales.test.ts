@@ -57,7 +57,6 @@ it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': j
       ],
       flowerWorkbench: ['capacityReferenceTitle', 'capacityReferenceLoad', 'capacityReferenceFlowers', 'capacityReferenceExceeded'],
       cropWorkbench: ['recommendationSafetyNote', 'cellGiant', 'cellAlien', 'cellEmpty', 'cellPending', 'cellKingShort', 'cellGiantShort', 'cellAlienShort'],
-      cookingWorkbench: ['pantryExactOnly', 'customizedBadge', 'ingredientCost'],
     };
     for (const [namespace, keys] of Object.entries(required)) {
       for (const key of keys) expect(messages[namespace][key]?.trim(), `${namespace}.${key}`).toBeTruthy();

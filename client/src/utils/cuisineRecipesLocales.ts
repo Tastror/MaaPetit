@@ -9,7 +9,6 @@ import type {
   DishCategoryId,
   DishQuality,
   IngredientId,
-  PantryGroupId,
 } from './cuisineRecipes';
 
 export type ExtraCookingLocale = 'zh-TW' | 'ja' | 'ko';
@@ -27,9 +26,7 @@ export interface CookingLocaleTables {
   categories: Record<DishCategoryId, { label: string; hint: string }>;
   qualities: Record<DishQuality, { label: string; short: string }>;
   buffFamilies: Record<BuffFamilyId, { label: string; summary: string }>;
-  pantryGroups: Record<PantryGroupId, string>;
   pantryOptions: Partial<Record<IngredientId, string>>;
-  pantryPresets: Record<string, { label: string; description: string }>;
   buffLabels: Record<string, string>;
   tagLabels: Record<string, string>;
   slotLabels: Record<string, string>;
@@ -69,13 +66,6 @@ export const EXTRA_COOKING_LOCALES: Record<ExtraCookingLocale, CookingLocaleTabl
       happy: { label: '快樂傳遞', summary: '與他人分享料理，共同恢復體力並獲得增益' },
       mystery: { label: '神祕的味道', summary: '神祕料理帶來的奇特風味（180 秒；去趟洗手間會好些）' },
       none: { label: '純回體力', summary: '僅恢復體力，常用於自動掛機進食' },
-    },
-    pantryGroups: {
-      fish: '魚類（釣魚）',
-      seafood: '海鮮（趕海）',
-      grain_dairy: '穀物、奶蛋與肉類',
-      vegetable: '蔬菜與蘑菇',
-      fruit_flower: '水果與鮮花',
     },
     pantryOptions: {
       any_fish: '魚類',
@@ -125,12 +115,6 @@ export const EXTRA_COOKING_LOCALES: Record<ExtraCookingLocale, CookingLocaleTabl
       dragon_fruit: '火龍果',
       passion_fruit: '百香果',
       flower: '鮮花',
-    },
-    pantryPresets: {
-      fishing_loop: { label: '釣魚自循環', description: '僅用釣魚取得的普通魚製作掛機體力菜（零稀有料）' },
-      beachcombing_loop: { label: '趕海自循環', description: '僅用普通海鮮／蝦／蟹／貝類製作補體力菜' },
-      fishing_plus_farm: { label: '釣魚 + 農田', description: '搭配小麥、水稻、番茄做出釣魚之力與高效率主食' },
-      farm_basics: { label: '基礎農產品', description: '僅用常見穀物、蔬果與普通蘑菇製作日常料理' },
     },
     buffLabels: {
       大力播洒一阶: '大力播灑一階',
@@ -301,13 +285,6 @@ export const EXTRA_COOKING_LOCALES: Record<ExtraCookingLocale, CookingLocaleTabl
       mystery: { label: '謎の風味', summary: '謎の料理による不思議な味（180 秒。トイレに行くと落ち着きます）' },
       none: { label: 'スタミナ回復のみ', summary: '純粋なスタミナ回復用。自動周回時の食事に便利' },
     },
-    pantryGroups: {
-      fish: '魚（釣り）',
-      seafood: '魚介類（潮干狩り）',
-      grain_dairy: '穀物・乳卵・肉類',
-      vegetable: '野菜・キノコ',
-      fruit_flower: '果物・花',
-    },
     pantryOptions: {
       any_fish: '魚類',
       freshwater_fish: '淡水魚',
@@ -356,12 +333,6 @@ export const EXTRA_COOKING_LOCALES: Record<ExtraCookingLocale, CookingLocaleTabl
       dragon_fruit: 'ドラゴンフルーツ',
       passion_fruit: 'パッションフルーツ',
       flower: '花',
-    },
-    pantryPresets: {
-      fishing_loop: { label: '釣り自給ループ', description: '釣れた通常魚だけで作れる放置用スタミナ料理（レア食材なし）' },
-      beachcombing_loop: { label: '潮干狩り自給ループ', description: '通常の魚介・エビ・カニ・貝だけで作れる回復料理' },
-      fishing_plus_farm: { label: '釣り + 農作', description: '魚と小麦・米・トマトを組み合わせて釣りバフ＆高効率主食を作成' },
-      farm_basics: { label: '基本の農作物', description: '定番の穀物・野菜・果物と通常キノコだけで作れる日常料理' },
     },
     buffLabels: {
       大力播洒一阶: '力強い種まき Lv.1',
@@ -532,13 +503,6 @@ export const EXTRA_COOKING_LOCALES: Record<ExtraCookingLocale, CookingLocaleTabl
       mystery: { label: '수수께끼의 맛', summary: '수수께끼 요리의 알 수 없는 맛(180초, 화장실에 다녀오면 나아짐)' },
       none: { label: '스태미나 회복 전용', summary: '순수 스태미나 회복용으로 자동 실행 식사에 적합' },
     },
-    pantryGroups: {
-      fish: '물고기(낚시)',
-      seafood: '해산물(갯벌)',
-      grain_dairy: '곡물·유제품·고기',
-      vegetable: '채소·버섯',
-      fruit_flower: '과일·꽃',
-    },
     pantryOptions: {
       any_fish: '어류',
       freshwater_fish: '민물고기',
@@ -587,12 +551,6 @@ export const EXTRA_COOKING_LOCALES: Record<ExtraCookingLocale, CookingLocaleTabl
       dragon_fruit: '용과',
       passion_fruit: '패션프루트',
       flower: '꽃',
-    },
-    pantryPresets: {
-      fishing_loop: { label: '낚시 자급 루프', description: '낚시로 얻은 일반 물고기만으로 만드는 자동용 스태미나 요리' },
-      beachcombing_loop: { label: '갯벌 자급 루프', description: '일반 해산물·새우·게·조개만으로 만드는 회복 요리' },
-      fishing_plus_farm: { label: '낚시 + 농사', description: '물고기와 밀·쌀·토마토를 조합해 낚시 버프와 고효율 주식 조리' },
-      farm_basics: { label: '기본 농산물', description: '흔한 곡물·채소·과일과 일반 버섯만으로 만드는 일상 요리' },
     },
     buffLabels: {
       大力播洒一阶: '힘찬 파종 1단계',

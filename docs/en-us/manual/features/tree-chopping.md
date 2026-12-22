@@ -1,6 +1,10 @@
 # Auto Tree Chopping
 
-**Auto Pickup** is on by default for the white-line route (including sideways walking), the low-angle backward route and the blind route. Turn it off to skip individual pickups, then use Planet Construction to collect the drops in bulk. Map selection always picks up wood and verifies receipts, so this switch is hidden on that route.
+**Auto Pickup** is on by default for the white-line route (including sideways walking), the low-angle backward route and the blind route. To collect drops scattered along the road, enable **Pick Up Along the Way** under **Auto Pickup**. The resident assistant can stay off.
+
+At the end of each walking step, the task checks for the plain `[F] Pick Up` prompt and holds the interact key for the same duration as the resident assistant. It leaves each movement key press intact and keeps the original route and tree selection. Other items with the same prompt also qualify. A prompt that disappears before a step ends may be missed, especially on long blind-route crossings.
+
+Turning off **Auto Pickup** disables both types of pickup. You can then use Planet Construction to collect drops in bulk. Map selection always picks up wood and verifies receipts, so both switches are hidden on that route.
 
 ## Interval notifications
 
@@ -200,6 +204,8 @@ The task stops when it reaches the end of the line, when the game reports multip
 | **Walking Mode** | `Facing forward, W to walk (default)` | With every tree on one side of the road, choose **Sideways: trees on the left (D)** or **…on the right (A)**; see [All Trees on One Side: Sideways](#all-trees-on-one-side-sideways). |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | Used only when facing forward. The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |
+| **Auto Pickup** | `On` | Checks for a pickup prompt before holding the interact key after each tree. |
+| **Pick Up Along the Way** | `Off` | Available under **Auto Pickup**. Responds only to the plain pick-up prompt while travelling. Skips snowballs, harvesting and chests. |
 | **Auto-Eat Food at 0 Strength** | `On` | Presses `Z` to eat quick-bar food when out of Strength, then finishes the remaining swing time; stops safely when no food is left. |
 
 ### Setting the Daylight Hours

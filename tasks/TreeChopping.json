@@ -242,6 +242,9 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
+          "option": [
+            "TreeChopping_PickupOnMove"
+          ],
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
@@ -257,6 +260,36 @@
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
                 "auto_pickup": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "TreeChopping_PickupOnMove": {
+      "type": "switch",
+      "label": "$option.TreeChopping_PickupOnMove.label",
+      "description": "$option.TreeChopping_PickupOnMove.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "pickup_on_move": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "pickup_on_move": false
               }
             }
           }

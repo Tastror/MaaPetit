@@ -178,7 +178,7 @@ describe.each(['desktop', 'web'])('%s BotKey binding', transport => {
 
 it('exposes the HTTP status separately from a failed Web response body', async () => {
   const { apiPost } = await vi.importActual<typeof import('@/utils/backendApi')>('@/utils/backendApi');
-  vi.stubGlobal('window', { location: { host: 'test.invalid' } });
+  vi.stubGlobal('window', { location: new URL('http://localhost') });
   vi.stubGlobal('fetch', vi.fn(async () => new Response('private-response', { status: 502 })));
   try {
     await expect(apiPost('/notifications/qq/start')).rejects.toMatchObject({ status: 502 });

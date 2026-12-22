@@ -25,7 +25,8 @@ from maapetit.agent.game_view import (
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
 from maapetit.agent.navigation.controller import ForegroundInput, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
-from maapetit.agent.task_control import active_session, task_time
+from maapetit.agent.navigation.models import NavigationError
+from maapetit.agent.task_control import TaskStopped, active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
 from maapetit.paths import app_root
@@ -163,6 +164,16 @@ class PopupCooldowns:
     retry_after: dict[str, float] = field(default_factory=dict)
 
 
+def _wheel_tick(runtime: Runtime, adapter: Win32ForegroundInput, x: int, y: int, dy: int) -> bool:
+    point = runtime.cursor_position()
+    if runtime.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+        return False
+    if not adapter.wheel_tick(dy):
+        return False
+    video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
+    return True
+
+
 class Runtime:
     retry_empty_capture = False
     display_profile = DisplayProfile.WINDOWED
@@ -197,6 +208,10 @@ class Runtime:
         if session is not None:
             return session.stopped()
         return bool(self.context.tasker.stopping)
+
+    def check_stopped(self) -> None:
+        if self.stopped:
+            raise TaskStopped("任务已停止。")
 
     def _sync_session_background(self) -> None:
         session = active_session()
@@ -422,6 +437,31 @@ class Runtime:
         w, h = viewport.frame_size
         return viewport.to_reference(round(point.x*w/rect.right), round(point.y*h/rect.bottom))
 
+    @contextmanager
+    def foreground_click(self, x: int, y: int) -> Generator[None, None, None]:
+        """Process an already captured frame while the controller completes one click."""
+        self._foreground_guard(require_foreground=True)
+        self.check_stopped()
+        # Maa's default click holds for 50 ms. For feedback-driven controls
+        # submit the release immediately and always drain it, even on stop.
+        cx, cy = self._input_viewport().to_capture(x, y)
+        try:
+            if not self.controller.post_touch_down(cx, cy).wait().succeeded:
+                raise NavigationError("无法按下鼠标")
+        except BaseException:
+            self.controller.post_touch_up().wait()
+            raise
+        release = self.controller.post_touch_up()
+        try:
+            yield
+        finally:
+            succeeded = release.wait().succeeded
+            if succeeded:
+                video_annotations.publish("click", [(x, y)])
+        self.check_stopped()
+        if not succeeded:
+            raise NavigationError("前台点击失败")
+
     def click(self, x: int, y: int, *, post_delay: float = 0.45, hold_alt: bool = False) -> bool:
         self._foreground_guard()
         viewport = self._input_viewport()
@@ -568,14 +608,18 @@ class Runtime:
             return False
         self.sleep(.1)
         for _ in range(steps):
-            point = self.cursor_position()
-            if self.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+            if not _wheel_tick(self, adapter, x, y, dy):
                 return False
-            if not adapter.wheel_tick(dy):
-                return False
-            video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
             self.sleep(.075)
         return True
+
+    def scroll_hovered(self, x: int, y: int, *, dy: int) -> bool:
+        """Send one wheel event without moving or sleeping. Verify focus and pointer first."""
+        from maapetit.agent.navigation.controller import Win32ForegroundInput
+
+        self._foreground_guard(require_foreground=True)
+        adapter = self._foreground_input()
+        return isinstance(adapter, Win32ForegroundInput) and _wheel_tick(self, adapter, x, y, dy)
 
     def scroll(
         self,
@@ -727,8 +771,12 @@ class Runtime:
         unfiltered: bool = False,
     ) -> list[OCRHit]:
         source = self.capture() if frame is None else frame
-        search = self._search_roi(roi, anchor)
-        image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
+        if anchor == "natural":
+            # Supplied image already has the game's natural pixel proportions.
+            image, ocr_roi, scale_back = source, list(roi), 1.0
+        else:
+            search = self._search_roi(roi, anchor)
+            image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
         override = {
             "MaaPetit_Daily_OCR": {
                 "roi": ocr_roi,

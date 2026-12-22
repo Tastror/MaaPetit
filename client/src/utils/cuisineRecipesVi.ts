@@ -11,7 +11,6 @@ import type {
   DishCategoryId,
   DishQuality,
   IngredientId,
-  PantryGroupId,
 } from './cuisineRecipes';
 
 export const VI_APPLIANCE_LABELS: Record<CookingApplianceId, string> = {
@@ -72,14 +71,6 @@ export const VI_BUFF_FAMILIES: Record<BuffFamilyId, { label: string; summary: st
   },
 };
 
-export const VI_PANTRY_GROUPS: Record<PantryGroupId, string> = {
-  fish: 'Cá (câu cá)',
-  seafood: 'Hải Sản (nhặt bờ biển)',
-  grain_dairy: 'Ngũ Cốc, Sữa & Thịt',
-  vegetable: 'Rau Củ & Nấm',
-  fruit_flower: 'Trái Cây & Hoa',
-};
-
 export const VI_PANTRY_OPTION_LABELS: Partial<Record<IngredientId, string>> = {
   any_fish: 'Cá',
   freshwater_fish: 'Cá Nước Ngọt',
@@ -128,25 +119,6 @@ export const VI_PANTRY_OPTION_LABELS: Partial<Record<IngredientId, string>> = {
   dragon_fruit: 'Thanh Long',
   passion_fruit: 'Chanh Dây',
   flower: 'Hoa',
-};
-
-export const VI_PANTRY_PRESETS: Record<string, { label: string; description: string }> = {
-  fishing_loop: {
-    label: 'Tự cung cấp bằng câu cá',
-    description: 'Món hồi thể lực treo máy chỉ dùng cá thường câu được (không cần nguyên liệu hiếm)',
-  },
-  beachcombing_loop: {
-    label: 'Tự cung cấp bằng nhặt bờ biển',
-    description: 'Món hồi thể lực chỉ dùng hải sản / tôm / cua / sò ốc thường',
-  },
-  fishing_plus_farm: {
-    label: 'Cá + nông sản',
-    description: 'Kết hợp cá với lúa mì, lúa gạo và cà chua để có Sức Mạnh Câu Cá và món chính hiệu quả',
-  },
-  farm_basics: {
-    label: 'Nông sản cơ bản',
-    description: 'Món thường ngày chỉ dùng ngũ cốc, rau củ/trái cây phổ biến và nấm loại thường',
-  },
 };
 
 export const VI_BUFF_LABELS: Record<string, string> = {

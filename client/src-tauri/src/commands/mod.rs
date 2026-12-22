@@ -21,6 +21,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::resize::set_main_canvas,
         core_bridge::aggregator_fetch,
         core_bridge::aggregator_mutate,
+        core_bridge::aggregator_prepare,
         core_bridge::aggregator_get_icon,
         core_bridge::aggregator_cache_status,
         core_bridge::aggregator_clear_cache,
@@ -30,6 +31,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::set_redeem_code_status,
         core_bridge::get_cuisine_record,
         core_bridge::update_cuisine_record,
+        core_bridge::get_ingredient_groups,
+        core_bridge::update_ingredient_groups,
         task_video::task_video_settings,
         task_video::task_recordings,
         task_video::task_recording_directory,
@@ -162,6 +165,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::begin_subscription_notification,
         core_bridge::submit_subscription_notification,
         core_bridge::cancel_subscription_notification,
+        core_bridge::private_webhook_access,
         core_bridge::send_external_notifications,
         core_bridge::send_external_notifications_v2,
         core_bridge::test_external_notification,
@@ -258,5 +262,6 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // 匿名遥测命令
         core_bridge::telemetry_init,
         core_bridge::telemetry_set_enabled,
+        core_bridge::get_telemetry_identifiers,
     ]
 }

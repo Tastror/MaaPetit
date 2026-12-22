@@ -4,7 +4,6 @@ import type {
   DishCategoryId,
   DishQuality,
   IngredientId,
-  PantryGroupId,
 } from './cuisineRecipes';
 
 export const EN_APPLIANCE_LABELS: Record<CookingApplianceId, string> = {
@@ -65,14 +64,6 @@ export const EN_BUFF_FAMILIES: Record<BuffFamilyId, { label: string; summary: st
   },
 };
 
-export const EN_PANTRY_GROUPS: Record<PantryGroupId, string> = {
-  fish: 'Fish (Fishing)',
-  seafood: 'Seafood (Beachcombing)',
-  grain_dairy: 'Grains, Dairy & Meat',
-  vegetable: 'Vegetables & Mushrooms',
-  fruit_flower: 'Fruits & Flowers',
-};
-
 export const EN_PANTRY_OPTION_LABELS: Partial<Record<IngredientId, string>> = {
   any_fish: 'Any Fish',
   freshwater_fish: 'Freshwater Fish',
@@ -121,25 +112,6 @@ export const EN_PANTRY_OPTION_LABELS: Partial<Record<IngredientId, string>> = {
   dragon_fruit: 'Dragon Fruit',
   passion_fruit: 'Passion Fruit',
   flower: 'Flower',
-};
-
-export const EN_PANTRY_PRESETS: Record<string, { label: string; description: string }> = {
-  fishing_loop: {
-    label: 'Fishing Self-Supply',
-    description: 'AFK stamina dishes using only normal fish catches (zero rare ingredients)',
-  },
-  beachcombing_loop: {
-    label: 'Beachcombing Self-Supply',
-    description: 'Stamina dishes using only normal seafood / shrimp / crab / shellfish',
-  },
-  fishing_plus_farm: {
-    label: 'Fish + Farm Crops',
-    description: 'Combine fish with wheat, rice & tomatoes for Fishing Power and efficient staples',
-  },
-  farm_basics: {
-    label: 'Basic Farm Crops',
-    description: 'Everyday dishes using only normal grains, common veggies/fruits & mushrooms',
-  },
 };
 
 export const EN_BUFF_LABELS: Record<string, string> = {

@@ -16,9 +16,6 @@ import {
   type CuisineRecipe,
   type IngredientSlot,
 } from '@/utils/cuisineRecipes';
-import { cookingDetails } from '@/utils/handbookCooking';
-import { handbookName } from '@/utils/handbook';
-import { neighbors } from '@/utils/handbookNeighbors';
 
 const APPLIANCE_ICON_MAP: Partial<Record<CookingApplianceId, string>> = {
   pot: GAME_ICONS.appliancePot,
@@ -26,99 +23,7 @@ const APPLIANCE_ICON_MAP: Partial<Record<CookingApplianceId, string>> = {
   juicer: GAME_ICONS.applianceJuicer,
 };
 
-const SPECIAL_NPC_NAMES: Readonly<Record<'zh-TW' | 'en' | 'ja' | 'ko' | 'vi', Readonly<Record<string, string>>>> = {
-  'zh-TW': {
-    纳蕾娜: '納蕾娜',
-    莫白: '莫白',
-    格连: '格連',
-    艾莎莎尼: '艾莎莎尼',
-  },
-  en: {
-    纳蕾娜: 'Nerina',
-    莫白: 'Mobai',
-    格连: 'Glenn',
-    艾莎莎尼: 'Elsasani',
-  },
-  ja: {
-    纳蕾娜: 'ネレイナ',
-    莫白: 'モーバ',
-    格连: 'グレン',
-    艾莎莎尼: 'エササーニ',
-  },
-  ko: {
-    纳蕾娜: '네리나',
-    莫白: '모바이',
-    格连: '글렌',
-    艾莎莎尼: '엘샤샤니',
-  },
-  vi: {
-    纳蕾娜: 'Nerina',
-    莫白: 'Mobai',
-    格连: 'Glenn',
-    艾莎莎尼: 'Elsasani',
-  },
-};
-
-function isTraditionalZhLocale(language: string): boolean {
-  const lower = language.toLowerCase();
-  return lower.startsWith('zh-tw') || lower.startsWith('zh-hk') || lower.startsWith('zh-hant');
-}
-
-function localizeNpcName(zhName: string, language: string): string {
-  const neighbor = neighbors.find((n) => n.names['zh-CN'] === zhName);
-  if (neighbor) return handbookName(neighbor.names, language);
-  const lower = language.toLowerCase();
-  if (isTraditionalZhLocale(language)) return SPECIAL_NPC_NAMES['zh-TW'][zhName] ?? zhName;
-  if (lower.startsWith('zh')) return zhName;
-  if (lower.startsWith('ja')) return SPECIAL_NPC_NAMES.ja[zhName] ?? zhName;
-  if (lower.startsWith('ko')) return SPECIAL_NPC_NAMES.ko[zhName] ?? zhName;
-  if (lower.startsWith('vi')) return SPECIAL_NPC_NAMES.vi[zhName] ?? zhName;
-  return SPECIAL_NPC_NAMES.en[zhName] ?? zhName;
-}
-
-/**
- * 料理来源短标签（覆盖全库 150/165 道料理）：
- * 119 等级菜 Lv.N · 14 友邻秘制 友邻名（含 潮汐优格→纳蕾娜 兜底）· 8 奇迹 Lv.4+ ·
- * 3 生日 XX生日 · 5 任务 任务获得 · 1 节日 星礼节；自由烹饪/神秘/无记录秘制返回 null。
- */
-export function getRecipeSourceShortTag(
-  recipe: CuisineRecipe,
-  language: string,
-  t: TFunction,
-): string | null {
-  const detail = cookingDetails[recipe.name];
-  if (detail?.unlockKind === 'level' && detail.level != null) {
-    return `Lv.${detail.level}`;
-  }
-  if (recipe.category === 'miracle') {
-    return 'Lv.4+';
-  }
-  if (detail?.unlockSource) {
-    return localizeNpcName(detail.unlockSource, language);
-  }
-  const note = recipe.note.trim();
-  if (!note) return null;
-
-  const neighborMatch = /^通过(.+?)获得食谱/.exec(note);
-  if (neighborMatch) {
-    return localizeNpcName(neighborMatch[1], language);
-  }
-  const birthdayMatch = /^(.+?)生日赠礼获得$/.exec(note);
-  if (birthdayMatch) {
-    return t('cookingWorkbench.sourceBirthday', {
-      name: localizeNpcName(birthdayMatch[1], language),
-    });
-  }
-  if (note.includes('星礼节')) {
-    return t('cookingWorkbench.sourceStarGiftDay');
-  }
-  if (note.startsWith('任务')) {
-    return t('cookingWorkbench.sourceQuest');
-  }
-  return null;
-}
-
-export function getZeroSlotHint(recipe: CuisineRecipe, t: TFunction): string {
+function getZeroSlotHint(recipe: CuisineRecipe, t: TFunction): string {
   if (recipe.category === 'miracle' && recipe.tags.length > 0) {
     return t('cookingWorkbench.miracleEmptyHint', {
       tag: getRecipeTagLabel(recipe.tags[0]),

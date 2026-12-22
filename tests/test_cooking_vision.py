@@ -1025,7 +1025,7 @@ class TestCookingVision(unittest.TestCase):
         quality_cases = [c["name"] for c in cooking_cfg["option"]["AutoCook_MaxQuality"]["cases"]]
         self.assertEqual(quality_cases, ["white", "blue", "purple", "gold"])
         self.assertIn("MaaPetit_AutoCook", common)
-        self.assertEqual(common["MaaPetit_AutoCook"]["custom_action"], "maapetit.auto_cook")
+        self.assertEqual(common["MaaPetit_AutoCook"]["custom_action"], "maapetit.next.auto_cook")
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action_param"]["max_quality"], "blue")
         self.assertTrue(common["MaaPetit_AutoCook"]["custom_action_param"]["auto_max_batch"])
         self.assertIn("option.AutoCook_MaxBatch.label", zh_i18n)

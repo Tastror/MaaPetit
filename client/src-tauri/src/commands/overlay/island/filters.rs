@@ -280,7 +280,7 @@ mod tests {
         let mut host = Host::default();
         let rect = super::super::super::work_area_for_point(0, 0);
         let f = diagnostics::make_frame(&Default::default(), &[], 0);
-        host.show(f, rect, None, true, |_, _, _| (rect.left, rect.top))
+        host.show(f, rect, None, true, true, |_, _, _| (rect.left, rect.top))
             .unwrap();
         let hwnd = host.popup.as_ref().unwrap().hwnd();
         let filters = &mut host.input.filters;

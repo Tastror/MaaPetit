@@ -606,6 +606,7 @@ def run_low_angle_backward_route(
     pitch_u: float = DEFAULT_LOWANGLE_PITCH_U,
     chop_hold_s: float = tc.DEFAULT_CHOP_HOLD_S,
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_on_move: bool = False,
     walk_step_s: float = tc.DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
@@ -831,6 +832,9 @@ def run_low_angle_backward_route(
 
             lost_streak = 0
             sampler.maybe_capture_lighting_shift(frame)
+
+            if pickup_on_move and pending_step_back and not eaten_now:
+                tc.pickup_on_walk_frame(runtime, adapter, p_detector, frame)
 
             # Track chopped tiles visually across frames and filter down to never-chopped candidates.
             fresh_tiles = _track_chop_memories(

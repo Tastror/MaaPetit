@@ -37,6 +37,7 @@ vi.mock('@/stores/appStore', () => ({
 }));
 
 import { installUpdate, restartApp, matchGitHubAsset, extractChangelogForVersion, resolveUpdateCompletion, peekUpdateCompleteInfo,
+  stripReleaseDownloadSection, checkAndPrepareDownload,
   getPendingUpdateInfo, savePendingUpdateInfo, clearPendingUpdateInfo,
   saveUpdateCompleteInfo, clearUpdateCompleteInfo, consumeUpdateCompleteInfo, getLastSeenAppVersion, setLastSeenAppVersion } from '@/services/updateService';
 const info = { previousVersion: '0.2.1', newVersion: '0.2.2', releaseNote: '', timestamp: 1 };
@@ -304,5 +305,100 @@ describe('installUpdate concurrency', () => {
 
     expect(invokeMock).toHaveBeenLastCalledWith('restart_app', { afterUpdate: true });
     expect(relaunchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('release download section stripping', () => {
+  const markedNote = [
+    '<!-- MAAPETIT-DOWNLOAD-TABLE:START -->',
+    '### 下载指引',
+    '',
+    '| 系统 | 下载 | 说明 |',
+    '| --- | --- | --- |',
+    '| Windows | [![Setup x64](https://img.shields.io/badge/Setup-x64-1f6feb)](https://example.invalid/setup.exe) | 推荐安装包 |',
+    '<!-- MAAPETIT-DOWNLOAD-TABLE:END -->',
+    '',
+    '### ✨ 新功能',
+    '- 新增自动更新日志过滤',
+  ].join('\n');
+
+  it('strips marked download guidance while preserving changelog body (LF and CRLF)', () => {
+    expect(stripReleaseDownloadSection(markedNote)).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+    expect(stripReleaseDownloadSection(markedNote.replace(/\n/g, '\r\n'))).toBe('### ✨ 新功能\r\n- 新增自动更新日志过滤');
+    expect(stripReleaseDownloadSection('### ✨ 新功能\n- plain')).toBe('### ✨ 新功能\n- plain');
+    expect(stripReleaseDownloadSection('')).toBe('');
+    expect(stripReleaseDownloadSection(null)).toBe('');
+  });
+
+  it('sanitizes persisted update completion and pending update notes', async () => {
+    vi.mocked(exists).mockReset().mockResolvedValue(true);
+    saveUpdateCompleteInfo({ previousVersion: '0.3.0-beta.3', newVersion: '0.3.0-beta.4', releaseNote: markedNote, timestamp: 1 });
+    expect(peekUpdateCompleteInfo()?.releaseNote).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+
+    const resolved = resolveUpdateCompletion(
+      '0.3.0-beta.4',
+      '0.3.0-beta.3',
+      { previousVersion: '0.3.0-beta.3', newVersion: '0.3.0-beta.4', releaseNote: markedNote, timestamp: 1 },
+      '',
+      false,
+    );
+    expect(resolved?.releaseNote).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+
+    savePendingUpdateInfo({
+      versionName: 'v0.3.0-beta.4',
+      channel: 'beta',
+      releaseNote: markedNote,
+      downloadSavePath: 'beta.zip',
+      timestamp: 1,
+    });
+    const pending = await getPendingUpdateInfo('v0.3.0-beta.3', 'beta');
+    expect(pending?.releaseNote).toBe('### ✨ 新功能\n- 新增自动更新日志过滤');
+  });
+
+  it('falls back to fallbackReleaseNote when GitHub body only contains the download table', async () => {
+    const onlyTable = [
+      '<!-- MAAPETIT-DOWNLOAD-TABLE:START -->',
+      '### 下载指引',
+      '| 系统 | 下载 | 说明 |',
+      '| --- | --- | --- |',
+      '| Windows | [![Portable x64](https://img.shields.io/badge/Portable-x64-56b4d3)](https://example.invalid/win.zip) | 便携包 |',
+      '',
+      '<!-- MAAPETIT-DOWNLOAD-TABLE:END -->',
+    ].join('\n');
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'check_mirrorchyan_update') {
+        return {
+          code: 7001,
+          msg: 'CDK expired',
+          data: {
+            version_name: 'v0.3.0-beta.4',
+            release_note: `${onlyTable}\n\n### ✨ 新功能\n- 来自 Mirror酱 的更新说明`,
+          },
+        };
+      }
+      if (cmd === 'get_github_releases') {
+        return [{
+          tag_name: 'v0.3.0-beta.4',
+          prerelease: true,
+          draft: false,
+          body: onlyTable,
+          assets: [{
+            name: 'MaaPetit-v0.3.0-beta.4-win-x86_64.zip',
+            size: 1024,
+            browser_download_url: 'https://example.invalid/MaaPetit-v0.3.0-beta.4-win-x86_64.zip',
+          }],
+        }];
+      }
+      return undefined;
+    });
+
+    const result = await checkAndPrepareDownload({
+      resourceId: 'MaaPetit',
+      currentVersion: '0.3.0-beta.3',
+      channel: 'beta',
+      githubUrl: 'https://github.com/architect9331/MaaPetit',
+    });
+    expect(result?.hasUpdate).toBe(true);
+    expect(result?.releaseNote).toBe('### ✨ 新功能\n- 来自 Mirror酱 的更新说明');
   });
 });

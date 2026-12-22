@@ -88,7 +88,7 @@ These carrier nodes return `RunResult(success=True)` if executed directly; their
 
 All Python extensions register through decorators in `agent/registration.py` (`@agent_action` and `@agent_recognition`) when `agent/main.py` imports the 12 modules under `agent/action/` and 1 module under `agent/recognition/`.
 
-The codebase registers **18 `maapetit.*` namespaced custom actions**, **4 PascalCase utility/placeholder custom actions** (22 `@agent_action` handlers total), and **1 custom recognition** (`maapetit.ui_template`).
+The codebase registers **19 `maapetit.*` namespaced custom actions**, **4 PascalCase utility/placeholder custom actions** (23 `@agent_action` handlers total), and **1 custom recognition** (`maapetit.ui_template`).
 
 ### Custom Actions (`@agent_action`)
 
@@ -105,10 +105,11 @@ The codebase registers **18 `maapetit.*` namespaced custom actions**, **4 Pascal
 | `maapetit.redeem_codes` | `RedeemCodesAction` | `agent/action/claim_tasks.py` | Standard | Redeems built-in launch codes and user-supplied gift codes |
 | `maapetit.coastal_fishing` | `CoastalFishingAction` | `agent/action/coastal_fishing.py` | Standard | Coastal patrol sprint, coastline segmentation, smooth 180-deg turn, `M`-map return to sea, and fishing (supports `patrol_only: true` via `MaaPetit_CoastalPatrolTest`) |
 | `maapetit.bazaar_bridge_fishing` | `BazaarBridgeFishingAction` | `agent/action/bazaar_bridge_fishing.py` | Standard | Galactic Bazaar H-bridge patrol fishing with player-competition avoidance |
-| `maapetit.auto_cook` | `AutoCookAction` | `agent/action/cooking.py` | Standard | Continuous stovetop cooking with configurable ingredient quality range (`blue`/`purple`/`gold`) and confirmation modal handling |
+| `maapetit.auto_cook` | `AutoCookAction` | `agent/action/cooking.py` | Standard | The old Auto-Cooking; no node uses it, and it goes after a stable period. Continuous stovetop cooking with configurable ingredient quality range (`blue`/`purple`/`gold`) and confirmation modal handling |
 | `maapetit.next.cooking_inventory_scan` | `CookingInventoryScanAction` | `agent/next/wiring/cooking_inventory_scan.py` | Standard | Refactored experimental task: opens All in Free Cook, reads each ingredient's type, stars and count page by page, and saves them to the account's cooking record without selecting or cooking |
 | `maapetit.next.cooking_recipe_scan` | `CookingRecipeScanAction` | `agent/next/wiring/cooking_recipe_scan.py` | Standard | Refactored experimental task: opens the four recipe tabs, names dishes from their card pictures (checking one card first), reads proficiency, and saves them to the account's cooking record without cooking |
-| `maapetit.next.auto_cook` | `AutoCookNextAction` | `agent/next/wiring/cooking_auto_cook.py` | Standard | Refactored experimental task: cooks the selected dish or a recipe list in turn, splits the portions into rounds, can put chosen ingredients into slots, and checks the quality range before cooking |
+| `maapetit.next.auto_cook` | `AutoCookNextAction` | `agent/next/wiring/cooking_auto_cook.py` | Standard | Auto-Cooking (`MaaPetit_AutoCook`): cooks the selected dish or a recipe list in turn, splits the portions into rounds or stops after a number of rounds, can put chosen ingredients into slots, and checks the quality range before cooking |
+| `maapetit.next.album_scan` | `AlbumScanAction` | `agent/next/wiring/album_scan.py` | Standard | Used by **Sync Album** in the client: from the Omnidex home page, pages through the creature, plant, dish, furniture and outfit tabs, reads the names of collected items, and writes them to `cache/album-sync.json`; it only looks and scrolls |
 | `maapetit.exploration` | `ExplorationAction` | `agent/action/exploration.py` | Standard | Resident Assist background loop driving all 11 exploration helpers |
 | `maapetit.feature_settings` | `FeatureSettingsAction` | `agent/action/daily_config.py` | Telemetry-silent | No-op carrier action storing `pipeline_override` settings on `MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion`, and `MaaPetit_Assist_*` |
 | `maapetit.daily_module` | `DailyModuleAction` | `agent/action/daily_tasks.py` | Standard | Dispatches single `[daily]` placeholder modules (`crop_market`, `galactic_bazaar`) |

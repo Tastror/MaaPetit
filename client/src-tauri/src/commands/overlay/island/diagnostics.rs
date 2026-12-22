@@ -341,7 +341,7 @@ pub(in crate::commands::overlay) fn tick(
     };
     host.apply_collapse(&mut f, o.island_mode.as_deref().unwrap_or("full"), 15);
     if host
-        .show(f, rect, avoid, o.anti_capture, |w, h, s| {
+        .show(f, rect, avoid, o.anti_capture, true, |w, h, s| {
             compute_debug_anchor_position(rect, w, h, s, o)
         })
         .is_err()

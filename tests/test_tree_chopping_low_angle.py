@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -312,6 +313,56 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             self.assertEqual(len(taps), 1)
         finally:
             mod._hold_binding_timed = orig_hold
+
+    def test_travel_pickup_preserves_backward_steps_and_the_next_tree(self) -> None:
+        from dataclasses import replace
+        from maapetit.agent.action import tree_chopping_low_angle as mod
+        from maapetit.agent.network_recovery import NetworkOk
+
+        wl, soil, chop = _blank_masks()
+        wl[585:720, 630:650] = 255
+        soil[580:720, 590:690] = 255
+        road = analyze_low_angle_masks(wl, soil, chop)
+        target = LowAngleChopTile((540.0, CHOP_TARGET_Y), -100.0, 0.0, "left", 2000)
+        approach = replace(target, center_xy=(540.0, CHOP_TARGET_Y + 32), dy=32)
+        views = [road, road, replace(road, tiles=(approach,)), replace(road, tiles=(target,))]
+
+        def run(enabled):
+            rt = Mock(stopped=False)
+            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            rt.capture.return_value = frame
+            net = Mock()
+            net.check_and_recover.return_value = NetworkOk(frame)
+            detector = Mock(ready=True)
+            detector.probe.side_effect = [mod.tc.PickupHit("template", "拾取"), None]
+            events = []
+
+            def hold(adapter, key, seconds):
+                events.append((key, round(seconds, 3)))
+
+            with (
+                patch.object(mod, "ensure_axe_equipped", return_value=True),
+                patch.object(mod, "_ensure_walk_mode"),
+                patch.object(mod, "_ensure_stamina", return_value=(True, 0, frame)),
+                patch.object(mod, "observe_low_angle_route", side_effect=views),
+                patch.object(mod, "_hold_binding_timed", side_effect=hold),
+                patch.object(mod.tc, "_hold_binding_timed", side_effect=hold),
+                patch.object(mod, "_execute_side_chop", return_value=("ok", 0, None)) as swing,
+            ):
+                res = mod.run_low_angle_backward_route(
+                    rt, Mock(), Mock(tool_tab_ready=False), pitch_u=0.0, pickup_on_move=enabled, pickup_hold_s=1.4,
+                    max_trees=1, segmenter=Mock(ready=True), food_vision=Mock(), pickup_detector=detector,
+                    reconnect_guard=net, sample_collector=Mock(),
+                )
+            self.assertEqual((res.stop_reason, res.grid_steps, res.trees_chopped), ("max_trees_reached", 2, 1))
+            self.assertIs(swing.call_args.args[-1], target)
+            self.assertEqual(detector.probe.call_count, 2 if enabled else 0)
+            return events, rt.capture.call_count
+
+        steps, captures = run(False)
+        self.assertEqual(steps, [("backward", 0.12), ("backward", 0.22), ("backward", 0.15)])
+        steps.insert(2, ("interact", mod.tc.Exploration.PICKUP_HOLD_SECONDS))
+        self.assertEqual(run(True), (steps, captures))
 
     def test_low_angle_route_submits_visual_samples_and_task_metrics(self) -> None:
         from maapetit.agent.action.tree_chopping_low_angle import run_low_angle_backward_route

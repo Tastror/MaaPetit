@@ -910,7 +910,7 @@ html.dark .has-background-image .mp-nav-shell {
   );
   box-shadow: inset -1px 0 color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 }
-.has-background-image .mp-page:not([data-scrolled]):not(:has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
+.has-background-image:not([data-winter-sky]) .mp-page:not([data-scrolled]):not(:has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
   opacity: 0;
 }
 
@@ -929,30 +929,135 @@ html.debug-overlay-page #root {
   overflow: hidden !important;
 }
 
-/* Only the built-in sky needs less tint than a user wallpaper. */
+/* Soft glacial winter sky with feathered snowdrifts and a lightweight CSS titlebar skin. */
 .winter-sky {
   background:
-    radial-gradient(ellipse 235% 105% at 85% 114%, #f6fdff 21%, transparent 21.2%),
-    radial-gradient(ellipse 225% 112% at 3% 111%, #e2f6ff 25%, transparent 25.2%),
-    linear-gradient(155deg, #77baec, #b5e2ff 52%, #87cce8);
+    radial-gradient(ellipse 88% 30% at 24% 0%, rgba(238, 249, 255, 0.36), transparent 68%),
+    radial-gradient(
+      ellipse 215% 96% at 88% 114%,
+      rgba(222, 239, 252, 0.84) 0%,
+      rgba(210, 232, 249, 0.54) 13%,
+      rgba(194, 223, 245, 0.18) 21%,
+      transparent 29%
+    ),
+    radial-gradient(
+      ellipse 205% 102% at 4% 112%,
+      rgba(210, 233, 249, 0.78) 0%,
+      rgba(194, 222, 244, 0.46) 14%,
+      rgba(176, 212, 239, 0.14) 23%,
+      transparent 32%
+    ),
+    linear-gradient(158deg, #74afd9 0%, #98c5e7 46%, #b4d6ef 78%, #c7e0f2 100%);
 }
 .dark .winter-sky {
   background:
-    radial-gradient(ellipse 235% 105% at 85% 114%, #224a68 21%, transparent 21.2%),
-    radial-gradient(ellipse 225% 112% at 3% 111%, #1b405e 25%, transparent 25.2%),
-    linear-gradient(150deg, #081b37, #174064 58%, #347a98);
+    radial-gradient(ellipse 82% 28% at 26% 0%, rgba(110, 198, 242, 0.14), transparent 70%),
+    radial-gradient(
+      ellipse 215% 96% at 88% 114%,
+      rgba(36, 80, 114, 0.82) 0%,
+      rgba(28, 66, 98, 0.48) 14%,
+      rgba(20, 50, 78, 0.14) 23%,
+      transparent 31%
+    ),
+    radial-gradient(
+      ellipse 205% 102% at 4% 112%,
+      rgba(28, 68, 100, 0.78) 0%,
+      rgba(22, 56, 86, 0.44) 15%,
+      rgba(16, 44, 70, 0.12) 24%,
+      transparent 33%
+    ),
+    linear-gradient(152deg, #081a34 0%, #14395c 54%, #276282 100%);
 }
 .has-background-image[data-winter-sky] .mp-nav-shell {
-  --mp-wallpaper-tint: 32%;
+  --mp-wallpaper-tint: 44%;
+  --mp-selected-bg: rgba(255, 255, 255, 0.62);
+  --color-text-primary: #10253b;
+  --color-text-secondary: #1e3b58;
+  --color-text-muted: #355675;
 }
 html.dark .has-background-image[data-winter-sky] .mp-nav-shell {
-  --mp-wallpaper-tint: 31%;
+  --mp-wallpaper-tint: 38%;
+  --mp-selected-bg: rgba(114, 196, 248, 0.20);
+  --color-text-primary: #edf6ff;
+  --color-text-secondary: #cbe2f5;
+  --color-text-muted: #93b7d4;
 }
 [data-winter-sky] .mp-nav-shell > .mp-nav-rail {
-  background-image: linear-gradient(#b3e2ff26, #e4f8ff38);
+  background-image: linear-gradient(
+    180deg,
+    rgba(240, 249, 255, 0.88) 0px,
+    rgba(224, 241, 253, 0.84) calc(var(--mp-header-height, 56px) - 1px),
+    rgba(92, 158, 212, 0.24) calc(var(--mp-header-height, 56px) - 1px),
+    rgba(92, 158, 212, 0.24) var(--mp-header-height, 56px),
+    rgba(228, 243, 254, 0.52) var(--mp-header-height, 56px),
+    rgba(214, 235, 250, 0.48) 70%,
+    rgba(202, 227, 246, 0.62) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset -1px 0 rgba(92, 158, 212, 0.22);
 }
 .dark [data-winter-sky] .mp-nav-shell > .mp-nav-rail {
-  background-image: linear-gradient(#539de81a, #93d5ff14);
+  background-image: linear-gradient(
+    180deg,
+    rgba(18, 52, 86, 0.88) 0px,
+    rgba(13, 39, 68, 0.84) calc(var(--mp-header-height, 56px) - 1px),
+    rgba(114, 196, 248, 0.16) calc(var(--mp-header-height, 56px) - 1px),
+    rgba(114, 196, 248, 0.16) var(--mp-header-height, 56px),
+    rgba(11, 31, 56, 0.54) var(--mp-header-height, 56px),
+    rgba(14, 38, 66, 0.46) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(168, 224, 255, 0.20),
+    inset -1px 0 rgba(132, 204, 252, 0.14);
+}
+[data-winter-sky] .mp-selection-indicator-nav {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(24, 72, 118, 0.08);
+}
+.dark [data-winter-sky] .mp-selection-indicator-nav {
+  box-shadow: inset 0 1px 0 rgba(186, 232, 255, 0.18);
+}
+
+/* Lightweight pure-CSS winter titlebar & page-header skin (no backdrop-filter over canvas). */
+[data-winter-sky] .mp-page-header::before {
+  opacity: 1;
+  bottom: 0;
+  mask-image: none;
+  -webkit-mask-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background:
+    radial-gradient(ellipse 300px 58px at 92% 0%, rgba(255, 255, 255, 0.52), transparent 72%),
+    linear-gradient(180deg, rgba(240, 249, 255, 0.88) 0%, rgba(224, 241, 253, 0.84) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(92, 158, 212, 0.24);
+}
+[data-winter-sky] .mp-page:is([data-scrolled], :has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
+  background:
+    radial-gradient(ellipse 300px 58px at 92% 0%, rgba(255, 255, 255, 0.56), transparent 72%),
+    linear-gradient(180deg, rgba(240, 249, 255, 0.94) 0%, rgba(224, 241, 253, 0.92) 100%);
+}
+.dark [data-winter-sky] .mp-page-header::before {
+  background:
+    radial-gradient(ellipse 320px 60px at 92% 0%, rgba(124, 212, 255, 0.18), transparent 74%),
+    linear-gradient(180deg, rgba(18, 52, 86, 0.88) 0%, rgba(13, 39, 68, 0.84) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(168, 224, 255, 0.22),
+    inset 0 -1px 0 rgba(114, 196, 248, 0.16);
+}
+.dark [data-winter-sky] .mp-page:is([data-scrolled], :has(> .mp-panes-under-header > .mp-floating-scroll > [data-scrolled])) > .mp-page-header::before {
+  background:
+    radial-gradient(ellipse 320px 60px at 92% 0%, rgba(124, 212, 255, 0.20), transparent 74%),
+    linear-gradient(180deg, rgba(18, 52, 86, 0.94) 0%, rgba(13, 39, 68, 0.92) 100%);
+}
+.has-background-image[data-winter-sky] .mp-window-controls {
+  --color-text-secondary: #163756;
+  --color-bg-hover: rgba(255, 255, 255, 0.56);
+}
+html.dark .has-background-image[data-winter-sky] .mp-window-controls {
+  --color-text-secondary: #d6effe;
+  --color-bg-hover: rgba(142, 212, 255, 0.18);
 }
 
 /* Consume only spare rail height. Cancel the nav gap even if no room remains. */
@@ -974,8 +1079,11 @@ html.dark .has-background-image[data-winter-sky] .mp-nav-shell {
     justify-content: center;
     gap: 3px;
     height: 72px;
-    background: radial-gradient(ellipse 40% 10% at 50% 87%, #e8f8ff 60%, transparent 100%);
-    opacity: .88;
+    background: radial-gradient(ellipse 46% 12% at 50% 88%, rgba(214, 235, 250, 0.52) 45%, transparent 100%);
+    opacity: .84;
+  }
+  .dark .winter-friends {
+    background: radial-gradient(ellipse 46% 12% at 50% 88%, rgba(124, 194, 236, 0.22) 45%, transparent 100%);
   }
 }
 .winter-snowman {

@@ -50,6 +50,7 @@ WIRING_ALLOWED = {
     "maa.custom_action",
     "maapetit.agent.registration",
     "maapetit.agent.client_config",
+    "maapetit.agent.ingredient_groups",  # a side service, handed to the task that uses it
 }
 STDLIB = {"__future__", "dataclasses", "pathlib", "typing", "collections.abc"}
 
@@ -361,10 +362,11 @@ class NextLayerImportTest(unittest.TestCase):
                 self.assertEqual(takes_basis, AIMED)
 
     def test_side_services_do_not_import_behaviour(self):
-        for name in _imports(AGENT / "cuisine_record.py"):
-            self.assertFalse(name.startswith("maapetit.agent.next"), name)
-            self.assertFalse(name.startswith("maapetit.agent.action"), name)
-            self.assertNotEqual(name, RUNTIME)
+        for service in ("cuisine_record.py", "ingredient_groups.py"):
+            for name in _imports(AGENT / service):
+                self.assertFalse(name.startswith("maapetit.agent.next"), name)
+                self.assertFalse(name.startswith("maapetit.agent.action"), name)
+                self.assertNotEqual(name, RUNTIME)
 
 
 if __name__ == "__main__":

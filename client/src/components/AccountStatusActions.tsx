@@ -9,7 +9,9 @@ import {
   Compass,
   Flower2,
   LibraryBig,
+  Shirt,
   SlidersHorizontal,
+  Sofa,
   Sparkles,
   Sprout,
   Store,
@@ -40,12 +42,15 @@ const CropWorkbenchModal = lazy(() => import('./CropWorkbenchModal').then((modul
 const CookingWorkbenchModal = lazy(() => import('./CookingWorkbenchModal').then((module) => ({ default: module.CookingWorkbenchModal })));
 const NeighborWorkbenchModal = lazy(() => import('./NeighborWorkbenchModal').then((module) => ({ default: module.NeighborWorkbenchModal })));
 const CreatureWorkbenchModal = lazy(() => import('./CreatureWorkbenchModal').then((module) => ({ default: module.CreatureWorkbenchModal })));
+const FurnitureWorkbenchModal = lazy(() => import('./FurnitureWorkbenchModal').then((module) => ({ default: module.FurnitureWorkbenchModal })));
+const ClothingWorkbenchModal = lazy(() => import('./ClothingWorkbenchModal').then((module) => ({ default: module.ClothingWorkbenchModal })));
 const StarseaWorkbenchModal = lazy(() => import('./StarseaWorkbenchModal').then((module) => ({ default: module.StarseaWorkbenchModal })));
 
 type Workbench =
   | { type: 'flower'; target?: { family: FlowerFamilyId; color: FlowerColorId; openDetail?: boolean } }
   | { type: 'crop'; tab: CropWorkbenchTab }
   | { type: 'cooking' | 'neighbor' | 'creature'; id?: string }
+  | { type: 'furniture' | 'clothing' }
   | { type: 'starsea'; id?: string; highlight?: string };
 
 const workbenches = [
@@ -54,6 +59,8 @@ const workbenches = [
   { type: 'cooking', icon: ChefHat, title: 'quickAssist.cookingTileTitle' },
   { type: 'neighbor', icon: Users, title: 'handbook.neighbors' },
   { type: 'creature', icon: Bug, title: 'handbook.creatures' },
+  { type: 'furniture', icon: Sofa, title: 'handbook.living.furniture' },
+  { type: 'clothing', icon: Shirt, title: 'handbook.living.clothing' },
   { type: 'starsea', icon: Compass, title: 'handbook.starsea' },
 ] as const;
 
@@ -177,6 +184,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               {target.type === 'creature' && <CreatureWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialCreatureId={target.id ?? null}
                 onJumpToStarsea={jumpToStarsea} />}
+              {target.type === 'furniture' && <FurnitureWorkbenchModal open={isActive} onClose={closeWorkbench}
+                navigationBack={navigationBack} onJumpToNeighbor={jumpToNeighbor}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
+              {target.type === 'clothing' && <ClothingWorkbenchModal open={isActive} onClose={closeWorkbench}
+                navigationBack={navigationBack} onJumpToNeighbor={jumpToNeighbor}
+                onSearchAggregator={shell ? searchAggregator : undefined} />}
               {target.type === 'starsea' && <StarseaWorkbenchModal open={isActive} onClose={closeWorkbench}
                 navigationBack={navigationBack} initialIsletId={target.id ?? null}
                 initialHighlightCreatureId={target.highlight} onJumpToCreature={jumpToCreature}
@@ -335,8 +348,8 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </button>
       </div>
 
-      {/* 六大工作台 */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* 八个工作台 */}
+      <div className="grid grid-cols-4 gap-2">
         {workbenches.map(({ type, icon: Icon, title }) => (
               <button key={type} type="button" onClick={() => openTile(type)} data-mp-tooltip="" aria-label={t(title)} aria-haspopup="dialog"
             className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary px-1 py-2.5 text-center hover:border-accent/50 hover:bg-accent/10">

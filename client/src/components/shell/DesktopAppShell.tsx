@@ -38,6 +38,16 @@ const CreatureWorkbenchModal = lazy(() =>
     default: m.CreatureWorkbenchModal,
   })),
 );
+const FurnitureWorkbenchModal = lazy(() =>
+  import('@/components/FurnitureWorkbenchModal').then((m) => ({
+    default: m.FurnitureWorkbenchModal,
+  })),
+);
+const ClothingWorkbenchModal = lazy(() =>
+  import('@/components/ClothingWorkbenchModal').then((m) => ({
+    default: m.ClothingWorkbenchModal,
+  })),
+);
 const StarseaWorkbenchModal = lazy(() =>
   import('@/components/StarseaWorkbenchModal').then((m) => ({
     default: m.StarseaWorkbenchModal,
@@ -61,7 +71,8 @@ export interface DesktopAppShellProps {
   toaster: ReactNode;
 }
 
-type WorkbenchKey = 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'starsea' | 'album' | 'tileArt';
+type WorkbenchKey =
+  | 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 'furniture' | 'clothing' | 'starsea' | 'album' | 'tileArt';
 
 export function DesktopAppShell({
   backgroundImageDataUrl,
@@ -133,6 +144,8 @@ export function DesktopAppShell({
       cooking: currentPage === 'cooking',
       neighbor: currentPage === 'neighbor',
       creature: currentPage === 'creature',
+      furniture: currentPage === 'furniture',
+      clothing: currentPage === 'clothing',
       starsea: currentPage === 'starsea',
       album: currentPage === 'album',
       tileArt: currentPage === 'tileArt',
@@ -155,6 +168,8 @@ export function DesktopAppShell({
       currentPage === 'cooking' ||
       currentPage === 'neighbor' ||
       currentPage === 'creature' ||
+      currentPage === 'furniture' ||
+      currentPage === 'clothing' ||
       currentPage === 'starsea' ||
       currentPage === 'album' ||
       currentPage === 'tileArt'
@@ -206,6 +221,8 @@ export function DesktopAppShell({
       case 'cooking':
       case 'neighbor':
       case 'creature':
+      case 'furniture':
+      case 'clothing':
       case 'starsea':
       case 'album':
       case 'tileArt':
@@ -388,6 +405,34 @@ export function DesktopAppShell({
                       { id, highlight },
                       { fromPage: 'creature', label: t('handbook.creatures', '生物手册') },
                     )
+                  }
+                />
+              )}
+            </Suspense>
+            <Suspense fallback={currentPage === 'furniture' ? loadingFallback : null}>
+              {visitedWorkbenches.furniture && (
+                <FurnitureWorkbenchModal
+                  open={currentPage === 'furniture'}
+                  variant="page"
+                  backBanner={currentPage === 'furniture' ? backBanner : null}
+                  onClose={returnToMain}
+                  onSearchAggregator={openAggregatorSearch}
+                  onJumpToNeighbor={(id) =>
+                    openNeighborPage(id, { fromPage: 'furniture', label: t('handbook.living.furniture', '家具') })
+                  }
+                />
+              )}
+            </Suspense>
+            <Suspense fallback={currentPage === 'clothing' ? loadingFallback : null}>
+              {visitedWorkbenches.clothing && (
+                <ClothingWorkbenchModal
+                  open={currentPage === 'clothing'}
+                  variant="page"
+                  backBanner={currentPage === 'clothing' ? backBanner : null}
+                  onClose={returnToMain}
+                  onSearchAggregator={openAggregatorSearch}
+                  onJumpToNeighbor={(id) =>
+                    openNeighborPage(id, { fromPage: 'clothing', label: t('handbook.living.clothing', '服饰') })
                   }
                 />
               )}

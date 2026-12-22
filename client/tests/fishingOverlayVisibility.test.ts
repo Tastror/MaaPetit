@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  activeIslandActivity,
+  beachcombingInstance,
+  fishingInstance,
   islandTask,
+  isBeachcombingOverlayActive,
   isFishingOverlayActive,
+  isIslandOverlayActive,
   resolveOverlaySyncState,
   shouldShowFishingOverlay,
 } from '@/hooks/useFishingOverlaySync';
@@ -19,6 +24,7 @@ const PROJECT_INTERFACE: Pick<ProjectInterface, 'task'> = {
     { name: 'fishing_inland_lake', label: '鱼塘自动钓鱼', entry: 'MaaPetit_InlandLakeFishing' },
     { name: 'fishing_coastal', label: '海岸巡逻自动钓鱼', entry: 'MaaPetit_CoastalFishing' },
     { name: 'fishing_bazaar_bridge', label: '星空街市绕桥钓鱼', entry: 'MaaPetit_BazaarBridgeFishing' },
+    { name: 'beachcombing', label: '海岸巡逻自动赶海', entry: 'MaaPetit_Beachcombing' },
     { name: 'auto_cook', label: '自动做菜', entry: 'MaaPetit_AutoCook' },
     { name: 'close_game', label: '关闭游戏', entry: 'MaaPetit_CloseGame' },
   ],
@@ -178,6 +184,63 @@ describe('fishing overlay visibility & active detection', () => {
         projectInterface: PROJECT_INTERFACE,
       }),
     ).toBe(true);
+  });
+
+  it('activates the beachcombing island scene while leaving fishingInstance fishing-only', () => {
+    const beachInst = makeInstance('inst-beach', true, [
+      makeTask('t-mail', 'claim_mail', true),
+      makeTask('t-beach', 'beachcombing', true),
+      makeTask('t-close', 'close_game', true),
+    ]);
+
+    expect(
+      activeIslandActivity({
+        instances: [beachInst],
+        instanceTaskRunStatus: { 'inst-beach': { 't-mail': 'running', 't-beach': 'pending' } },
+        projectInterface: PROJECT_INTERFACE,
+      }),
+    ).toBeNull();
+
+    const runningState = {
+      instances: [beachInst],
+      instanceTaskRunStatus: { 'inst-beach': { 't-mail': 'succeeded' as const, 't-beach': 'running' as const } },
+      projectInterface: PROJECT_INTERFACE,
+    };
+    expect(activeIslandActivity(runningState)).toEqual({ instance: beachInst, scene: 'beachcombing' });
+    expect(isIslandOverlayActive(runningState)).toBe(true);
+    expect(isBeachcombingOverlayActive(runningState)).toBe(true);
+    expect(beachcombingInstance(runningState)).toBe(beachInst);
+    expect(fishingInstance(runningState)).toBeNull();
+    expect(isFishingOverlayActive(runningState)).toBe(false);
+
+    const customBeach = makeInstance('inst-custom', true, [
+      makeTask('t-custom', 'custom_task', false, '自定义赶海'),
+    ]);
+    expect(
+      activeIslandActivity({
+        instances: [customBeach],
+        instanceTaskRunStatus: { 'inst-custom': { 't-custom': 'running' } },
+        projectInterface: PROJECT_INTERFACE,
+      })?.scene,
+    ).toBe('beachcombing');
+
+    // Multi-instance: active selected instance runs beachcombing while another instance runs fishing
+    const fishInst = makeInstance('inst-fish-bg', true, [
+      makeTask('t-fish', 'fishing_inland_lake', true),
+    ]);
+    const mixedState = {
+      instances: [beachInst, fishInst],
+      activeInstanceId: 'inst-beach',
+      instanceTaskRunStatus: {
+        'inst-beach': { 't-mail': 'succeeded' as const, 't-beach': 'running' as const },
+        'inst-fish-bg': { 't-fish': 'running' as const },
+      },
+      projectInterface: PROJECT_INTERFACE,
+    };
+    expect(activeIslandActivity(mixedState)).toEqual({ instance: beachInst, scene: 'beachcombing' });
+    expect(beachcombingInstance(mixedState)).toBe(beachInst);
+    expect(fishingInstance(mixedState)).toBe(fishInst);
+    expect(isFishingOverlayActive(mixedState)).toBe(true);
   });
 });
 
@@ -470,7 +533,7 @@ describe('native scene ownership', () => {
     expect(islandTask({ ...state, activeInstanceId: 'missing' }, 'auto')).toBeNull();
   });
 
-  it('sends resolved shore scene immediately in auto mode for beachcombing', () => {
+  it('routes running beachcombing in auto mode to the rich beachcombing scene immediately', () => {
     const resolved = resolveOverlaySyncState({
       enabled: true,
       trackActive: true,
@@ -481,10 +544,11 @@ describe('native scene ownership', () => {
       activeTaskState: { ...state, activeInstanceId: 'a' },
       residentRun: 'resident-run',
     });
+    expect(resolved.resourceScene).toBe('beachcombing');
     expect(resolved.islandScene).toBe('shore');
-    expect(resolved.fishingActive).toBe(false);
-    expect(resolved.harvestInstance).toBe('a');
-    expect(resolved.watchHarvest).toBe(true);
+    expect(resolved.fishingActive).toBe(true);
+    expect(resolved.harvestInstance).toBeNull();
+    expect(resolved.watchHarvest).toBe(false);
     expect(resolved.fishingRunId).toBe('shore-run');
     expect(resolved.visible).toBe(true);
     expect(resolved.loadResources).toBe(true);

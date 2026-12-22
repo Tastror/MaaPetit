@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action.tree_chopping import TreeChoppingResult, run_tree_chopping_loop
+from maapetit.agent.daily.exploration import Exploration, PickupDetector, PickupHit
 from datetime import datetime, timedelta, timezone
 
 from maapetit.agent.tree_chopping_line import (
@@ -822,6 +823,28 @@ class LineRouteLoopTests(unittest.TestCase):
                 world, world, self.vision, route_style="line", chop_hold_s=3.5, walk_step_s=0.22,
                 max_steps_without_tree=200, **kwargs,
             )
+
+    def test_travel_pickup_does_not_change_the_forward_route(self) -> None:
+        def run(enabled):
+            world = _line_world(_straight_route(), _SPURS)
+            records = _install_swing_recorder(world)
+            detector = PickupDetector()
+            probe = detector.probe
+
+            def with_drop(frame, runtime, **kwargs):
+                self.assertFalse(world._active_key_codes)
+                if world.attack_presses == 1 and world.wy < -2 and abs(world.wx) < 0.35 and len(world.interact_holds) == 1:
+                    return PickupHit("template", "拾取")
+                return probe(frame, runtime, **kwargs)
+
+            with patch.object(detector, "probe", side_effect=with_drop):
+                result = self._run_held(world, pickup_on_move=enabled, pickup_detector=detector, pickup_hold_s=1.25)
+            self._assert_done(result, world, 5, (0, -9))
+            _assert_each_spur_chopped_once_facing_it(self, records, _SPURS, chop_hits=4)
+            self.assertEqual(world.interact_holds, [1.25] + [Exploration.PICKUP_HOLD_SECONDS] * enabled + [1.25] * 4)
+            return [key for key in world.key_holds if key[0] != ord("F")], records, world._captures
+
+        self.assertEqual(run(True), run(False))
 
     def test_disabling_pickup_still_visits_every_spur_and_returns_to_the_line(self) -> None:
         world = _line_world(_straight_route(), _SPURS)

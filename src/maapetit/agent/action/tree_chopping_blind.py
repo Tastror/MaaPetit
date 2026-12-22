@@ -45,6 +45,7 @@ class BlindLayout:
     chop_hold_s: float = 1.5
     auto_eat: bool = True
     auto_pickup: bool = True
+    pickup_on_move: bool = False
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> BlindLayout:
@@ -79,8 +80,12 @@ class BlindLayout:
         auto_pickup = params.get("auto_pickup", defaults.auto_pickup)
         if not isinstance(auto_pickup, bool):
             raise ValueError("auto_pickup 必须是布尔值")
+        pickup_on_move = params.get("pickup_on_move", defaults.pickup_on_move)
+        if not isinstance(pickup_on_move, bool):
+            raise ValueError("pickup_on_move 必须是布尔值")
         return cls(
             auto_pickup=auto_pickup,
+            pickup_on_move=auto_pickup and pickup_on_move,
             chop_hold_s=min(15.0, max(1.0, hold)), auto_eat=auto_eat,
             face_wait_ms=integer("face_wait_ms", 999, 0),
             turn_wait_ms=integer("turn_wait_ms", 2000, 0),
@@ -183,6 +188,10 @@ def run_blind_tree_route(
                     return False
                 walk_ms = step.ms
                 runtime.sleep(0.25)
+                if layout.pickup_on_move and pickup is not None and not runtime.stopped:
+                    frame = runtime.capture()
+                    if frame is not None:
+                        tc.pickup_on_walk_frame(runtime, adapter, pickup, frame)
                 continue
             frame = runtime.capture()
             if frame is not None and tc._has_vitality_exhausted_toast(runtime, frame):

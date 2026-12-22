@@ -22,6 +22,8 @@ struct Candidate {
 struct Strategy {
     minimum: Limits,
     pond: bool,
+    #[serde(default)]
+    beachcombing: bool,
     rate: bool,
     count: u32,
     average: f64,
@@ -34,6 +36,7 @@ pub fn recommend(data: &serde_json::Value, offset: &mut usize) -> Option<Strateg
     let Strategy {
         minimum: m,
         pond,
+        beachcombing,
         rate,
         count,
         average,
@@ -42,8 +45,21 @@ pub fn recommend(data: &serde_json::Value, offset: &mut usize) -> Option<Strateg
     } = Strategy::deserialize(data).ok()?;
     candidates.retain(|r| r.count >= m.sessions && r.attempts >= m.casts && r.seconds >= m.seconds);
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
-    let unit = if rate { "%" } else { " 条/时" };
-    let title = if pond { "搭配推荐" } else { "抛竿推荐" };
+    let unit = if rate {
+        "%"
+    } else if beachcombing {
+        " 只/时"
+    } else {
+        " 条/时"
+    };
+    let attempt_unit = if beachcombing { "钳" } else { "竿" };
+    let title = if beachcombing {
+        "赶海搭配推荐"
+    } else if pond {
+        "搭配推荐"
+    } else {
+        "抛竿推荐"
+    };
     let (winner, score, detail) = match candidates.as_slice() {
         [first, second, ..] if first.score > second.score => {
             let gap = if rate { " 个百分点" } else { unit };
@@ -51,7 +67,7 @@ pub fn recommend(data: &serde_json::Value, offset: &mut usize) -> Option<Strateg
                 first.name.clone(),
                 format!("{:.1}{unit}", first.score),
                 format!(
-                    "{} 场 · {} 竿 · 比达标次名高 {:.1}{gap}",
+                    "{} 场 · {} {attempt_unit} · 比达标次名高 {:.1}{gap}",
                     first.count,
                     first.attempts,
                     first.score - second.score
@@ -70,8 +86,17 @@ pub fn recommend(data: &serde_json::Value, offset: &mut usize) -> Option<Strateg
         ),
     };
     panel.goal = usize::from(rate);
+    panel.goal_labels = if beachcombing {
+        ["效率".into(), "捕获率".into()]
+    } else {
+        ["效率".into(), "上鱼率".into()]
+    };
     let goal = if rate {
-        "上鱼率优先"
+        if beachcombing {
+            "捕获率优先"
+        } else {
+            "上鱼率优先"
+        }
     } else {
         "效率优先"
     };
@@ -82,12 +107,21 @@ pub fn recommend(data: &serde_json::Value, offset: &mut usize) -> Option<Strateg
         score,
         detail,
     ];
-    panel.minimum = format!(
-        "推荐门槛为每组至少 {} 场、{} 竿、{} 分钟。跨版本统计已结束、满 30 秒且有抛竿的场次。",
-        m.sessions,
-        m.casts,
-        m.seconds / 60.
-    );
+    panel.minimum = if beachcombing {
+        format!(
+            "推荐门槛为每组至少 {} 场、{} 钳、{} 分钟。跨版本统计已结束且满 30 秒的自动赶海场次。",
+            m.sessions,
+            m.casts,
+            m.seconds / 60.
+        )
+    } else {
+        format!(
+            "推荐门槛为每组至少 {} 场、{} 竿、{} 分钟。跨版本统计已结束、满 30 秒且有抛竿的场次。",
+            m.sessions,
+            m.casts,
+            m.seconds / 60.
+        )
+    };
     panel.count = panel.rows.len();
     *offset = (*offset).min(panel.count.saturating_sub(5));
     panel.offset = *offset;

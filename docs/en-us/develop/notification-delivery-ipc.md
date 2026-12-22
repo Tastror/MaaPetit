@@ -15,7 +15,7 @@ The command handlers and window checks are in `client/src-tauri/src/commands/cor
 
 Authorized web clients can read sanitized history with `GET /api/notifications/history` and test a complete configuration using `POST /api/notifications/test`. The test endpoint never fills in saved secrets. It returns HTTP 403 for `clawbotLive` and `systemNotification`. See `maapetit-web/src/notifications.rs`.
 
-The legacy batch command `send_external_notifications` returns only `id`, `type`, `success` and `error`. The legacy test command `test_external_notification` accepts custom titles and bodies, returns success or an error and rejects `clawbotLive`. Use the fixed v2 sample for WeChat tests.
+The legacy batch command `send_external_notifications` returns only `id`, `type`, `success` and `error`. The legacy test command `test_external_notification` accepts custom titles and bodies, returns success or an error and rejects `clawbotLive` and `telegram`. Use the fixed v2 sample for WeChat and Telegram tests. Automatic Telegram delivery requires a host grant. Direct batch commands return `not_attempted` for Telegram.
 
 ### QQ BotKey pairing
 
@@ -30,6 +30,12 @@ Web clients use authenticated POST requests under `/api/notifications/qq/botkey/
 Connection setup has a 40-second timeout. Codes are valid for five minutes after gateway readiness. Terminal results expire after 30 seconds. Unknown and consumed sessions return `expired`.
 
 Cancellation waits for the temporary connection to close so the same AppID can retry immediately. The web page attempts cancellation on page exit. The host releases the connection when device access expires or polling stops for 90 seconds while waiting for a code.
+
+### Local Webhook access
+
+Only the main desktop window can call `private_webhook_access`. Supply `spec` (channel ID, URL, headers and body template). Omit `allow` to check permission or pass a boolean to grant or revoke access. Approval requires an exact match with one unique saved channel. Headless operators use the [local command](../manual/notifications.md). The host stores digests separately in `config/*.webhooks.local.json` under the data directory. Web configuration, imports and backup recovery cannot grant permission.
+
+Fixed-sample v2 tests (including Web) and automatic delivery share this permission. Web tests still require the complete configuration. Legacy tests with arbitrary text and direct batch sends remain public-only. All resolved addresses must pass validation. The client pins them for a direct connection without proxies or redirects. Approval adds loopback, private IPv4 and IPv6 ULA destinations. Link-local and listed cloud platform addresses remain blocked. Permission is rechecked at submission. Reapproval cannot revive a request bound to a revoked permit.
 
 ### WeChat binding state and permission
 
@@ -49,6 +55,7 @@ Desktop capability is `unsupported`, `unregistered`, `pending`, `denied`, `unava
 | --- | --- | --- |
 | `customWebhook` | `url` and optional `headers` and `body` template | HTTP 2xx for the POST confirms acceptance by the endpoint. Downstream processing is unknown |
 | `qqBot` | `appId`, `appSecret` and `userOpenid`. Use `qqMarkdown` when `format` is `markdown` | Check HTTP status and JSON evidence for each segment. Send the next segment only after acceptance |
+| `telegram` | String fields `botToken`, `chatId` (nonzero numeric ID, possibly negative) and optional `messageThreadId` (positive integer). Explicit `null` and numeric values are rejected | Only [sendMessage](https://core.telegram.org/bots/api#sendmessage). Each part requires HTTP 200, `ok: true`, a positive integer `result.message_id` unique within this delivery, matching `result.chat.id` and the requested topic ID if specified. A conflicting error code leaves acceptance unknown |
 | `serverChanMax` | Case-sensitive `sendKey` in the form `scx-<uid of 1 to 20 digits>-<24 letters or digits>` | POST each segment to `https://<uid>.max.ft07.com/v1/send` with Bearer authentication. Acceptance requires an HTTP 200 JSON object with identical nonempty decimal strings in `pushid` and `message_id`, no duplicate receipt fields and no conflicting error evidence |
 | `clawbotLive` | Automatic delivery uses the binding and consent generation captured by the host. Tests use the current binding ID. Tokens remain in the local credential store | A candidate response still requires user confirmation. Timeouts, interrupted responses and parsing errors leave the result unknown |
 | `systemNotification` | A host-issued desktop permit with ID `desktop`. JSON input cannot grant this permit | Acceptance means Windows accepted the display request. Keep an unconfirmed outcome unknown and check banner visibility separately |
@@ -97,9 +104,10 @@ If QQ accepted the first segment but the second response was lost, the result in
 
 | Category | `safeErrorCode` |
 | --- | --- |
-| Configuration and initialization | `invalid_config`, `invalid_url`, `client_init`, `token_failed` |
+| Configuration and initialization | `invalid_config`, `invalid_url`, `private_webhook_denied`, `client_init`, `token_failed` |
 | Network and lifecycle | `deadline`, `request_failed`, `response_read_failed`, `interrupted` |
 | Webhook and QQ | `webhook_http_error`, `qq_rejected`, `qq_response_unconfirmed` |
+| Telegram | `telegram_rejected` for rejection or a blocked redirect, `telegram_rate_limited` for throttling and `telegram_unconfirmed` for missing acceptance evidence |
 | ServerChan Max | `server_chan_max_rejected` for explicit rejection, `server_chan_max_rate_limited` for HTTP 429 throttling, `server_chan_max_unavailable` for HTTP 5xx (no retry, still unknown), and `server_chan_max_unconfirmed` when the response lacks a usable receipt |
 | WeChat confirmation | `weixin_candidate` indicates possible acceptance. `weixin_unconfirmed` indicates an inconclusive response. Both return `unknown` |
 | WeChat authorization or rejection | `weixin_changed` indicates a binding or consent change, `weixin_revoked` indicates revoked authorization and `weixin_rejected` indicates explicit rejection |

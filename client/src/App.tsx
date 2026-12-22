@@ -11,6 +11,8 @@ import { LoadingScreen } from '@/components/app';
 import { FishingOverlaySyncBridge } from '@/hooks/useFishingOverlaySync';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
+import { AnnouncementHost } from '@/components/announcement';
+import { hasValidConsentRecord } from '@/types/config';
 import { SETUP_VERSION, useAppBindings } from '@/hooks/app/useAppBindings';
 import { useRuntimeMonitors } from '@/hooks/app/useRuntimeMonitors';
 import { useMaaLogListeners } from '@/hooks/app/useMaaLogListeners';
@@ -36,7 +38,7 @@ const LazyTaskStatsPage = lazy(async () => {
   const module = await import('@/components/TaskStatsPage');
   return { default: module.TaskStatsPage };
 });
-const LazyAggregatorPage = lazy(() => import('@/components/AggregatorPage'));
+const LazyAggregatorPage = lazy(async () => ({ default: (await import('@/components/AggregatorPage')).AggregatorRoute }));
 
 const LazyAutoWelcomeDialog = lazy(async () => {
   const module = await import('@/components/WelcomeDialog');
@@ -88,6 +90,7 @@ function App() {
     setShowAddTaskPanel,
     onboardingCompleted,
     setupVersion,
+    consentRecord,
     loadingState,
   } = bindings;
   useRuntimeMonitors(bindings);
@@ -164,14 +167,16 @@ function App() {
     );
   }
 
+  const needsSetupConsent = setupVersion < SETUP_VERSION || !hasValidConsentRecord(consentRecord);
+
   // 统一使用新版桌面壳层，不再切回旧版 UI。
   // 窗口下限由 tauri.conf.json 的 minWidth/minHeight(850×525) 与 windowUtils 的
-  // MIN_WINDOW_WIDTH/HEIGHT(800×500) 约束；壳层内部没有横向滚动兜底，
-  // 侧边栏靠 maapetit.css 的 959px / 1179px 断点收窄（180px → 164px）。
-  // 已实测 850 / 1024 / 1280 三档无横向溢出。
+  // MIN_WINDOW_WIDTH/HEIGHT(800×500) 约束；壳层内部没有横向滚动兜底。
+  // 侧边栏展开态在宽窗与窄窗恒为 180px（maapetit.css 的 959px / 1179px 断点只收窄
+  // 队列宽度与页边距），因此跨断点缩放时展开态宽度不会跳变，导航名称也不会被截断。
   const globalModals = (
     <>
-      {projectInterface?.welcome && setupVersion >= SETUP_VERSION && (
+      {projectInterface?.welcome && !needsSetupConsent && (
         <Suspense
           fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}
         >
@@ -179,17 +184,19 @@ function App() {
         </Suspense>
       )}
 
-      {projectInterface && setupVersion < SETUP_VERSION && (
+      {projectInterface && needsSetupConsent && (
         <Suspense fallback={<div className="fixed inset-0 z-50 pointer-events-none" aria-hidden />}>
           <LazyFirstRunSetup />
         </Suspense>
       )}
 
-      {projectInterface && setupVersion >= SETUP_VERSION && !onboardingCompleted && (
+      {projectInterface && !needsSetupConsent && !onboardingCompleted && (
         <Suspense fallback={null}>
           <LazyOnboardingOverlay />
         </Suspense>
       )}
+
+      <AnnouncementHost />
 
       {(showInstallConfirmModal || installStatus === 'installing') && (
         <Suspense fallback={null}>
@@ -221,7 +228,7 @@ function App() {
   const canShowIntegrityBanner =
     !showBadPathModal &&
     !showVCRedistModal &&
-    setupVersion >= SETUP_VERSION &&
+    !needsSetupConsent &&
     onboardingCompleted &&
     !showInstallConfirmModal &&
     installStatus !== 'installing';

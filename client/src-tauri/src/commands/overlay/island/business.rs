@@ -20,6 +20,20 @@ pub(super) fn frame(o: &FishingOverlayOptions) -> Option<Capsule> {
     from_source(o, o.native_summary.as_ref()?).map(|(f, _)| f)
 }
 
+#[cfg(test)]
+pub(super) fn compose_for_test(
+    host: &mut Host,
+    o: &FishingOverlayOptions,
+    f: Capsule,
+    data: &serde_json::Value,
+) -> Option<Capsule> {
+    compose(host, o, f, data, Vec::new())
+}
+
+fn is_rich_scene(scene: &str) -> bool {
+    matches!(scene, "fish" | "beachcombing")
+}
+
 fn from_source(
     o: &FishingOverlayOptions,
     input: &serde_json::Value,
@@ -44,7 +58,7 @@ fn from_source(
         };
         f.height = if metrics.is_empty() { 42 } else { 82 };
         f.panel = Some(Panel::Harvest { metrics });
-    } else if input["scene"] != "fish" {
+    } else if !is_rich_scene(input["scene"].as_str().unwrap_or_default()) {
         return None;
     }
     Some((f, rows))
@@ -69,6 +83,9 @@ pub(in crate::commands::overlay) fn tick(
         host.hide();
         return Some(o.watch_harvest);
     }
+    if changed {
+        host.wake_if_suspended();
+    }
     if !host.available() {
         return Some(o.watch_harvest);
     }
@@ -77,9 +94,10 @@ pub(in crate::commands::overlay) fn tick(
         host.hide();
         return Some(o.watch_harvest);
     };
-    let fish = config["scene"] == "fish";
-    let data = if fish {
-        host.switch_scene("fish");
+    let scene = config["scene"].as_str().unwrap_or_default();
+    let rich = is_rich_scene(scene);
+    let data = if rich {
+        host.switch_scene(scene);
         let Some(frame) = feed.update(o, host.input.analysis, config, changed) else {
             host.release_surface();
             return Some(true);
@@ -128,33 +146,63 @@ pub(in crate::commands::overlay) fn tick(
         o.island_auto_collapse_sec,
         f.locked,
     );
-    if let Some(label) = host
+    if let Some((label, accent)) = host
         .input
         .rare
         .update(&data["catchNotice"], compact && o.island_rare_catch_toast)
     {
         f.detail = label.to_owned();
         f.status = "★".into();
-        f.accent = 0xf59e0b;
+        f.accent = accent;
         f.progress = 0.;
+        f.drawer = None;
+        f.height = 115;
     } else {
-        if fish {
+        if rich && o.fishing_active {
             if let Some(packet) = feed.telemetry() {
                 maapetit_island::data::live::apply(&mut f, packet, &config["words"]);
             }
         }
         host.apply_collapse(&mut f, &o.island_collapse_mode, o.island_auto_collapse_sec);
     }
+    let allow_hover_expand = o.island_collapse_mode == "pinned-header";
+    f.shimmer = if !host.basic && f.progress > 0. && f.progress < 1. && !f.compact() && f.drawer.is_none() {
+        static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let ms = EPOCH
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as u64;
+        shimmer_phase(f.progress, false, false, ms)
+    } else {
+        0.0
+    };
     if host
-        .show(f, rect, avoid, o.anti_capture, |w, h, s| {
-            model::compute_fishing_anchor_position(rect, w, h, s, o, preview, None, None)
-        })
+        .show(
+            f,
+            rect,
+            avoid,
+            o.anti_capture,
+            allow_hover_expand,
+            |w, h, s| {
+                model::compute_fishing_anchor_position(rect, w, h, s, o, preview, None, None)
+            },
+        )
         .is_err()
     {
         host.presentation_failed();
     }
     host.send(app, false, o.is_desktop_mode(), rect);
     Some(o.watch_harvest || (host.last.is_some() && o.harvest.is_none()))
+}
+
+pub(super) fn shimmer_phase(progress: f32, compact: bool, expanded: bool, elapsed_ms: u64) -> f32 {
+    if progress > 0. && progress < 1. && !compact && !expanded {
+        // Quantized 2.2s ColorOS-style flowing shimmer phase (~11fps),
+        // stopped at 0%/100%, in compact mode, and when the drawer is expanded (static glow).
+        ((elapsed_ms % 2200) * 24 / 2200) as f32 / 24.0
+    } else {
+        0.0
+    }
 }
 
 pub(super) fn desktop_avoid(
@@ -174,13 +222,19 @@ fn compose(
     {
         let scene = data["scene"].as_str().unwrap_or_default();
         host.switch_scene(scene);
-        host.input
-            .sync_fishing(o.fishing_active, o.island_auto_expand_on_fishing, f.locked);
+        host.input.sync_collapse_mode(&o.island_collapse_mode);
+        host.input.sync_fishing(
+            o.fishing_active,
+            o.island_auto_expand_on_fishing,
+            f.locked,
+            &o.island_collapse_mode,
+        );
         let source = data;
         if host.input.expanded {
-            let fish = scene == "fish";
+            let rich = is_rich_scene(scene);
+            let beach = scene == "beachcombing";
             let analysis = &source["analysis"];
-            let tab = if fish {
+            let tab = if rich {
                 analysis["tab"].as_u64().unwrap_or(0).min(3) as usize
             } else {
                 0
@@ -189,14 +243,14 @@ fn compose(
                 host.versions = Default::default();
             }
             let harvest_tabs;
-            let tabs = if fish {
+            let tabs = if rich {
                 &source["tabs"]
             } else {
                 harvest_tabs =
                     serde_json::json!([{"title":source["metricLabels"][0], "rows":rows}]);
                 &harvest_tabs
             };
-            let controls = if fish {
+            let controls = if rich {
                 ["实时趋势", "场次对比", "版本对比", "策略分析"]
                     .iter()
                     .enumerate()
@@ -211,7 +265,7 @@ fn compose(
                     .collect()
             };
             let pair = if tab == 1 {
-                host.comparison.project(&analysis["pair"])
+                host.comparison.project_for(&analysis["pair"], beach)
             } else {
                 host.comparison = Default::default();
                 None
@@ -243,7 +297,7 @@ fn compose(
             if matches!(tab, 2 | 3) {
                 host.input.offset = offset;
             }
-            if let Some(drawer) = f.drawer.as_mut().filter(|_| fish) {
+            if let Some(drawer) = f.drawer.as_mut().filter(|_| rich) {
                 if tab == 0 {
                     let labels = |key: &str, limit: usize| {
                         source[key]
@@ -261,8 +315,35 @@ fn compose(
                     drawer.trend = numbers(&source["trend"], 0, 10);
                     drawer.hidden = host.input.hidden;
                     drawer.point = host.input.point;
-                    drawer.filters = vec![tabs[0]["title"].as_str().unwrap_or("鱼种").to_owned()];
-                    f.height += 188;
+                    drawer.filters = vec![tabs[0]["title"]
+                        .as_str()
+                        .unwrap_or(if beach { "物种" } else { "鱼种" })
+                        .to_owned()];
+                    if let Ok(mut sp) =
+                        serde_json::from_value::<maapetit_island::SpeciesPanel>(source["speciesPanel"].clone())
+                    {
+                        let active_filter = host.input.species_filter.min(3);
+                        sp.filter = active_filter;
+                        sp.items.retain(|item| match active_filter {
+                            1 => item.radiant,
+                            2 => !item.radiant && item.rarity == "gold",
+                            3 => !item.radiant && item.rarity == "purple",
+                            _ => true,
+                        });
+                        sp.total_rows = sp.items.len().div_ceil(2);
+                        host.input.offset = offset.min(sp.total_rows.saturating_sub(5));
+                        sp.offset = host.input.offset;
+                        sp.items = sp
+                            .items
+                            .into_iter()
+                            .skip(sp.offset * 2)
+                            .take(10)
+                            .collect();
+                        drawer.species = Some(sp);
+                        f.height = 520;
+                    } else {
+                        f.height += 188;
+                    }
                 } else {
                     drawer.filters = analysis["filters"]
                         .as_array()
@@ -276,9 +357,18 @@ fn compose(
                         drawer.history = serde::Deserialize::deserialize(&analysis["history"]).ok();
                         f.height = if host.input.extra { 594 } else { 520 };
                     } else if tab == 2 {
-                        drawer.versions = host
-                            .versions
-                            .visible(&analysis["versions"], &mut host.input.offset);
+                        let modes = analysis["modes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect();
+                        drawer.versions = host.versions.visible_for(
+                            &analysis["versions"],
+                            &mut host.input.offset,
+                            beach,
+                            modes,
+                        );
                         if drawer.versions.is_some() {
                             f.height = 520;
                             drawer.mode = analysis["mode"].as_u64().unwrap_or_default() as usize;
@@ -334,7 +424,7 @@ pub(super) struct RareNotice {
 }
 
 impl RareNotice {
-    fn update<'a>(&mut self, event: &'a serde_json::Value, enabled: bool) -> Option<&'a str> {
+    fn update<'a>(&mut self, event: &'a serde_json::Value, enabled: bool) -> Option<(&'a str, u32)> {
         let (Some(owner), Some(count)) = (event["owner"].as_str(), event["count"].as_u64()) else {
             *self = Self::default();
             return None;
@@ -357,23 +447,35 @@ impl RareNotice {
             .then(std::time::Instant::now);
             self.last = Some((owner.into(), count));
         }
-        label.filter(|_| {
-            self.since
-                .is_some_and(|start| start.elapsed().as_millis() < 2800)
-        })
+        let accent = if event["radiant"] == true {
+            0xe879f9
+        } else if event["rarity"] == "purple" {
+            0xa855f7
+        } else {
+            0xf59e0b
+        };
+        label
+            .filter(|_| {
+                self.since
+                    .is_some_and(|start| start.elapsed().as_millis() < 2800)
+            })
+            .map(|l| (l, accent))
     }
 }
 
 #[test]
 fn rare_notice_tracks_only_new_catches_in_the_same_session() {
     let mut state = RareNotice::default();
-    let mut e = serde_json::json!({"owner":"a","count":1,"label":"fish"});
+    let mut e = serde_json::json!({"owner":"a","count":1,"label":"fish","rarity":"gold","radiant":false});
     assert_eq!(state.update(&e, true), None);
     e["count"] = 2.into();
-    assert_eq!(state.update(&e, true), Some("fish"));
+    assert_eq!(state.update(&e, true), Some(("fish", 0xf59e0b)));
     assert_eq!(state.update(&e, false), None);
     assert_eq!(state.update(&e, true), None);
     e["owner"] = "b".into();
     e["count"] = 4.into();
     assert_eq!(state.update(&e, true), None);
+    e["count"] = 5.into();
+    e["radiant"] = true.into();
+    assert_eq!(state.update(&e, true), Some(("fish", 0xe879f9)));
 }

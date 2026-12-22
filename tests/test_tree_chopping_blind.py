@@ -38,6 +38,32 @@ def test_single_tree_and_validation():
     for params in [{'side': 'north'}, {'spacing': -1}, {'spacing': 20}, {'rows': -1}, {'pickup_ms': 199}]:
         with pytest.raises(ValueError):
             BlindLayout.parse(params)
+    assert BlindLayout.parse({'pickup_on_move': True}).pickup_on_move
+    assert not BlindLayout.parse({'pickup_on_move': True, 'auto_pickup': False}).pickup_on_move
+    with pytest.raises(ValueError):
+        BlindLayout.parse({'pickup_on_move': 'false'})
+
+
+def test_blind_travel_pickup_keeps_every_timed_walk_and_turn():
+    layout = BlindLayout(rows=1, columns=2, pickup_on_move=True, pickup_ms=1250, side_ms=300)
+    rt = Mock(stopped=False, display_profile=tc.Runtime.display_profile)
+    detector = Mock(ready=True)
+    detector.probe.side_effect = [None, None, tc.PickupHit('template', '拾取'), None]
+    with (patch.object(tc, 'ensure_axe_equipped', return_value=True), patch.object(tc, '_ensure_walk_mode'),
+          patch.object(tc, 'PickupDetector', return_value=detector),
+          patch.object(tc, '_hold_binding_timed') as pulse,
+          patch.object(tc, '_has_vitality_exhausted_toast', return_value=False),
+          patch.object(tc, '_execute_chop_and_pickup', return_value=('ok', 0, 'east')) as chop):
+        assert run_blind_tree_route(rt, layout)
+    steps = list(layout.route())
+    assert [c.args for c in rt.hold_key.call_args_list] == [
+        (s.direction, s.ms / 1000) for s in steps if s.kind == 'walk'
+    ]
+    turns = [(s.direction, s.ms / 1000) for s in steps if s.kind == 'turn']
+    turns.insert(3, ('interact', tc.Exploration.PICKUP_HOLD_SECONDS))
+    assert [c.args[1:] for c in pulse.call_args_list] == turns
+    assert [c.kwargs['forced_tree_dir'] for c in chop.call_args_list] == ['east', 'west']
+    assert detector.probe.call_count == 4
 
 
 @pytest.mark.parametrize('auto_pickup', [True, False])
@@ -270,6 +296,14 @@ def test_blind_task_defaults_match_runtime():
     assert params['auto_pickup'] is BlindLayout.parse({}).auto_pickup is True
     assert {c['name']: c['pipeline_override']['MaaPetit_TreeChopping']['custom_action_param']
             for c in switch['cases']} == {'Yes': {'auto_pickup': True}, 'No': {'auto_pickup': False}}
+    assert {c['name']: c.get('option', []) for c in switch['cases']} == {
+        'Yes': ['TreeChopping_PickupOnMove'], 'No': [],
+    }
+    on_move = options['TreeChopping_PickupOnMove']
+    assert on_move['type'] == 'switch' and on_move['default_case'] == 'No'
+    assert params['pickup_on_move'] is BlindLayout.parse({}).pickup_on_move is False
+    assert {c['name']: c['pipeline_override']['MaaPetit_TreeChopping']['custom_action_param']
+            for c in on_move['cases']} == {'Yes': {'pickup_on_move': True}, 'No': {'pickup_on_move': False}}
     assert not {'TreeChopping_BlindEntry', 'TreeChopping_BlindTaps', 'TreeChopping_BlindAutoEat'}.intersection(options)
     for case in options['TreeChopping_Route']['cases']:
         children = set(case['option'])

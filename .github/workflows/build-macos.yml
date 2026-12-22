@@ -136,12 +136,15 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      existing_release_updated: ${{ steps.upload.outputs.existing_release_updated }}
     steps:
       - uses: actions/download-artifact@v7
         with:
           name: MaaPetit-macOS-ARM64
           path: artifacts
       - name: Upload macOS packages to GitHub Release
+        id: upload
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -155,6 +158,7 @@ jobs:
               artifacts/MaaPetit-*-macos-aarch64.zip \
               artifacts/MaaPetit-*-macos-aarch64-SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" --clobber
+            echo "existing_release_updated=true" >> "$GITHUB_OUTPUT"
           elif [ "$CREATE_RELEASE" = "true" ]; then
             gh release create "$RELEASE_TAG" \
               artifacts/MaaPetit-*-macos-aarch64.dmg \
@@ -169,6 +173,41 @@ jobs:
             echo "::error::Release $RELEASE_TAG does not exist yet. Wait for Build Windows x64 to publish it, or set create_release=true."
             exit 1
           fi
+
+  refresh-notes:
+    name: Refresh GitHub Release download table
+    needs: [publish]
+    if: needs.publish.outputs.existing_release_updated == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: release-notes-${{ inputs.release_tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          sparse-checkout: |
+            scripts
+            build
+          persist-credentials: false
+      - name: Refresh Release download table
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python3 scripts/publish_release.py refresh-notes --tag "$RELEASE_TAG" --best-effort
+      - name: Sync updated release notes to MirrorChyan
+        if: steps.refresh.outputs.refreshed == 'true' && github.repository_owner == 'architect9331'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f "tag=$RELEASE_TAG" \
+            || echo "::warning::Failed to dispatch mirrorchyan_release_note.yml for $RELEASE_TAG"
 
   retry:
     name: Schedule delayed macOS runner retry

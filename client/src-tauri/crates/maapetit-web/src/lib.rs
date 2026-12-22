@@ -33,6 +33,7 @@ use maapetit_maa::{
 
 mod account;
 mod aggregator;
+pub use aggregator::publication;
 mod assets;
 mod credentials;
 mod diagnostics;
@@ -697,6 +698,7 @@ macro_rules! protected_routes {
 mod maa;
 protected_routes! {
     fn business_routes;
+    post "/aggregator/prepare" => aggregator::aggregator_prepare,
     post "/aggregator/fetch" => aggregator::aggregator_fetch,
     get "/aggregator/icon" => aggregator::aggregator_icon,
     post "/aggregator/mutate" => aggregator::aggregator_mutate,
@@ -711,6 +713,8 @@ protected_routes! {
     post "/redeem-codes/status" => account::set_redeem_code_status,
     get "/cuisine-record" => account::get_cuisine_record,
     post "/cuisine-record" => account::update_cuisine_record,
+    get "/ingredient-groups" => account::get_ingredient_groups,
+    post "/ingredient-groups" => account::update_ingredient_groups,
     get "/fishing-stats" => account::get_fishing_stats,
     post "/fishing-stats/clear" => account::clear_fishing_stats,
     post "/fishing/flick-calibration/reset" => account::reset_flick_calibration,

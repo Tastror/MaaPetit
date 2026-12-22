@@ -95,6 +95,11 @@ impl ProjectKey {
         operation: Operation,
         desktop: Option<bool>,
     ) -> Result<SealPreservingOutcome, CommitError> {
+        if let Some(channels) = config["settings"]["externalNotification"]["configs"].as_array() {
+            for channel in channels {
+                crate::channel_fields::validate(channel).map_err(Invalid)?;
+            }
+        }
         let account = format!("config-v2:{}", normalize_project(project));
         if let Some(pin) = self.0.get() {
             if store().get(&account)?.as_ref() != Some(pin) {
@@ -165,7 +170,7 @@ pub(super) fn protect_inputs(
                 }
                 let mut text = saved["values"][name].take();
                 cipher
-                    .field(&mut text, &format!("input:{key}:{name}"), "")
+                    .field(&mut text, &super::locations::input_aad(key, name), "")
                     .map_err(|err| Invalid(err.kind.as_code()))?;
                 saved["values"][name] = JsonString(String::new());
                 if !saved["encryptedValues"].is_null() && !saved["encryptedValues"].is_object() {

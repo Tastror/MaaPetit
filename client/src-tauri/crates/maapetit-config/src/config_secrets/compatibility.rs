@@ -56,6 +56,41 @@ mod multi_account_tests {
         }
     }
 
+    #[test]
+    fn proxy_migration_and_locked_roundtrip() {
+        let owner = MemStore::default();
+        let other = MemStore::default();
+        let url = "http://user:dummy@localhost:8080";
+        let mut saved = serde_json::json!({"settings":{"proxy":{"url":url}}});
+        transform_with_store(&owner, "demo", &mut saved, MigrateStored).unwrap();
+        assert!(!saved.to_string().contains("dummy"));
+        let locked = open_lenient_with_store(&other, "demo", saved.clone());
+        assert_eq!(locked.config["settings"]["proxy"]["url"], "");
+        assert_eq!(locked.locked_secrets.len(), 1);
+        let result = seal_preserving_locked_with_store(
+            &other, "demo", &saved, locked.config, Seal, true,
+        ).unwrap();
+        assert_eq!(result.config, saved);
+        let mut changed = saved.clone();
+        changed["settings"]["proxy"]["url"] = serde_json::json!("http://another:80");
+        assert!(seal_preserving_locked_with_store(
+            &other, "demo", &saved, changed.clone(), Seal, false,
+        ).is_err());
+        let replaced = seal_preserving_locked_with_store(
+            &owner, "demo", &saved, changed.clone(), Seal, true,
+        ).unwrap();
+        assert_eq!(replaced.config, changed);
+        let mut reset = saved.clone();
+        reset_locked_with_store(&other, "demo", &mut reset);
+        assert!(reset["settings"].get("proxy").is_none());
+        let opened = open_lenient_with_store(&owner, "demo", result.config);
+        assert_eq!(opened.config["settings"]["proxy"]["url"], url);
+        let mut plain = serde_json::json!({"settings":{"proxy":{"url":"http://localhost:8080"}}});
+        let original = plain.clone();
+        transform_with_store(&MemStore::failing("offline"), "demo", &mut plain, Seal).unwrap();
+        assert_eq!(plain, original);
+    }
+
     fn sample_rich_config() -> Value {
         serde_json::json!({
             "version": "1.0",
@@ -458,6 +493,31 @@ mod multi_account_tests {
                 .unwrap()
                 .starts_with("https://")
         );
+    }
+
+    #[test]
+    fn telegram_protects_all_fields_and_never_falls_back_to_the_whole_chat_on_reset() {
+        let owner = MemStore::default();
+        let other = MemStore::default();
+        let project = "telegram-locked";
+        let channel = serde_json::json!({"id":"tg", "type":"telegram", "enabled":true,
+            "botToken":"123456:synthetic-telegram-sentinel", "chatId":"-987654321", "messageThreadId":"19"});
+        let mut stored = serde_json::json!({"settings":{"externalNotification":{"configs":[channel]}}});
+        transform_with_store(&owner, project, &mut stored, Operation::Seal).unwrap();
+        let saved = &stored["settings"]["externalNotification"]["configs"][0];
+        for field in ["botToken", "chatId", "messageThreadId"] {
+            assert!(saved[field].as_str().unwrap().starts_with("enc:v2:"));
+        }
+        let locked = open_lenient_with_store(&other, project, stored.clone());
+        assert_eq!(locked.locked_secrets.len(), 3);
+        let opened = open_lenient_with_store(&owner, project, stored.clone());
+        assert_eq!(opened.config["settings"]["externalNotification"]["configs"][0], channel);
+        stored["settings"]["externalNotification"]["configs"][0]["messageThreadId"] =
+            serde_json::json!("enc:v2:broken");
+        let reset = reset_locked_with_store(&owner, project, &mut stored);
+        let target = &reset.config["settings"]["externalNotification"]["configs"][0];
+        assert_eq!(target["enabled"], false);
+        assert_eq!(target["messageThreadId"], "");
     }
 
     #[test]

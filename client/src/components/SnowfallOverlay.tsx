@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { computeWinterFlakeCount } from '@/utils/winterSnow';
 
 interface Flake {
   x: number;
@@ -47,26 +48,26 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
     let flakes: Flake[] = [];
     let frame = 0;
     let lastPaint = 0;
-    const interval = 1000 / 24;
+    const interval = 1000 / 20;
     let nextPaint = 0;
 
     const resize = () => {
       const bounds = canvas.getBoundingClientRect();
       width = Math.max(1, bounds.width);
       height = Math.max(1, bounds.height);
-      const scale = Math.min(window.devicePixelRatio || 1, 1.25, Math.sqrt(2_100_000 / (width * height)));
+      const scale = Math.min(window.devicePixelRatio || 1, 1, Math.sqrt(1_400_000 / (width * height)));
       canvas.width = Math.round(width * scale);
       canvas.height = Math.round(height * scale);
       context.setTransform(scale, 0, 0, scale, 0, 0);
-      const count = Math.max(42, Math.min(105, Math.round((width * height) / 9400)));
+      const count = computeWinterFlakeCount(width, height);
       flakes = Array.from({ length: count }, (_, index) => {
-        const depth = index % 7 === 0 ? 3 : index % 3;
+        const depth = index % 8 === 0 ? 3 : index % 3;
         return {
           x: random() * width,
           y: random() * height,
-          radius: depth === 0 ? 2.4 + random() * 1.6 : depth === 1 ? 1.5 + random() : 1 + random(),
-          speed: (depth === 3 ? 34 : 27 - depth * 8) + random() * 14,
-          drift: (random() - 0.5) * (depth === 3 ? 34 : 20),
+          radius: depth === 0 ? 2.1 + random() * 1.3 : depth === 1 ? 1.4 + random() * 0.9 : 0.9 + random() * 0.8,
+          speed: (depth === 3 ? 30 : 24 - depth * 7) + random() * 12,
+          drift: (random() - 0.5) * (depth === 3 ? 28 : 16),
           phase: random() * Math.PI * 2,
           depth,
         };
@@ -81,7 +82,7 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
       lastPaint = timestamp;
       context.clearRect(0, 0, width, height);
       const dark = document.documentElement.classList.contains('dark');
-      context.fillStyle = '#fff';
+      context.fillStyle = dark ? '#f0f9ff' : '#f4fbff';
       context.lineCap = 'round';
       for (const flake of flakes) {
         flake.y += flake.speed * delta;
@@ -95,22 +96,22 @@ export function SnowfallOverlay({ wallpaper, animate }: { wallpaper: boolean; an
         if (flake.depth === 3) {
           context.save();
           context.translate(flake.x, flake.y);
-          context.rotate(flake.phase + timestamp / 5200);
-          context.globalAlpha = 0.85;
-          context.strokeStyle = dark ? '#e2f9ff' : '#fff';
-          context.lineWidth = 1.65;
+          context.rotate(flake.phase + timestamp / 5600);
+          context.globalAlpha = dark ? 0.68 : 0.56;
+          context.strokeStyle = dark ? '#d8f3ff' : '#e6f6ff';
+          context.lineWidth = 1.45;
           context.stroke(crystal);
           context.restore();
           continue;
         }
-        context.globalAlpha = 0.96 - flake.depth * 0.17;
+        context.globalAlpha = (dark ? 0.82 : 0.68) - flake.depth * 0.14;
         context.beginPath();
         context.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
         context.fill();
         if (flake.depth === 0) {
-          context.globalAlpha = 0.2;
+          context.globalAlpha = dark ? 0.16 : 0.12;
           context.beginPath();
-          context.arc(flake.x, flake.y, flake.radius * 1.65, 0, Math.PI * 2);
+          context.arc(flake.x, flake.y, flake.radius * 1.55, 0, Math.PI * 2);
           context.fill();
         }
       }

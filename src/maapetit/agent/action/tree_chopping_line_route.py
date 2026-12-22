@@ -156,6 +156,7 @@ def run_line_route(
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_on_move: bool = False,
     walk_step_s: float = tc.DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     align_camera: bool = True,
@@ -355,6 +356,9 @@ def run_line_route(
                 return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, nav.grid_steps, food_eaten)
             if frame is None:
                 continue
+
+            if pickup_on_move and chain_before and not eaten_now:
+                tc.pickup_on_walk_frame(runtime, adapter, p_detector, frame)
 
             state = nav.observe_frame(
                 runtime,

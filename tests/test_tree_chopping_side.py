@@ -13,6 +13,7 @@ import numpy as np
 from maapetit.agent import tree_chopping_side as sv
 from maapetit.agent.action import tree_chopping_side as side
 from maapetit.agent.action.tree_chopping import TreeChoppingAction, TreeChoppingResult, run_tree_chopping_loop
+from maapetit.agent.daily.exploration import Exploration, PickupDetector, PickupHit
 from maapetit.agent.game_keys import GameKeys
 from maapetit.agent.tree_chopping_vision import TreeChoppingVision
 
@@ -350,7 +351,7 @@ class SideRouteLoopTests(unittest.TestCase):
     def setUp(self) -> None:
         self.vision = TreeChoppingVision()
 
-    def _run(self, world: _VirtualTileWorld, tree_side: str) -> TreeChoppingResult:
+    def _run(self, world: _VirtualTileWorld, tree_side: str, **kwargs) -> TreeChoppingResult:
         with _side_sim(world):
             return run_tree_chopping_loop(
                 world,
@@ -362,7 +363,35 @@ class SideRouteLoopTests(unittest.TestCase):
                 line_detector="cv",
                 chop_hits=3,
                 max_steps_without_tree=200,
+                **kwargs,
             )
+
+    def test_travel_pickup_does_not_change_strafe_timing_or_targets(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -8, -1)}
+        spurs = {(-1, y): (-2, y) for y in (-2, -4, -6)}
+        cells.update({sp: "chop" for sp in spurs})
+
+        def run(enabled):
+            world = _line_world(cells, spurs)
+            records = _install_swing_recorder(world)
+            detector = PickupDetector()
+            probe = detector.probe
+
+            def with_drop(frame, runtime, **kwargs):
+                self.assertFalse(world._active_key_codes)
+                if not world.interact_holds and not world.swings:
+                    self.assertEqual(world.key_holds[-1][0], ord("D"))
+                    return PickupHit("template", "拾取")
+                return probe(frame, runtime, **kwargs)
+
+            with patch.object(detector, "probe", side_effect=with_drop):
+                result = self._run(world, "left", pickup_on_move=enabled, pickup_detector=detector)
+            self.assertEqual(result.stop_reason, "route_end", world.logs[-8:])
+            _assert_each_spot_chopped_once_facing_up(self, records, spurs)
+            self.assertEqual(world.interact_holds, [Exploration.PICKUP_HOLD_SECONDS] * enabled + [1.0] * 3)
+            return [key for key in world.key_holds if key[0] != ord("F")], records, world._captures
+
+        self.assertEqual(run(True), run(False))
 
     def test_straight_route_by_day_and_night_trees_on_either_side(self) -> None:
         for lighting in ("day", "night"):

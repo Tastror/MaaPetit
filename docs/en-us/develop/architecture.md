@@ -52,7 +52,7 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
   - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
-- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. The navigation column never disappears: below the 1080 px breakpoint it automatically collapses to a 56 px icon rail (icons plus hairline group dividers) and expands again at 1080 px or wider, and the expanded state always reflows the main column inline instead of using an overlay. Manual toggles override the current state until the next breakpoint crossing. Collapsing and expanding share one transition selected by `data-nav-collapsed` on the `mp-nav-shell` wrapper (`.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed` in `maapetit.css`): the rail width and the status-bar seam block interpolate at the same speed while expanded labels fade out before the rail markers fade in, and the reverse happens on expansion. The app's interface-motion switch and the system reduced-motion preference turn the whole transition into an instant switch. Narrow-screen sheets keep using `MobileSheet.tsx` in `components/shell/`.
+- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. The navigation column never disappears: below the 1080 px breakpoint it automatically collapses to a 56 px icon rail (icons plus hairline group dividers) and expands again at 1080 px or wider, and the expanded state always reflows the main column inline instead of using an overlay. Manual toggles override the current state until the next breakpoint crossing. Collapsing and expanding share one transition selected by `data-nav-collapsed` on the `mp-nav-shell` wrapper (`.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed` in `maapetit.css`): the rail width interpolates while expanded labels fade out before the rail markers fade in, and the reverse happens on expansion. The app's interface-motion switch and the system reduced-motion preference turn the whole transition into an instant switch. The collapse toggle is an ordinary row at the bottom of the rail sharing the `mp-nav-row` height and padding with the settings entry, so it sits directly on the navigation surface: it needs no surface variable, border, shadow or reveal animation, and it cannot leave the pointer or leave a ghost behind while the rail interpolates. Narrow-screen sheets keep using `MobileSheet.tsx` in `components/shell/`.
 
 ## Tauri 2 Rust Host (`client/src-tauri/`)
 
@@ -143,6 +143,14 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 
 `RedeemCodesPanel.tsx` and `redeemCodesStore.ts` manage the UI. Rust's `commands/redeem_codes.rs` and the Agent's `redeem_codes.py` handle the online catalog, cache and UID-scoped redemption records. When changing `action/claim_tasks.py`, keep account keys aligned across both implementations (`CN:<uid>` or `default`).
 
+## Managing credentials in the Web UI
+
+Pairing authorizes one device. LAN HTTP permits masked status, use of configured services and ordinary settings changes. Do not enter new secrets on a LAN page. Use the desktop or host loopback for replacing or removing update credentials, proxy changes, notification tests, binding, connection details and revoking other devices. The browser checks the connection before sending. The host verifies the peer, origin and live session.
+
+For headless use, open `http://127.0.0.1:12701/` on the host or use a protected local port forward with matching ports and a separate pairing. Substitute the actual listener port. Never expose the loopback management endpoint as a public proxy. HTTPS or forwarding headers alone grant no privilege.
+
+Pairing codes are single-use. The browser cookie has a rolling one-year lifetime. Host registrations have no fixed expiry. Revoke lost devices at the host. Revocation denies new requests and interrupts pending sensitive body reads. It cannot undo a vault write or upstream operation already in progress.
+
 ## Telemetry & Privacy Boundaries
 
 Telemetry endpoints are declared in `interface.json` (`telemetry.sentry`), subject to five strict code-level boundaries:
@@ -152,3 +160,23 @@ Telemetry endpoints are declared in `interface.json` (`telemetry.sentry`), subje
 3. **Three user opt-out switches**: users can independently toggle `helpImproveSoftware` (error & crash diagnostics, failure logs, and UID-masked failure bundles), `helpImproveUsageTelemetry` (PII-free usage & performance JSON stats, at most 40 events/day per device), and `helpImproveCoastalSamples` (UID-masked visual scene sampling for fishing and white-line route tasks, at most 8 frames/day per device, prioritizing failure and dark-lighting scenes).
 4. **Free-text redaction**: `summarizeInputValue()` in `telemetryService.ts` collapses every free-text input (`StartGameProgram`, `Redeem_Codes`, `Nav_CustomNpc`, pickup/dialogue keywords, webhook URLs) to `'filled'` or `'empty'`, never transmitting raw strings or local paths.
 5. **Mandatory UID masking on images**: `coastal_samples.py` passes fishing and white-line route frames through `diagnostics.diagnostic_image(frame, full_frame=True)` to black out the bottom-right player UID rectangle before JPEG encoding and upload.
+
+## Aggregator publishing permissions
+
+This is the migration contract for [#1437](https://github.com/architect9331/MaaPetit/issues/1437). [#719](https://github.com/architect9331/MaaPetit/issues/719) defines combined queries, limits, validity windows and sharing across publication sources. Before migration, browser storage and Agent state files may still contain plaintext.
+
+| Caller | Custody and management scope |
+| --- | --- |
+| Desktop | The host holds manual posts for its data directory. |
+| Paired browser | The desktop or headless host isolates each paired device within its data directory. Pairing again grants no access to the old device’s records. |
+| Automatic task | The host provides automatic publishing only for its own Agent data directory. A standalone Agent stops if protected storage is unavailable. |
+
+Identify each record by source, server region, channel, validity window and entry ID. The shop window changes daily at 06:00 UTC+8. Several entries can share a token. Removing one must preserve access to the others. Cached lists and previous windows cannot restore rights after closure or deletion. Names, UIDs, star codes, drafts and client identifiers grant no ownership. Combined results may offer only actions available to the caller.
+
+If the host is unavailable, the vault is locked or existing state cannot be read, keep the original and stop before posting. Verify a new copy by reading it back before removing the corresponding legacy value. If local storage fails after upstream acceptance, stop subsequent batches and prompt the user to check their posts. Only the local save may be retried automatically.
+
+### Migrating publication credentials
+
+On first opening the market, the desktop or paired browser hands its old client identifier and per-channel records to the host. Browsers send old values only in a secure context. A LAN HTTP page with old values leaves them intact and stops migration. Site storage belongs to its original origin. Changing the address does not move it. Keep the original site data. Like indexes use opaque references. Star codes, UIDs and names remain in the local profile manager, where you can remove them. Clear unsent drafts in the publish dialog.
+
+Start automatic tasks through a host. The host migrates `config/aggregator/publish_state.json` before the first post. A standalone Agent cannot publish directly. Encrypted files in `config/aggregator` are isolated by directory and source. OS key names start with `config-v2:MaaPetit-publication-` and bind to the directory and device. If migration fails, keep the original, resolve storage or keychain errors and reopen the page or task. After upstream acceptance check the post first.

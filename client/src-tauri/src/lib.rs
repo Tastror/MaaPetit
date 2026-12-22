@@ -36,6 +36,7 @@ impl maapetit_maa::EventSink for TauriEventSink {
         #[cfg(windows)]
         if matches!(event, maapetit_maa::CoreEvent::FishingCommitHint { .. }
             | maapetit_maa::CoreEvent::FishingStatsChanged
+            | maapetit_maa::CoreEvent::HarvestStatsChanged
             | maapetit_maa::CoreEvent::HarvestSessionCommitted(_))
         {
             commands::overlay::island::feed::REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);

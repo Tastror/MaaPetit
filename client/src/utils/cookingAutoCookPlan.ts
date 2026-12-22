@@ -2,18 +2,17 @@
  * 工作台「自动做菜」页签的做菜方案。
  *
  * 方案只保存在本机，只在这个页签发起自动做菜时传给智能体；自动流里的
- * 「自动做菜（重构版）」用任务自己的选项，两边互不读取。两边用同一组编辑组件和
+ * 「自动做菜」用任务自己的选项，两边互不读取。两边用同一组编辑组件和
  * 下面这些增删改函数，交给智能体的清单和保留数量形状也相同（见 cookingPlanOption.ts）。
  */
 import type { CuisineInventory } from '@/services/cuisineRecordService';
 import { cookingDetails, cookingItems } from '@/utils/handbookCooking';
 import { CUISINE_RECIPES, type CuisineRecipe, type DishCategoryId } from '@/utils/cuisineRecipes';
 import type { RecipeStatusInfo } from '@/utils/cuisineRecipeStatus';
-import { starSlots } from '@/utils/cuisineInventory';
-import { readPlanOption, readReserveOption } from '@/utils/cookingPlanOption';
-import { FOLLOW_PREVIOUS, type SlotMaterial } from './cookingMaterialChoice';
-export { slotIds, FOLLOW_PREVIOUS } from './cookingMaterialChoice';
+import { isPartial, mayBe, starSlots } from '@/utils/cuisineInventory';
 import { getMaterialById } from '@/utils/materialPrices';
+import { readPlanOption, readReserveOption } from '@/utils/cookingPlanOption';
+import { isGroupRef, type GroupMembers } from '@/utils/ingredientGroups';
 
 export type AutoCookQuality = 'white' | 'blue' | 'purple' | 'gold';
 /** 指定食材最高用到几星；3 表示不限 */
@@ -26,7 +25,7 @@ export type ReserveLevelKey = '0' | '1' | '2' | '3';
 
 /**
  * 一种食材的保留数量（交给智能体的格式，见 cookingPlanOption.ts）：
- * - stars：兼容旧方案。读取时将未选星级转成全部保留，已选星级也受全局上限约束。
+ * - stars：指定了这种食材的槽位只用这几个星级；没有这一项时按全局的「默认可用星级」。没有星级的食材不设。
  * - keep：每个星级做完后至少留几个，键是星级（"1"～"3"，没有星级的食材用 "0"），缺的星级按 0。
  */
 export interface ReserveEntry {
@@ -40,13 +39,20 @@ export interface ReserveEntry {
  */
 export type ReserveValue = ReserveEntry | number;
 
+/**
+ * 一格用什么食材：null 用默认的（游戏自动放，或自动选最便宜的）；一种写材料 id；几种写 id 数组，
+ * 智能体每轮只用其中一种，用完换下一种（先品质低的，再库存多的）。
+ * 材料 id 的位置也可以写食材组（`group:…`，见 ingredientGroups.ts）。
+ */
+export type SlotMaterials = string | string[] | null;
+
 export interface AutoCookPlanEntry {
   recipe: string;
   /** 这道菜做几份；智能体按每轮最多 5 份分轮，最后一轮调成剩下的份数。0 表示做到食材用完 */
   portions: number;
-  /** 每个槽位指定的食材（材料 id），null 表示用游戏自动放的 */
-  materials: SlotMaterial[];
-  /** 跟随前一个同类槽位的下标。materials 始终保留实际选项，供估算和执行使用。 */
+  /** 每个槽位指定的食材，见 SlotMaterials */
+  materials: SlotMaterials[];
+  /** 这些槽位持续跟随前一个候选相同的槽位。materials 始终存展开后的值。 */
   followPrevious?: number[];
   /** 'unlock' 只用在「自动探索」的清单：先探索，0 份；自动做菜只做学会了的菜，都是 'cook' */
   target?: AutoCookTarget;
@@ -64,11 +70,18 @@ export interface AutoCookPlan {
   stopWhenFull: boolean;
 }
 
-/** 算可用库存时的范围：品质上限、星级上限和每种食材的保留数量 */
+/** 算可用库存时的范围：品质上限、星级上限、每种食材的保留数量，以及清单里引用的食材组 */
 export interface StockLimits {
   maxQuality?: AutoCookQuality;
   maxStars?: AutoCookStars;
   reserve?: Readonly<Record<string, ReserveValue>>;
+  groups?: GroupMembers;
+}
+
+/** 一格可以用的一种食材；maxStars 是食材组给它单独设的星级上限 */
+export interface SlotPick {
+  id: string;
+  maxStars?: AutoCookStars;
 }
 
 export const AUTO_COOK_PLAN_KEY = 'maapetit-cooking-autocook-plan-v1';
@@ -79,6 +92,7 @@ export const AUTO_COOK_STARS: readonly AutoCookStars[] = [1, 2, 3];
 export const AUTO_COOK_MAX_DISHES = 30;
 export const AUTO_COOK_MAX_PORTIONS = 999;
 export const AUTO_COOK_MAX_RESERVE = 999;
+export const FOLLOW_PREVIOUS = 'follow_previous';
 export const ALL_FISH = 'all_fish';
 export const KEEP_ALL = -1;
 
@@ -87,7 +101,6 @@ export function isFish(id: string): boolean {
     (tag) => tag === 'any_fish' || tag === 'freshwater_fish' || tag === 'sea_fish',
   ) ?? false;
 }
-
 /** 没有星级的材料（库存记录里只有一个数）在保留数量里用的星级键 */
 export const NO_STAR_LEVEL = 0;
 /**
@@ -112,17 +125,23 @@ export const DEFAULT_EXPLORE_PLAN: AutoCookPlan = { ...DEFAULT_AUTO_COOK_PLAN, m
 const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]));
 const QUALITY_RANK: Record<AutoCookQuality, number> = { white: 0, blue: 1, purple: 2, gold: 3 };
 
-/** 盘点只写实测星级。库存协议里的 unresolved 表示同一行中其余星级仍然未知。 */
+/** 完整扫描缺项即为 0。部分盘点缺项、旧库存和未读清的格子都无法证明没有库存。 */
 function readLevel(inventory: CuisineInventory, id: string, level: ReserveLevel): boolean {
-  return !inventory.unresolved?.some((stack) => stack.material === id && (!stack.stars || stack.stars === level));
+  if (isPartial(inventory) && (!inventory.items[id]?.length
+      || inventory.unread_levels?.[id]?.includes(level)
+      || inventory.carried?.[id]?.[Math.max(0, level - 1)])) return false;
+  return !inventory.unresolved?.some((stack) =>
+    (!stack.stars || stack.stars === level) && mayBe(stack, id));
 }
 
-/** 统计总量时需要每一级，显示可用量时只检查能用的星级。 */
-export function hasStockReading(inventory: CuisineInventory | null, id: string, limits?: StockLimits): boolean {
-  if (!inventory?.items[id]?.length) return false;
-  const value = limits?.reserve?.[id];
-  return reserveLevels(id).every((level) =>
-    !levelAllowed(level, value, limits?.maxStars) || readLevel(inventory, id, level));
+/** 确认缺料或显示 0 才需要完整读数。已读到的正数可以直接显示。 */
+export function hasStockReading(inventory: CuisineInventory | null, material: string | SlotPick, limits: StockLimits = {}): boolean {
+  if (!inventory) return false;
+  const pick = typeof material === 'string' ? { id: material } : material;
+  const value = pickReserve(pick, limits);
+  return value === null || reserveLevels(pick.id).every((level) =>
+    !levelAllowed(level, value, limits.maxStars) || keepAt(pick.id, level, value, limits.reserve) === KEEP_ALL
+    || readLevel(inventory, pick.id, level));
 }
 
 /** 一种食材所有星级合计的库存 */
@@ -137,20 +156,31 @@ export function reserveLevels(id: string): ReserveLevel[] {
 
 /**
  * 一种食材在库存记录里的星级和每级的数量（只算扫描读到的）：记录按 1★、2★、3★ 存三个数，
- * 没有星级的食材只有一个数，算作星级 0；记录里没有这种食材时按它有的星级，都是 0。
+ * 没有星级的食材只有一个数，算作星级 0。未读的星级不参与估算。
  */
 function levelCounts(inventory: CuisineInventory | null, id: string): [ReserveLevel, number][] {
   const counts = inventory?.items[id] ?? [];
-  if (counts.length === 3) return counts.map((count, index) => [(index + 1) as ReserveLevel, count]);
-  if (counts.length) return [[NO_STAR_LEVEL, counts.reduce((sum, count) => sum + count, 0)]];
-  return reserveLevels(id).map((level) => [level, 0]);
+  if (!inventory) return [];
+  if (!counts.length) return reserveLevels(id).filter((level) => readLevel(inventory, id, level))
+    .map((level) => [level, 0]);
+  const levels: [ReserveLevel, number][] = counts.length === 3
+    ? counts.map((count, index) => [(index + 1) as ReserveLevel, count])
+    : [[NO_STAR_LEVEL, counts.reduce((sum, count) => sum + count, 0)]];
+  return levels.filter(([level, count]) => count > 0 || readLevel(inventory, id, level));
 }
 
-/** 食材的旧星级设置只能缩小全局范围。 */
+/** 这个星级能不能用：没有星级的总能用；有星级的按这种食材自己的星级范围，没设时按全局上限 */
 function levelAllowed(level: ReserveLevel, value: ReserveValue | undefined, maxStars: AutoCookStars = 3): boolean {
   if (level === NO_STAR_LEVEL) return true;
   const own = value !== undefined && !isLegacyReserve(value) ? value.stars : undefined;
-  return level <= maxStars && (!own?.length || own.includes(level));
+  return own?.length ? own.includes(level) : level <= maxStars;
+}
+
+function keepAt(id: string, level: ReserveLevel, value: ReserveValue | undefined, reserve: StockLimits['reserve']): number {
+  const count = (entry?: ReserveValue) => typeof entry === 'object' ? entry.keep[level] ?? 0 : 0;
+  const own = count(value);
+  const shared = reserve?.[ALL_FISH] && isFish(id) ? count(reserve[ALL_FISH]) : 0;
+  return own === KEEP_ALL || shared === KEEP_ALL ? KEEP_ALL : Math.max(own, shared);
 }
 
 export function isLegacyReserve(value: ReserveValue | undefined): value is number {
@@ -161,7 +191,12 @@ export function isLegacyReserve(value: ReserveValue | undefined): value is numbe
 export function reserveActive(value: ReserveValue | undefined): boolean {
   if (value === undefined) return false;
   if (isLegacyReserve(value)) return value > 0;
-  return Boolean(value.stars?.length) || Object.values(value.keep).some((count) => count !== 0);
+  return Boolean(value.stars?.length) || Object.values(value.keep).some(Boolean);
+}
+
+/** 指定了这种食材的槽位能用的星级：它自己的星级范围，没设时按全局上限；没有星级的食材只有 0 */
+export function reserveStars(id: string, value: ReserveValue | undefined, maxStars: AutoCookStars = 3): ReserveLevel[] {
+  return reserveLevels(id).filter((level) => levelAllowed(level, value, maxStars));
 }
 
 /** 一个星级的库存、保留和还能用的 */
@@ -173,7 +208,7 @@ export interface ReserveLevelStock {
   allowed: boolean;
   /** max(0, 库存 − 保留)，不在星级范围里为 0 */
   usable: number;
-  /** 保留比库存多 */
+  /** 能用的星级里，保留比库存多；不在星级范围里的一个都不用，留多少都不算 */
   over: boolean;
 }
 
@@ -196,23 +231,19 @@ export function reserveStock(
   value: ReserveValue | undefined,
   limits: StockLimits = {},
 ): ReserveStock | null {
-  if (!inventory) return null;
+  if (!inventory || id === ALL_FISH) return null;
   const quality = cookingItems[id]?.quality;
   const qualityOut = limits.maxQuality !== undefined && quality !== undefined && quality > QUALITY_RANK[limits.maxQuality];
   const legacy = isLegacyReserve(value) ? value : 0;
-  const group = isFish(id) ? limits.reserve?.[ALL_FISH] : undefined;
-  const defaults = typeof group === 'object' ? group : undefined;
   const levels = levelCounts(inventory, id).map(([level, have]): ReserveLevelStock => {
-    const key = String(level) as ReserveLevelKey;
-    const local = typeof value === 'object' ? value.keep[key] ?? 0 : 0;
-    const global = defaults?.keep[key] ?? 0;
-    const keep = local === KEEP_ALL || global === KEEP_ALL ? KEEP_ALL : Math.max(local, global);
-    const inside = !qualityOut && levelAllowed(level, value, limits.maxStars);
-    return { level, have, keep, allowed: inside, usable: inside && keep !== KEEP_ALL ? Math.max(0, have - keep) : 0, over: keep > have };
+    const keep = keepAt(id, level, value, limits.reserve);
+    const inside = keep !== KEEP_ALL && levelAllowed(level, value, limits.maxStars);
+    return { level, have, keep, allowed: inside, usable: inside ? Math.max(0, have - keep) : 0, over: inside && keep > have };
   });
+  if (!levels.length) return null;
   let usable = levels.reduce((sum, level) => sum + level.usable, 0);
   if (legacy > 0) usable = Math.max(0, Math.min(usable, levels.reduce((sum, level) => sum + level.have, 0) - legacy));
-  return { levels, usable, qualityOut };
+  return { levels, usable: qualityOut ? 0 : usable, qualityOut };
 }
 
 /**
@@ -223,6 +254,60 @@ export function reserveStock(
  */
 export function usableStock(inventory: CuisineInventory | null, id: string, limits: StockLimits = {}): number {
   return reserveStock(inventory, id, limits.reserve?.[id], limits)?.usable ?? 0;
+}
+
+/** 能用的数量按星级分开；没有星级的食材、按所有星级合计的旧格式保留数量，都记在 0 下 */
+export type LevelStock = readonly (readonly [level: ReserveLevel, count: number])[];
+
+/**
+ * 一格里每个星级能用几个：食材组给这种食材设了星级上限时，和保留数量里设的星级范围两边都要满足，
+ * 不再看「默认可用星级」；旧格式的保留数量不分星级，没法再限，算没有（智能体也不用它）。
+ */
+function pickReserve({ id, maxStars }: SlotPick, limits: StockLimits): ReserveValue | null | undefined {
+  const own = limits.reserve?.[id];
+  if (maxStars === undefined || reserveLevels(id)[0] === NO_STAR_LEVEL) return own;
+  if (own !== undefined && isLegacyReserve(own) && own > 0) return null;
+  const entry = entryOf(own);
+  const stars = AUTO_COOK_STARS.filter((level) => level <= maxStars && (!entry.stars?.length || entry.stars.includes(level)));
+  return stars.length ? { stars, keep: entry.keep } : null;
+}
+
+export function pickLevels(inventory: CuisineInventory | null, pick: SlotPick, limits: StockLimits = {}): LevelStock {
+  const own = pickReserve(pick, limits);
+  if (own === null) return [];
+  const stock = reserveStock(inventory, pick.id, own, limits);
+  if (!stock || stock.qualityOut) return [];
+  if (own !== undefined && isLegacyReserve(own) && own > 0) return [[NO_STAR_LEVEL, stock.usable]];
+  return stock.levels.map(({ level, usable }) => [level, usable] as const);
+}
+
+const sumLevels = (stock: LevelStock): number => stock.reduce((sum, [, count]) => sum + count, 0);
+
+/** 一格里能用几个（pickLevels 各星级相加） */
+export function pickStock(inventory: CuisineInventory | null, pick: SlotPick, limits: StockLimits = {}): number {
+  return sumLevels(pickLevels(inventory, pick, limits));
+}
+
+/**
+ * 一格选的食材展开成具体的几种：食材组换成能放进这一格的成员，同一种出现几次时按放得最宽的星级上限。
+ * 没选，或选的都用不了（组删掉了、成员都放不进去）时返回 null，由游戏自动放。
+ */
+export function resolveSlot(
+  value: SlotMaterials | undefined,
+  candidates: readonly string[],
+  groups?: GroupMembers,
+): SlotPick[] | null {
+  const picks = new Map<string, AutoCookStars | undefined>();
+  const add = (id: string, maxStars?: AutoCookStars) => {
+    if (!candidates.includes(id)) return;
+    const known = picks.get(id);
+    picks.set(id, picks.has(id) ? (known && maxStars ? (Math.max(known, maxStars) as AutoCookStars) : undefined) : maxStars);
+  };
+  for (const item of chosenMaterials(value)) {
+    if (isGroupRef(item)) for (const member of groups?.get(item) ?? []) add(member.id, member.max_stars);
+    else add(item);
+  }
+  return picks.size ? [...picks].map(([id, maxStars]) => (maxStars ? { id, maxStars } : { id })) : null;
 }
 
 export function plannable(recipe: CuisineRecipe): boolean {
@@ -252,6 +337,17 @@ export function recipeRounds(recipe: CuisineRecipe, portions: number): number | 
   return portions > 0 ? portions : null;
 }
 
+/** 一格选了哪些食材和食材组（没选是空的） */
+export function chosenMaterials(value: SlotMaterials | undefined): string[] {
+  return value === null || value === undefined ? [] : [value].flat();
+}
+
+/** 选的食材按 SlotMaterials 的写法存：没有是 null，一种只写 id（和以前一样），几种写数组 */
+export function slotMaterials(ids: readonly string[]): SlotMaterials {
+  const unique = [...new Set(ids)];
+  return unique.length === 0 ? null : unique.length === 1 ? unique[0] : unique;
+}
+
 /** 某道菜每个槽位可选的食材（材料 id），来自图鉴的槽位资料 */
 export function slotCandidates(recipe: CuisineRecipe): string[][] {
   return (cookingDetails[recipe.name]?.slotItems ?? []).map((slot) => [...new Set(slot)]);
@@ -267,21 +363,71 @@ export function previousMatchingSlot(slots: string[][], index: number): number {
   return -1;
 }
 
+/** 不够的食材：几格合起来能用 have 个，要 need 个 */
+export interface MaterialShortage {
+  ids: string[];
+  have: number;
+  need: number;
+  /** 只有星级上限在这以内的格子不够 */
+  maxStars?: AutoCookStars;
+}
+
 /**
- * 指定了食材的菜要做的份数超过可用库存（`stockOf`，范围内、扣掉保留数量后）时，列出不够的食材
- * （同一种食材用在两格要两倍）。智能体开始做这道菜时会按游戏里的实际库存拒绝；
+ * 指定了食材的菜要做的份数超过可用库存（`stockOf`，范围内、扣掉保留数量后，按星级分开）时，列出不够的食材
+ * （同一种食材用在两格要两倍；两格的星级上限不同时，限得紧的那一格也要够，`maxStars` 是不够的几格里最宽的上限）。
+ * 智能体开始做这道菜时会按游戏里的实际库存拒绝；
  * 份数填 0 时做到指定食材用完，不算不够。
+ * 选了几种的格子按这几种的合计算；几格选的有重叠时，要合起来也够（和 estimateServings 同一个道理），
+ * 只报格数最少的那一组。已经单独报了不够的一种食材，和不用它的格子合起来当然也不够，不再报一次。
+ * `picks` 是每格展开后的食材（见 resolveSlot），清单里没有食材组时可以不给。
  */
 export function materialShortages(
   entry: AutoCookPlanEntry,
-  stockOf: (id: string) => number,
-): { id: string; have: number; need: number }[] {
+  stockOf: (pick: SlotPick) => LevelStock,
+  picks: readonly (readonly SlotPick[])[] = entry.materials.map((value) => chosenMaterials(value).map((id) => ({ id }))),
+): MaterialShortage[] {
   if (entry.portions <= 0) return [];
-  const uses = new Map<string, number>();
-  for (const id of entry.materials) if (typeof id === 'string') uses.set(id, (uses.get(id) ?? 0) + 1);
-  return [...uses]
-    .map(([id, count]) => ({ id, have: stockOf(id), need: entry.portions * count }))
-    .filter((short) => short.have < short.need);
+  const slots = picks.filter((slot) => slot.length > 0);
+  const shortOf = (subset: readonly (readonly SlotPick[])[]): MaterialShortage | null => {
+    const have = pooledStock(subset, stockOf);
+    const need = entry.portions * subset.length;
+    return have < need ? { ids: [...new Set(subset.flat().map(({ id }) => id))], have, need } : null;
+  };
+  const single = new Map<string, SlotPick[][]>();
+  for (const slot of slots) if (slot.length === 1) single.set(slot[0].id, [...(single.get(slot[0].id) ?? []), [slot[0]]]);
+  const short = [...single.values()].flatMap((same) => {
+    // 差得最多的那几格：星级上限都一样时就是全部
+    let worst: MaterialShortage | null = null;
+    for (const subset of subsetsOf(same)) {
+      const found = shortOf(subset);
+      if (!found || (worst && found.need - found.have < worst.need - worst.have)) continue;
+      const caps = subset.map(([pick]) => pick.maxStars);
+      worst = caps.every((stars) => stars !== undefined) ? { ...found, maxStars: Math.max(...caps) as AutoCookStars } : found;
+    }
+    return worst ? [worst] : [];
+  });
+  const subsets = subsetsOf(slots)
+    .filter((subset) => subset.some((slot) => slot.length > 1))
+    .filter((subset) => !short.some(({ ids: [id] }) => subset.flat().some((pick) => pick.id === id)
+      && subset.every((slot) => slot.length === 1 || !slot.some((pick) => pick.id === id))))
+    .sort((a, b) => a.length - b.length);
+  for (const subset of subsets) {
+    const found = shortOf(subset);
+    if (found) return [...short, found];
+  }
+  return short;
+}
+
+/** 几格的所有非空组合，格数少的不一定在前 */
+function subsetsOf<T>(slots: readonly T[]): T[][] {
+  return Array.from({ length: (1 << slots.length) - 1 }, (_, index) => slots.filter((_slot, at) => (index + 1) & (1 << at)));
+}
+
+/** 几格合起来能用几个：按食材和星级去重，同一种在两格的星级上限不同时，共用的星级只算一次 */
+function pooledStock(slots: readonly (readonly SlotPick[])[], stockOf: (pick: SlotPick) => LevelStock): number {
+  const stock = new Map<string, number>();
+  for (const pick of slots.flat()) for (const [level, count] of stockOf(pick)) stock.set(`${pick.id}:${level}`, count);
+  return [...stock.values()].reduce((sum, count) => sum + count, 0);
 }
 
 function clampReserve(raw: unknown): number | null {
@@ -291,7 +437,7 @@ function clampReserve(raw: unknown): number | null {
   return Number.isFinite(count) ? Math.min(AUTO_COOK_MAX_RESERVE, Math.max(0, count)) : null;
 }
 
-/** 把旧方案排除的星级显示为 ∞，避免移除星级按钮后留下无法编辑的限制。 */
+/** 一种食材按星级的保留：只留它有的星级，个数取 0 到 999 的整数；星级范围只留 1～3，空的去掉（按全局） */
 export function sanitizeReserveEntry(id: string, value: unknown): ReserveEntry {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const levels = reserveLevels(id);
@@ -305,12 +451,7 @@ export function sanitizeReserveEntry(id: string, value: unknown): ReserveEntry {
   const stars = id !== ALL_FISH && Array.isArray(raw.stars) && levels[0] !== NO_STAR_LEVEL
     ? AUTO_COOK_STARS.filter((level) => (raw.stars as unknown[]).includes(level))
     : [];
-  if (stars.length) {
-    for (const level of AUTO_COOK_STARS) {
-      if (!stars.includes(level)) keep[level] = KEEP_ALL;
-    }
-  }
-  return { keep };
+  return stars.length ? { stars, keep } : { keep };
 }
 
 /** 保留数量：只留认识的食材；旧格式的一个数保留原样（取 0 到 999 的整数），其余按 sanitizeReserveEntry */
@@ -331,18 +472,14 @@ export function sanitizeReserve(value: unknown): Record<string, ReserveValue> {
 }
 
 function sanitizeMaterials(
-  recipe: CuisineRecipe, value: unknown, links: unknown,
+  recipe: CuisineRecipe, value: unknown, links?: unknown,
 ): Pick<AutoCookPlanEntry, 'materials' | 'followPrevious'> {
   const slots = slotCandidates(recipe);
   const raw = Array.isArray(value) ? value : [];
-  const materials = slots.map((candidates, index) => {
-    const id = raw[index];
-    if (Array.isArray(id) && candidates.every(isFish)) {
-      const ids = [...new Set(id.filter((item): item is string => typeof item === 'string' && candidates.includes(item)))];
-      return ids.length > 1 ? ids : ids[0] ?? null;
-    }
-    return typeof id === 'string' && candidates.includes(id) ? id : null;
-  });
+  const materials = slots.map((candidates, index) =>
+    // 食材组照原样留着：读方案时组可能还没加载，而且组改了、删了清单都不用跟着改（见 resolveSlot）
+    slotMaterials([raw[index]].flat().filter((id): id is string =>
+      typeof id === 'string' && (isGroupRef(id) || candidates.includes(id)))));
   const followPrevious: number[] = [];
   if (Array.isArray(links)) {
     // 只向前查找，按槽位顺序更新，连续跟随时一次就能传到最后一格。
@@ -368,7 +505,7 @@ export function sanitizePlan(
   const entries: AutoCookPlanEntry[] = [];
   for (const item of Array.isArray(raw.entries) ? raw.entries : []) {
     if (!item || typeof item !== 'object') continue;
-    const fields = item as Record<string, unknown>;
+    const fields = item as Partial<Record<keyof AutoCookPlanEntry | 'rounds', unknown>>;
     if (typeof fields.recipe !== 'string') continue;
     const found = recipeById.get(fields.recipe);
     if (!found || !accept(found) || entries.some((entry) => entry.recipe === fields.recipe)) continue;
@@ -421,17 +558,17 @@ export function planParam(entries: readonly AutoCookPlanEntry[]): AutoCookPlanPa
   );
 }
 
-/** 保留非零数量，包括全部保留的 -1。 */
+/** 交给智能体的保留数量：去掉不起作用的项，按星级的只带非零值（含全部保留的 -1） */
 export function reserveParam(reserve: Readonly<Record<string, ReserveValue>>): Record<string, ReserveValue> {
   const sent: Record<string, ReserveValue> = {};
-  for (const [id, value] of Object.entries(sanitizeReserve(reserve))) {
+  for (const [id, value] of Object.entries(reserve)) {
     if (!reserveActive(value)) continue;
     if (isLegacyReserve(value)) {
       sent[id] = value;
       continue;
     }
-    const keep = Object.fromEntries(Object.entries(value.keep).filter(([, count]) => count !== 0));
-    sent[id] = { keep };
+    const keep = Object.fromEntries(Object.entries(value.keep).filter(([, count]) => count));
+    sent[id] = value.stars?.length ? { stars: [...value.stars], keep } : { keep };
   }
   return sent;
 }
@@ -456,7 +593,8 @@ export function autoCookParams(plan: AutoCookPlan, explore = false): Record<stri
 
 /**
  * 按库存记录估算最多能做几份：每份给每个槽位各取一个候选食材。
- * 只算品质和星级范围内、这次读到的、扣掉保留数量后的库存；指定了食材的槽位只用选中的食材。
+ * 只算品质和星级范围内、这次读到的、扣掉保留数量后的库存（见 usableStock：每种食材按它自己的星级范围，
+ * 每个星级不碰保留线）；指定了食材的槽位只用选的那几种。
  * 没有库存记录或没有槽位资料时返回 null。
  *
  * 做 k 份就是每格要 k 个、每种食材最多给出它的库存，这是一个小规模的流量问题。按 Hall 定理，
@@ -469,44 +607,39 @@ export function estimateServings(
   recipe: CuisineRecipe,
   inventory: CuisineInventory | null,
   limits: StockLimits = {},
-  materials: readonly SlotMaterial[] = [],
+  materials: readonly SlotMaterials[] = [],
   cap = 999,
+  bound: 'known' | 'possible' = 'known',
 ): number | null {
   if (!inventory) return null;
   const detail = cookingDetails[recipe.name]?.slotItems;
   if (!detail?.length) return null;
-  const stock = new Map<string, number>();
-  const usable = (id: string) => {
-    let count = stock.get(id);
-    if (count === undefined) {
-      count = usableStock(inventory, id, limits);
-      stock.set(id, count);
+  const stock = new Map<string, LevelStock>();
+  const usable = (pick: SlotPick) => {
+    const key = `${pick.id}:${pick.maxStars ?? ''}`;
+    let levels = stock.get(key);
+    if (levels === undefined) {
+      levels = pickLevels(inventory, pick, limits);
+      stock.set(key, levels);
     }
-    return count;
+    return levels;
   };
-  const missing = new Set<number>();
+  const missing = new Set<SlotPick[]>();
+  const partial = isPartial(inventory) || inventory.unresolved?.length;
   const slots = detail.map((candidates, index) => {
-    const chosen = materials[index];
-    const ids = [...new Set(chosen ? [chosen].flat() : candidates)];
-    if ((inventory.coverage === 'partial' || inventory.unresolved?.length)
-        && ids.some((id) => !hasStockReading(inventory, id, limits))) missing.add(index);
-    return ids.filter((id) => usable(id) > 0);
+    const picks = resolveSlot(materials[index], candidates, limits.groups)
+      ?? [...new Set(candidates)].map((id): SlotPick => ({ id }));
+    const available = picks.filter((pick) => sumLevels(usable(pick)) > 0);
+    if (partial && picks.some((pick) => !hasStockReading(inventory, pick, limits))) missing.add(available);
+    return available;
   });
   let servings = cap;
-  for (let group = 1; group < 1 << slots.length; group += 1) {
-    const ids = new Set<string>();
-    let size = 0;
-    let incomplete = false;
-    slots.forEach((slot, index) => {
-      if (!(group & (1 << index))) return;
-      size += 1;
-      if (missing.has(index)) incomplete = true;
-      for (const id of slot) ids.add(id);
-    });
-    let total = 0;
-    for (const id of ids) total += usable(id);
-    if (total < size && !incomplete) return 0;
-    servings = Math.min(servings, Math.floor(total / size));
+  for (const subset of subsetsOf(slots)) {
+    const incomplete = subset.some((slot) => missing.has(slot));
+    if (incomplete && bound === 'possible') continue;
+    const have = pooledStock(subset, usable);
+    if (have < subset.length && !incomplete) return 0;
+    servings = Math.min(servings, Math.floor(have / subset.length));
   }
   return servings === 0 && missing.size > 0 ? null : servings;
 }
@@ -643,17 +776,30 @@ export function setPlanMaterial(
   entries: readonly AutoCookPlanEntry[],
   recipe: string,
   slot: number,
-  material: SlotMaterial,
+  material: SlotMaterials,
 ): AutoCookPlanEntry[] {
   const found = recipeById.get(recipe);
   if (!found) return [...entries];
   return updateEntry(entries, recipe, ({ materials, followPrevious = [], ...entry }) => {
-    const next = [...materials];
     const links = followPrevious.filter((index) => index !== slot);
+    const next = [...materials];
     if (material === FOLLOW_PREVIOUS) links.push(slot);
     else next[slot] = material;
     return { ...entry, ...sanitizeMaterials(found, next, links) };
   });
+}
+
+/** 删掉一个食材组后，把清单里引用它的格子去掉这一项 */
+export function dropPlanGroup(entries: readonly AutoCookPlanEntry[], ref: string): AutoCookPlanEntry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    materials: entry.materials.map((value) => slotMaterials(chosenMaterials(value).filter((item) => item !== ref))),
+  }));
+}
+
+/** 清单里有几道菜用到这个食材组 */
+export function dishesUsingGroup(entries: readonly AutoCookPlanEntry[], ref: string): number {
+  return entries.filter((entry) => entry.materials.some((value) => chosenMaterials(value).includes(ref))).length;
 }
 
 /** 这一项按星级的形式：旧格式的一个数换成空的按星级（不猜怎么拆分合计数） */
@@ -685,6 +831,43 @@ export function setReserveKeep(
   const entry = entryOf(reserve[material]);
   const keep = { ...entry.keep, [String(level)]: Number.isFinite(count) ? count : 0 };
   return { ...reserve, [material]: { ...entry, keep } };
+}
+
+/**
+ * 设一种食材能用哪些星级，其余的全部保留（∞）；空数组表示不单独设，按全局的「默认可用星级」。
+ * 旧格式的一项一改就换成按星级，各星级保留先填 0。
+ */
+export function setReserveStars(
+  reserve: Readonly<Record<string, ReserveValue>>,
+  material: string,
+  stars: readonly AutoCookStars[],
+): Record<string, ReserveValue> {
+  const entry = entryOf(reserve[material]);
+  const chosen = AUTO_COOK_STARS.filter((level) => stars.includes(level));
+  return { ...reserve, [material]: chosen.length ? { stars: chosen, keep: entry.keep } : { keep: entry.keep } };
+}
+
+/** 输入框里填的：个数；-1 是全部保留（inf、-1 或 ∞）；还没输完或认不出时是 null */
+export function parseReserveCount(text: string): number | null {
+  const plain = text.normalize('NFKC').replace(/\s/g, '').toLowerCase();
+  if (/^∞+$|(?:[-−]1|inf)$/.test(plain)) return KEEP_ALL;
+  const digits = plain.replace(/∞/g, ''); // 在 ∞ 旁边直接输入个数
+  return /^\d+$/.test(digits) ? Number(digits) : null;
+}
+
+// ∞ 是每个星级独立的保留值。手动填写有限个数时，沿用单种食材可放开默认星级的规则。
+export function setReserveLevel(
+  reserve: Readonly<Record<string, ReserveValue>>,
+  material: string,
+  level: ReserveLevel,
+  count: number,
+  maxStars?: AutoCookStars,
+): Record<string, ReserveValue> {
+  const next = setReserveKeep(reserve, material, level, Math.max(KEEP_ALL, Math.min(AUTO_COOK_MAX_RESERVE, count)));
+  if (material === ALL_FISH || count === KEEP_ALL) return next;
+  const allowed = reserveStars(material, reserve[material], maxStars);
+  if (allowed.includes(level)) return next;
+  return setReserveStars(next, material, AUTO_COOK_STARS.filter((star) => star === level || allowed.includes(star)));
 }
 
 /*

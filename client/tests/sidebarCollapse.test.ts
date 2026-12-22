@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
+const indexCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
 const shell = readFileSync(
   new URL('../src/components/shell/ShellContext.tsx', import.meta.url),
   'utf8',
@@ -20,6 +21,10 @@ const connectPopover = readFileSync(
   new URL('../src/components/shell/ConnectPopover.tsx', import.meta.url),
   'utf8',
 );
+const controlMotion = readFileSync(
+  new URL('../src/utils/controlMotion.ts', import.meta.url),
+  'utf8',
+);
 
 const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));
 
@@ -34,16 +39,19 @@ function listSourceFiles(dir: string): string[] {
 const LOCALE_FILES = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP', 'ko-KR'] as const;
 
 describe('desktop navigation collapse', () => {
-  it('defines the collapsed width and hover-revealed seam handle styles', () => {
+  it('defines the collapsed width and keeps no seam handle outside the rail', () => {
     expect(css).toMatch(/--mp-sidebar-collapsed-width:\s*56px;/);
-    expect(css).toMatch(/\.mp-sidebar-toggle-zone\s*\{[^}]*left:\s*100%;[^}]*width:\s*12px;/s);
-    expect(css).toMatch(/\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
-    expect(css).toMatch(
-      /\.mp-sidebar-toggle-zone:hover\s+\.mp-sidebar-toggle,\s*\.mp-sidebar-toggle-zone:focus-within\s+\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*1;/s,
-    );
-    expect(css).toMatch(
-      /@media\s*\(any-hover:\s*none\)\s*\{\s*\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*1;/s,
-    );
+    // The toggle is an ordinary rail row now; the absolutely positioned seam chip is gone.
+    for (const removed of [
+      '.mp-sidebar-toggle-zone',
+      '.mp-sidebar-toggle',
+      '--mp-rail-surface',
+      'data-pinned',
+    ]) {
+      expect(css).not.toContain(removed);
+    }
+    expect(indexCss).not.toContain('--mp-rail-surface');
+    expect(sidebar).not.toContain('mp-sidebar-toggle');
   });
 
   it('animates the rail width and cross-fades the two states instead of snapping', () => {
@@ -59,9 +67,10 @@ describe('desktop navigation collapse', () => {
     expect(css).toMatch(
       /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-fade-collapsed\s*\{[^}]*opacity:\s*1;[^}]*transition:\s*opacity 120ms var\(--mp-ease\) 110ms;/s,
     );
-    // The seam handle swaps its two direction glyphs by opacity over one grid cell.
-    expect(css).toMatch(/\.mp-nav-swap\s*\{[^}]*grid-area:\s*1 \/ 1;/s);
-    expect(css).toMatch(/\.mp-nav-swap-collapsed\s*\{[^}]*grid-area:\s*1 \/ 1;[^}]*opacity:\s*0;/s);
+    // The toggle swaps a single direction glyph instead of cross-fading two stacked ones.
+    expect(css).not.toContain('.mp-nav-swap');
+    expect(sidebar).toMatch(/\{collapsed \? \(\s*<PanelLeftOpen className=\{clsx\(RAIL_GLYPH, 'text-text-muted'\)\}/s);
+    expect(sidebar).toMatch(/\) : \(\s*<PanelLeftClose className=\{clsx\(RAIL_GLYPH, 'text-text-muted'\)\}/s);
   });
 
   it('drops the collapse motion when the app switch or the system preference turns it off', () => {
@@ -72,7 +81,7 @@ describe('desktop navigation collapse', () => {
       /html\[data-mp-motion='off'\]\s*:is\(\.mp-nav-rail,[\s\S]*?transition:\s*none !important;/s,
     );
     expect(css).toMatch(
-      /:is\(\.mp-nav-rail,[\s\S]*?\.mp-nav-swap,\s*\.mp-nav-swap-collapsed\)\s*\{\s*transition:\s*none !important;/s,
+      /:is\(\.mp-nav-rail,[\s\S]*?\.mp-nav-conn\)\s*\{\s*transition:\s*none !important;/s,
     );
   });
 
@@ -144,19 +153,30 @@ describe('desktop navigation collapse', () => {
     }
   });
 
-  it('keeps the seam toggle and localizes both of its directions', () => {
-    expect(sidebar).toContain('const {');
+  it('renders the toggle as an ordinary rail row inside the sidebar', () => {
     expect(sidebar).toMatch(/navigateRootPage,\s*sidebarCollapsed,\s*toggleSidebarCollapsed,/);
-    expect(sidebar).toContain('<div className="mp-sidebar-toggle-zone">');
     expect(sidebar).toContain('data-testid="sidebar-collapse-toggle"');
     expect(sidebar).toContain("t('redesign.nav.expandSidebar', '展开侧边栏')");
     expect(sidebar).toContain("t('redesign.nav.collapseSidebar', '收起侧边栏')");
     expect(sidebar).toContain('aria-expanded={!collapsed}');
     expect(sidebar).toContain('aria-controls="desktop-sidebar"');
-    // Both glyphs stay mounted and cross-fade, so the handle never reflows mid-animation.
-    expect(sidebar).toContain('<PanelLeftClose className="mp-nav-swap w-3.5 h-3.5" aria-hidden="true" />');
-    expect(sidebar).toContain(
-      '<PanelLeftOpen className="mp-nav-swap-collapsed w-3.5 h-3.5" aria-hidden="true" />',
+    expect(sidebar).toContain('onClick={toggleSidebarCollapsed}');
+    // Same row contract as the settings entry, so it inherits the rail surface and padding.
+    const toggleButton = sidebar.slice(sidebar.indexOf('data-testid="sidebar-collapse-toggle"'));
+    expect(toggleButton).toContain('RAIL_ROW');
+    expect(toggleButton).toContain('<span className={RAIL_LABEL}>');
+    // No pin timer or duration probe: the row moves with the rail instead of being chased.
+    expect(sidebar).not.toContain('railTransitionMs');
+    expect(sidebar).not.toContain('pinTimerRef');
+  });
+
+  it('opts the toggle out of the shared click ripple and press scale', () => {
+    // The ripple is a fixed-position snapshot taken at click time; the handle moves with the
+    // rail, so the wave would be left behind at the old seam position.
+    expect(sidebar).toContain('data-mp-no-press');
+    expect(controlMotion).toContain("el.closest('[data-mp-no-press]')");
+    expect(controlMotion).toMatch(
+      /if \(!el\.matches\('button'\) \|\| el\.closest\('\[data-mp-no-press\]'\) \|\|/,
     );
   });
 
@@ -208,11 +228,17 @@ describe('desktop navigation collapse', () => {
     );
   });
 
-  it('matches the sidebar chrome surface for the collapse handle', () => {
-    expect(css).toMatch(
-      /\.mp-sidebar-toggle\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-border-chrome\);[^}]*background:\s*var\(--mxu-bg-chrome,\s*var\(--color-bg-chrome\)\);/s,
-    );
-    expect(css).not.toMatch(/\.mp-sidebar-toggle\s*\{[^}]*background:\s*var\(--mp-btn-bg\);/s);
+  it('needs no surface token because the toggle sits on the rail itself', () => {
+    // The row paints nothing: it inherits the rail's chrome fill, so no surface variable,
+    // border, shadow or reveal animation has to be kept in sync with three rail modes.
+    expect(css).not.toContain('--mp-rail-surface');
+    expect(indexCss).not.toContain('--mp-rail-surface');
+    expect(css).not.toContain('--mxu-bg-chrome, var(--color-bg-chrome)');
+    const toggleButton = sidebar.slice(sidebar.indexOf('data-testid="sidebar-collapse-toggle"'));
+    const toggleClassNames = toggleButton.slice(0, toggleButton.indexOf('>'));
+    // Only the shared hover tint is allowed; no static fill or border of its own.
+    expect(toggleClassNames).not.toMatch(/(?<!hover:)bg-bg-/);
+    expect(toggleClassNames).not.toMatch(/\bborder(-|['"\s])/);
   });
 
   it('keeps the desktop connection control usable and state-colored in the sidebar footer', () => {

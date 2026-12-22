@@ -524,6 +524,21 @@ class CatalogOps:
 class CatalogScrollTest(unittest.TestCase):
     MODULE = "maapetit.agent.next.l2.cooking_catalog"
 
+    def test_background_edge_does_not_split_a_thumb_at_the_top(self):
+        ops = CatalogOps()
+        vision = CookingCatalogVision(ops)  # type: ignore[arg-type]
+        frame = np.full((720, 1280, 3), 85, np.uint8)
+        frame[88:227, 431:442] = 170
+        frame[136:149, 428:430] = 185
+        page = Observation(frame)
+        self.assertIsNone(vision.scroll(page, upward=True))
+        self.assertEqual(ops.sent, [])
+        # Two distinct bright marks separated by the track must stay separate.
+        frame[136:149, 428:444] = 85
+        thumb = vision.thumb(Observation(frame))
+        self.assertIsNotNone(thumb)
+        self.assertGreater(thumb[0], 140)  # type: ignore[index]
+
     def scroll(self, ops, thumb, moves, *, upward=False):
         """``moves``: what each look after an input shows (moved or not); then nothing moves."""
         looks = iter(moves)

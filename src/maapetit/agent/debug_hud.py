@@ -211,6 +211,7 @@ class _DebugSession:
         self.detail = ""
         self.timer: dict[str, Any] | None = None
         self.fishing: dict[str, Any] = {}
+        self.beachcombing: dict[str, Any] = {}
         self.extra: dict[str, Any] = {}
         self._last_sent_at: float = 0.0
         self._last_sig: tuple[Any, ...] | None = None
@@ -239,6 +240,8 @@ class _DebugSession:
             payload["timer"] = dict(self.timer)
         if self.fishing:
             payload["fishing"] = _clean_value(self.fishing)
+        if self.beachcombing:
+            payload["beachcombing"] = _clean_value(self.beachcombing)
         if self.extra:
             payload["extra"] = _clean_value(self.extra)
         return payload
@@ -250,6 +253,8 @@ class _DebugSession:
         reel = self.fishing.get("reel") if isinstance(self.fishing.get("reel"), dict) else None
         shadow = self.fishing.get("fish_shadow") if isinstance(self.fishing.get("fish_shadow"), dict) else None
         patrol = self.fishing.get("patrol") if isinstance(self.fishing.get("patrol"), dict) else None
+        bc_target = self.beachcombing.get("target") if isinstance(self.beachcombing.get("target"), dict) else None
+        bc_patrol = self.beachcombing.get("patrol") if isinstance(self.beachcombing.get("patrol"), dict) else None
         sig = (
             self.running,
             self.outcome,
@@ -263,6 +268,12 @@ class _DebugSession:
             shadow.get("state") if shadow else None,
             patrol.get("stall_streak") if patrol else None,
             patrol.get("recovery") if patrol else None,
+            self.beachcombing.get("catches"),
+            self.beachcombing.get("attempts"),
+            bc_target.get("kind") if bc_target else None,
+            bc_target.get("claw_warning") if bc_target else None,
+            bc_patrol.get("ocean_side") if bc_patrol else None,
+            bc_patrol.get("recovery") if bc_patrol else None,
         )
         changed_critical = sig != self._last_sig
         if not force and not changed_critical and (now - self._last_sent_at) < min_interval_s:
@@ -399,6 +410,77 @@ def update_fishing(
             if sub_val is None:
                 continue
             bucket = session.fishing.setdefault(sub_key, {})
+            if isinstance(bucket, dict):
+                for k, v in sub_val.items():
+                    if v is None:
+                        bucket.pop(k, None)
+                    else:
+                        bucket[k] = _clean_value(v)
+        if extra:
+            session.extra.update(_clean_value(extra))
+        session.emit(force=force)
+    except Exception:
+        pass
+
+
+def update_beachcombing(
+    *,
+    mode: str | None = "beachcombing",
+    phase: str | None = None,
+    phase_label: str | None = None,
+    detail: str | None = None,
+    catches: int | None = None,
+    max_catches: int | None = None,
+    attempts: int | None = None,
+    unconfirmed: int | None = None,
+    timer_label: str | None = None,
+    elapsed_s: float | None = None,
+    timeout_s: float | None = None,
+    clear_timer: bool = False,
+    patrol: dict[str, Any] | None = None,
+    target: dict[str, Any] | None = None,
+    clamp: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
+    force: bool = False,
+) -> None:
+    """Merge beachcombing-specific telemetry into the active session and emit if active."""
+    session = _CURRENT_SESSION.get()
+    if session is None or not is_active(session.root):
+        return
+    try:
+        session.category = "beachcombing"
+        if mode is not None:
+            session.mode = str(mode)
+        if phase is not None:
+            session.phase = str(phase)
+        if phase_label is not None:
+            session.phase_label = str(phase_label)
+        if detail is not None:
+            session.detail = str(detail)[:240]
+        if catches is not None:
+            session.beachcombing["catches"] = max(0, int(catches))
+        if max_catches is not None:
+            session.beachcombing["max_catches"] = max(0, int(max_catches))
+        if attempts is not None:
+            session.beachcombing["attempts"] = max(0, int(attempts))
+        if unconfirmed is not None:
+            session.beachcombing["unconfirmed"] = max(0, int(unconfirmed))
+        if clear_timer:
+            session.timer = None
+        elif elapsed_s is not None or timeout_s is not None or timer_label is not None:
+            session.timer = {
+                "label": str(timer_label or session.phase_label)[:48],
+                "elapsed_s": round(max(0.0, float(elapsed_s or 0.0)), 2),
+                "timeout_s": round(max(0.0, float(timeout_s or 0.0)), 2) if timeout_s is not None else None,
+            }
+        for sub_key, sub_val in (
+            ("patrol", patrol),
+            ("target", target),
+            ("clamp", clamp),
+        ):
+            if sub_val is None:
+                continue
+            bucket = session.beachcombing.setdefault(sub_key, {})
             if isinstance(bucket, dict):
                 for k, v in sub_val.items():
                     if v is None:

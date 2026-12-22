@@ -1,10 +1,16 @@
 import preferences from './notificationPreferences.json';
 import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
-import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
 import { duplicateChannelIds } from '@/notifications/channel';
 import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
+
+function encodeLegacySecret(plaintext: string, keyMaterial: string): string {
+  const key = new TextEncoder().encode(keyMaterial);
+  const bytes = new TextEncoder().encode(plaintext);
+  const xored = bytes.map((byte, index) => byte ^ key[index % key.length]);
+  return btoa(String.fromCharCode(...xored));
+}
 
 describe('external notification config migration and normalization', () => {
   it('drops the old GET setting even when the channel list is malformed', () => {
@@ -32,7 +38,7 @@ describe('external notification config migration and normalization', () => {
   });
 
   it('reads legacy v1 and prepares plaintext for authenticated encryption', () => {
-    const encoded = 'enc:v1:' + encryptSecret('old-key', 'MXU-NOTIFICATION-project');
+    const encoded = 'enc:v1:' + encodeLegacySecret('old-key', 'MXU-NOTIFICATION-project');
     const migrated = loadExternalNotificationSettings({
       externalNotification: {
         ...defaultExternalNotificationSettings,
@@ -260,10 +266,23 @@ describe('external notification config migration and normalization', () => {
     expect(back.configs[0].type === 'qqBot' && back.configs[0].appSecret).toBe('plain-secret');
   });
 
+  it('only persists Telegram connection fields and requires explicit automatic opt-in', () => {
+    const target = { type: 'telegram', id: 'tg', botToken: 'sentinel', chatId: '-98765', messageThreadId: '42' };
+    const runtime = loadExternalNotificationSettings({
+      externalNotification: {
+        delivery: { enable: false },
+        configs: [{ ...target, url: 'https://invalid.test' }, { ...target, id: 'bad', enabled: true, messageThreadId: 7 }],
+      } as unknown as ExternalNotificationSettings,
+    });
+    expect(runtime.configs[0]).toEqual({ ...target, enabled: false });
+    expect(runtime.configs[1]).toMatchObject({ enabled: false, chatId: '' });
+    expect(loadExternalNotificationSettings({ externalNotification: serializeExternalNotificationSettings(runtime) })).toEqual(runtime);
+  });
+
   it('round-trips ServerChan Max sendKey and decrypts legacy v1 values', () => {
     const key = 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx';
     const project = 'project';
-    const encoded = 'enc:v1:' + encryptSecret(key, `MXU-NOTIFICATION-${project}`);
+    const encoded = 'enc:v1:' + encodeLegacySecret(key, `MXU-NOTIFICATION-${project}`);
     const runtime = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendWhenComplete: true, sendWhenError: true },

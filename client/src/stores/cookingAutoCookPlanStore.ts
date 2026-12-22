@@ -1,6 +1,5 @@
 /** 工作台「自动做菜」和「自动探索」页签的方案：本机分开保存，只在各自的页签发起时使用 */
 import { create } from 'zustand';
-import type { SlotMaterial } from '@/utils/cookingPlanOption';
 import type { CuisineRecipe } from '@/utils/cuisineRecipes';
 import {
   AUTO_COOK_PLAN_KEY,
@@ -11,6 +10,7 @@ import {
   addPlanEntry,
   asCookPlan,
   asExplorePlan,
+  dropPlanGroup,
   explorePlannable,
   plannable,
   loadAutoCookPlan,
@@ -41,12 +41,14 @@ export interface AutoCookPlanState {
   remove: (recipe: string) => void;
   move: (recipe: string, offset: -1 | 1) => void;
   setPortions: (recipe: string, portions: number) => void;
-  setMaterial: (recipe: string, slot: number, material: SlotMaterial) => void;
+  setMaterial: (recipe: string, slot: number, material: string | null) => void;
   setQuality: (quality: AutoCookQuality) => void;
   setStars: (stars: AutoCookStars) => void;
   /** 设一种食材的保留数量（按星级，见 ReserveEntry）；null 表示从列表里去掉 */
   setReserve: (material: string, value: ReserveValue | null) => void;
   setStopWhenFull: (value: boolean) => void;
+  /** 食材组删掉后，从用到它的格子里去掉 */
+  dropGroup: (ref: string) => void;
   clear: () => void;
 }
 
@@ -85,6 +87,7 @@ function createPlanStore(
           reserve: value === null ? removeReserve(plan.reserve, material) : { ...plan.reserve, [material]: value },
         })),
       setStopWhenFull: (stopWhenFull) => update((plan) => ({ ...plan, stopWhenFull })),
+      dropGroup: (ref) => update((plan) => ({ ...plan, entries: dropPlanGroup(plan.entries, ref) })),
       clear: () => update((plan) => ({ ...plan, entries: [] })),
     };
   });

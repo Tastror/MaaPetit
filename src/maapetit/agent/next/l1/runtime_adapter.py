@@ -196,16 +196,26 @@ class RuntimeOps:
 
         ``anchor="auto"`` reads a reference ROI the way ``Runtime.ocr`` does by default
         (panel, HUD and world placements together); detected boxes stay ``"world"``."""
+        left, top, sx, sy = 0, 0, 1.0, 1.0
         if zoom != 1.0:
             x, y, w, h = roi
+            left, top, sx, sy = x, y, zoom * width_scale, zoom
             crop = image[y:y + h, x:x + w]
             if crop.size == 0:
                 return []
             image = cv2.resize(crop, None, fx=zoom * width_scale, fy=zoom, interpolation=cv2.INTER_CUBIC)
             roi = (0, 0, image.shape[1], image.shape[0])
         hits = ocr_roi(self._rt.ocr, frame=image, roi=roi, anchor="world" if zoom != 1.0 else anchor)
-        scored = ((str(hit.text), float(getattr(hit, "score", 1.0))) for hit in hits)
-        return [TextHit(text, score) for text, score in scored if score >= min_score]
+
+        def place(hit: Any) -> tuple[int, int, int, int] | None:
+            box = getattr(hit, "box", None)
+            if not isinstance(box, (tuple, list)) or len(box) != 4:
+                return None
+            bx, by, bw, bh = box
+            return round(left + bx / sx), round(top + by / sy), round(bw / sx), round(bh / sy)
+
+        scored = ((str(hit.text), float(getattr(hit, "score", 1.0)), place(hit)) for hit in hits)
+        return [TextHit(text, score, box) for text, score, box in scored if score >= min_score]
 
     def account_key(self, observation: Observation) -> str | None:
         from maapetit.agent.fishing_stats import detect_account_key

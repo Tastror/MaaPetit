@@ -46,6 +46,8 @@ _SEQUENCE = count(1)
 class TextHit:
     text: str
     score: float
+    # Where the text is, in the coordinates of the picture it was read from; None when unknown.
+    box: tuple[int, int, int, int] | None = field(default=None, compare=False)
 
 
 class Sent(Enum):

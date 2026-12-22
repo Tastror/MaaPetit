@@ -350,6 +350,19 @@
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
   },
+  "MaaPetit_GlennFood": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.glenn_food",
+    "timeout": 900000
+  },
+  "MaaPetit_AlbumScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.album_scan",
+    "custom_action_param": {},
+    "timeout": 2400000
+  },
   "MaaPetit_CookingInventoryScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",
@@ -362,11 +375,12 @@
     "custom_action": "maapetit.next.cooking_recipe_scan",
     "timeout": 1200000
   },
-  "MaaPetit_AutoCookNext": {
+  "MaaPetit_AutoCook": {
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.next.auto_cook",
     "custom_action_param": {
+      "max_rounds": 0,
       "max_portions": 0,
       "max_quality": "blue",
       "max_stars": 3,
@@ -376,17 +390,6 @@
       "reserve": ""
     },
     "timeout": 7200000
-  },
-  "MaaPetit_AutoCook": {
-    "recognition": "DirectHit",
-    "action": "Custom",
-    "custom_action": "maapetit.auto_cook",
-    "custom_action_param": {
-      "max_rounds": 0,
-      "max_quality": "blue",
-      "auto_max_batch": true
-    },
-    "timeout": 3600000
   },
   "MaaPetit_TreeChopping": {
     "recognition": "DirectHit",
@@ -406,6 +409,7 @@
       "sunset": "16:00",
       "pickup_hold_s": 1.0,
       "auto_pickup": true,
+      "pickup_on_move": false,
       "auto_eat": true,
       "align_camera": true,
       "max_trees": 0

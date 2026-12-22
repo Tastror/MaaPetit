@@ -130,14 +130,13 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `redeem_codes` | 兑换码兑换 | `tasks/Routine.json` | `routine` | `false` | 否 | `MaaPetit_RedeemCodes` | `Redeem_UseBuiltin`, `Redeem_Codes` |
 | `fishing_coastal` | 海岸巡逻自动钓鱼 | `tasks/Fishing.json` | `periodic` | `false` | 否 | `MaaPetit_CoastalFishing` | `CoastalFishing_MaxCatches`, `CoastalFishing_CustomStop`, `CoastalFishing_AutoRecover`, `CoastalFishing_TargetQuality`, `CoastalFishing_AutoEat`, `CoastalFishing_RecordHarvest` |
 | `fishing_bazaar_bridge` | 星空街市绕桥自动钓鱼 | `tasks/Fishing.json` | `periodic` | `false` | 否 | `MaaPetit_BazaarBridgeFishing` | `BazaarFishing_MaxCatches`, `BazaarFishing_AvoidCompetition`, `BazaarFishing_AutoEat`, `BazaarFishing_RecordHarvest` |
-| `auto_cook` | 自动做菜 | `tasks/Cooking.json` | `periodic` | `false` | 否 | `MaaPetit_AutoCook` | `AutoCook_MaxQuality`, `AutoCook_MaxRounds` |
+| `auto_cook` | 自动做菜 | `tasks/Cooking.json` | `periodic` | `false` | 否 | `MaaPetit_AutoCook` | `AutoCook_Scope`（选 `selected` 时显示 `AutoCook_MaxRounds`，选 `plan` 时显示 `AutoCook_Plan`、`AutoCook_MaxStars`、`AutoCook_Reserve`）, `AutoCook_MaxQuality`, `AutoCook_MaxBatch`, `AutoCook_StopWhenFull`, `AutoCook_MiracleFeastScreenshot` |
 | `shop_bulk_buy` | 商店批量购买食材 | `tasks/Cooking.json` | `periodic` | `false` | 否 | `MaaPetit_ShopBulkBuy` | `ShopBuy_Items`, `ShopBuy_Loops`, `ShopBuy_CustomLoops` |
 | `close_game` | 关闭游戏 | `tasks/CloseGame.json` | `game_control` | `false` | 否 | `MaaPetit_CloseGame` | `CloseGame_Mode` |
 | `coastal_patrol_test` | 海岸巡逻跑图测试（不钓鱼） | `tasks/Fishing.json` | `developer` | `false` | 是 | `MaaPetit_CoastalPatrolTest` | 无 |
 | `inspect_daily_ui` | 一键采图与 OCR 校准导出 | `tasks/Fishing.json` | `developer` | `false` | 是 | `MaaPetit_InspectUI` | `Inspect_Tag` |
 | `auto_recovery` | 自动复位 | `tasks/AutoRecovery.json` | `experimental` | `false` | 否 | `MaaPetit_AutoRecovery` | `AutoRecovery_UseStarCode` 默认关闭，开启后使用 `AutoRecovery_StarCode`（仅 Windows）；`AutoRecovery_CustomMovement` 开关，子选项 `AutoRecovery_Movements` 保存按顺序排列的移动步骤 |
 | `custom_movement` | 自定义移动 | `tasks/CustomMovement.json` | `experimental` | `false` | 否 | `MaaPetit_CustomMovement` | `CustomMovement_Movements` 保存按顺序排列的移动或等待步骤 |
-| `auto_cook_next` | 自动做菜（重构版） | `tasks/Cooking.json` | `experimental` | `false` | 否 | `MaaPetit_AutoCookNext` | `AutoCookNext_Scope`（选 `selected` 时显示 `AutoCookNext_SelectedPortions`，选 `plan` 时显示 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`）, `AutoCookNext_MaxQuality`, `AutoCookNext_MaxBatch`, `AutoCookNext_StopWhenFull`, `AutoCookNext_MiracleFeastScreenshot` |
 | `daily_routine` | 日常一条龙（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_DailyRoutine` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | 今日菜市查价与出货（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_CropMarket` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | 星空街市每日交游（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_GalacticBazaar` | `GameKey_Map`, `GameKey_Phone` |
@@ -232,19 +231,14 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `BazaarFishing_AvoidCompetition` | 抢鱼回避 | `switch` | `"Yes"` | `Yes`, `No` |
 | `BazaarFishing_AutoEat` | 力气为 0 时自动吃食物 | `switch` | `"Yes"` | `Yes`, `No` |
 | `BazaarFishing_RecordHarvest` | 统计钓获鱼类名称 | `switch` | `"Yes"` | `Yes`, `No` |
-| `AutoCook_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
-| `AutoCook_MaxRounds` | 最大烹饪轮数 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`5`, `10`, `20`, `50` |
-| `AutoCookNext_Scope` | 做菜范围 | `select` | `"selected"` | `selected`（当前选中的菜，`plan` 置空，激活 `AutoCookNext_SelectedPortions`）、`plan`（按菜谱清单，激活 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`） |
-| `AutoCookNext_SelectedPortions` | 做菜份数 | `input` | `"0"` | 字段 `portions`（`pipeline_type: "int"`，`^(0\|[1-9][0-9]{0,2})$`），写入 `max_portions`：当前选中的菜一共做几份，0 表示做到食材用完；只在 `selected` 下出现 |
-| `AutoCookNext_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [材料 id、鱼类 id 数组或 null], "followPrevious": [跟随前一相同槽位的下标，从 0 开始], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`target` 只在「自动探索」页签发起时出现（只探索，0 份，同时传 `explore: true`）；任务选项里的自动做菜只做学会了的菜，不写 `target`，旧版留下的 `target: "unlock"` 条目智能体不当探索：0 份的去掉并在日志里列出，有份数的照常做 |
-| `AutoCookNext_MaxStars` | 食材星级范围 | `select` | `"3"` | `max_stars`（1～3）限制指定食材的最高星级，旧 `stars` 只能进一步缩小范围 |
-| `AutoCookNext_Reserve` | 保留数量 | `input` | `"{}"` | `reserve`（`input_type: "cooking_reserve"`）以材料编号或 `all_fish` 为键，如 `{"all_fish":{"keep":{"1":10,"2":-1}}}`。各星级保留 0～999 个，-1 全部保留，无星级用键 `"0"`。同级取最大保留量。兼容旧数字合计和单项 `stars` |
-| `AutoCookNext_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `white`（仅白色）、`blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
-| `AutoCookNext_MaxBatch` | 每轮自动调至最大数量（5 份） | `switch` | `"Yes"` | `Yes`, `No` |
-| `AutoCookNext_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
-| `AutoCookNext_MiracleFeastScreenshot` | 奇迹盛宴自动截图 | `switch` | `"No"` | `Yes`（激活 `AutoCookNext_MiracleFeastScreenshotDir`、`AutoCookNext_MiracleFeastScreenshotMaskUid`）, `No` |
-| `AutoCookNext_MiracleFeastScreenshotDir` | 截图保存文件夹 | `input` | `""` | 字段 `directory`（`input_type: "directory"`） |
-| `AutoCookNext_MiracleFeastScreenshotMaskUid` | 遮挡截图中的 UID | `switch` | `"Yes"` | `Yes`, `No` |
+| `AutoCook_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `white`（仅白色）、`blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
+| `AutoCook_MaxRounds` | 制作上限 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`5`, `10`, `20`, `50`，写入 `max_rounds`；`custom`（激活 `AutoCook_CustomRounds`）、`portions`（激活 `AutoCook_SelectedPortions`）；只在 `AutoCook_Scope` 选 `selected` 时出现 |
+| `AutoCook_Scope` | 做菜范围 | `select` | `"selected"` | `selected`（当前选中的菜，`plan` 置空，激活 `AutoCook_MaxRounds`）、`plan`（按菜谱清单，激活 `AutoCook_Plan`、`AutoCook_MaxStars`、`AutoCook_Reserve`） |
+| `AutoCook_SelectedPortions` | 做菜份数 | `input` | `"5"` | 字段 `portions`（`pipeline_type: "int"`，`^[1-9][0-9]{0,2}$`），写入 `max_portions`：当前选中的菜一共做几份；只在 `AutoCook_MaxRounds` 选 `portions` 时出现 |
+| `AutoCook_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id、材料 id 数组或 null], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`materials` 的一格写数组时表示这几种都可以用（一种用完换下一种），材料 id 的位置也可以写食材组 `"group:<组>"`，`target` 只在「自动探索」页签发起时出现（只探索，0 份，同时传 `explore: true`）；任务选项里的自动做菜只做学会了的菜，不写 `target`，旧版留下的 `target: "unlock"` 条目智能体不当探索：0 份的去掉并在日志里列出，有份数的照常做 |
+| `AutoCook_MaxStars` | 默认可用星级 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCook_Reserve` 里设了 `stars` 的食材按它自己的 |
+| `AutoCook_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`）：界面上用列表编辑，保存为 JSON 文本 `{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，和页签交给智能体的 `reserve` 形状相同：`stars` 是这种食材只用的星级（1～3，不给时按 `max_stars`），`keep` 是每个星级至少留几个（0～999，缺的按 0），没有星级的食材只用 `"0"` 并且不设 `stars`；旧格式 `{"材料 id": 0～999}`（所有星级合计）仍能读；只在清单里指定了这种食材的槽位遵守 |
+| `AutoCook_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
 | `ShopBuy_Items` | 购买食材种类 | `checkbox` | `["meat", "egg", "milk"]` | `meat`（肉）、`egg`（蛋）、`milk`（奶） |
 | `ShopBuy_Loops` | 每种食材循环购买次数 | `select` | `"10"` | `5`, `10`, `20`, `30`, `50`, `custom`（激活 `ShopBuy_CustomLoops`） |
 | `ShopBuy_CustomLoops` | 自定义循环次数（1~999） | `input` | `"15"` | 字段 `custom_loops`（`pipeline_type: "int"`，正则 `^[1-9][0-9]{0,2}$`） |
@@ -413,6 +407,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `TreeChopping_LineWalk` | 行走方式 | select | forward | `forward`, `side_left`, `side_right` |
 | `TreeChopping_SunHours` | 游戏日照设置（日出 / 日落） | input | — | `sunrise`, `sunset` |
 | `TreeChopping_AutoPickup` | 自动拾取 | switch | Yes | `Yes`, `No` |
+| `TreeChopping_PickupOnMove` | 随手拾取 | switch | No | `Yes`, `No` |
 | `TreeChopping_AutoEat` | 力气为 0 时自动吃食物 | switch | Yes | `Yes`, `No` |
 | `TreeChopping_BlindSide` | 首列砍树方向 | select | right | `right`, `left` |
 | `TreeChopping_BlindLayout` | 树阵与路线 | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |

@@ -55,6 +55,7 @@
   --mp-chip-purple-text: #6d31c8;
 
   /* Responsive desktop shell dimensions (Chapter 8 Scheme 1 / Scheme A) */
+  /* 展开态宽度不随窗口断点变化；窄窗只收窄 --mp-queue-width。 */
   --mp-sidebar-width: 180px;
   --mp-sidebar-collapsed-width: 56px;
   --mp-rail-duration: 240ms;
@@ -105,16 +106,16 @@ html.dark {
   --mp-chip-purple-text: #c9abff;
 }
 
+/* 展开态侧栏宽度在宽窗与窄窗恒为 180px：164px 会把「常驻辅助 · ● · F9」压到放不下，
+   导致导航名称被截断。窄窗只收窄队列与页边距，不靠压缩侧栏适配。 */
 @media (max-width: 1179px) {
   :root {
-    --mp-sidebar-width: 180px;
     --mp-queue-width: 300px;
   }
 }
 
 @media (max-width: 959px) {
   :root {
-    --mp-sidebar-width: 164px;
     --mp-queue-width: 260px;
   }
 }
@@ -196,7 +197,7 @@ textarea.mp-input {
 /* Layer neutral hover over the control's fill, including selected and translucent controls. */
 :is(
   .mp-btn:not(.mp-btn-primary, .mp-btn-ghost, .mp-btn-danger, .mp-btn-warn),
-  .mp-icon-btn, .mp-select-trigger, .mp-sidebar-toggle, button.mp-btn-selected, .mp-hover-overlay
+  .mp-icon-btn, .mp-select-trigger, button.mp-btn-selected, .mp-hover-overlay
 ):hover:not(:disabled, [aria-disabled="true"]),
 button:enabled:hover > .mp-switch-track,
 input:enabled + .mp-switch-track:hover {
@@ -1594,9 +1595,10 @@ html.dark .mp-conn-pill-connecting {
   background: var(--color-border-strong);
 }
 
-/* 导航栏收起/展开过渡：导轨宽度与接缝块按同一曲线插值，展开态内容与收起态标记
-   反向交错淡入淡出，避免两种标记同时出现在画面上。作用域由外层 mp-nav-shell 上的
-   data-nav-collapsed 提供，导航栏与状态栏因此共用同一套节奏。
+/* 导航栏收起/展开过渡：导轨宽度按同一曲线插值，展开态内容与收起态标记反向交错淡入淡出，
+   避免两种标记同时出现在画面上。作用域由外层 mp-nav-shell 上的 data-nav-collapsed 提供，
+   导航栏与状态栏因此共用同一套节奏。收起/展开按钮本身是导轨内的一条常规行，随导轨一起
+   插值，不需要额外的表面或可见性规则。
    这些规则全部写在 @layer components 里，调用方不要再叠加 px-* / gap-* / transition-*
    等 utilities，否则同名的 transition 简写会把这里的插值覆盖掉。 */
 .mp-nav-rail {
@@ -1668,25 +1670,6 @@ html.dark .mp-conn-pill-connecting {
 .mp-nav-fade-badge {
   --mp-nav-fade-open: 96px;
 }
-/* 接缝按钮的两个方向图标叠放在同一位置，只做透明度交叉，按钮尺寸不随状态变化。 */
-.mp-nav-swap {
-  grid-area: 1 / 1;
-  opacity: 1;
-  transition: opacity 160ms var(--mp-ease) 90ms;
-}
-.mp-nav-shell[data-nav-collapsed='true'] .mp-nav-swap {
-  opacity: 0;
-  transition: opacity 100ms var(--mp-ease) 0ms;
-}
-.mp-nav-swap-collapsed {
-  grid-area: 1 / 1;
-  opacity: 0;
-  transition: opacity 90ms var(--mp-ease) 0ms;
-}
-.mp-nav-shell[data-nav-collapsed='true'] .mp-nav-swap-collapsed {
-  opacity: 1;
-  transition: opacity 120ms var(--mp-ease) 110ms;
-}
 
 /* Do not turn the connection row into a stacking context: the selection highlight is painted
    beneath the footer and must still pass over this row without hiding its contents. */
@@ -1710,60 +1693,13 @@ html.dark .mp-conn-pill-connecting {
 
 /* 关闭「界面轻动效」或系统要求减少动态效果时，收起/展开恢复为瞬间切换（含延迟）。 */
 @media (prefers-reduced-motion: reduce) {
-  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-conn, .mp-nav-swap, .mp-nav-swap-collapsed) {
+  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-conn) {
     transition: none !important;
   }
 }
 html[data-mp-motion='off']
-  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-conn, .mp-nav-swap, .mp-nav-swap-collapsed) {
+  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-conn) {
   transition: none !important;
-}
-
-/* Desktop navigation seam collapse handle (hover/focus reveal, no scrollbar overlap) */
-/* Keep the centered collapse control clear of the header's drag region. */
-.mp-sidebar-toggle-zone {
-  position: absolute;
-  inset-block: var(--mp-header-height, 56px);
-  left: 100%;
-  width: 12px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-}
-.mp-sidebar-toggle {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 20px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--color-border-chrome);
-  border-left: 0;
-  border-radius: 0 6px 6px 0;
-  background: var(--mxu-bg-chrome, var(--color-bg-chrome));
-  color: var(--color-text-secondary);
-  box-shadow: var(--mp-shadow-ctrl);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms var(--mp-ease), color 120ms var(--mp-ease),
-    background-color 120ms var(--mp-ease);
-}
-.mp-sidebar-toggle-zone:hover .mp-sidebar-toggle,
-.mp-sidebar-toggle-zone:focus-within .mp-sidebar-toggle {
-  opacity: 1;
-  pointer-events: auto;
-}
-.mp-sidebar-toggle:hover:not(:disabled) {
-  color: var(--color-text-primary);
-}
-@media (any-hover: none) {
-  .mp-sidebar-toggle {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 .mp-dex-card {
@@ -1983,6 +1919,61 @@ html.dark .mp-welcome-prose a {
 .mp-welcome-prose code::before,
 .mp-welcome-prose code::after {
   content: none !important;
+}
+.mp-welcome-prose .mp-legal-alert {
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+  padding: 10px 14px;
+  margin: 12px 0;
+}
+.mp-welcome-prose .mp-legal-alert-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--color-text-primary);
+}
+.mp-welcome-prose .mp-legal-alert-body p {
+  margin: 0;
+}
+.mp-welcome-prose .mp-legal-alert-body p + p {
+  margin-top: 6px;
+}
+.mp-welcome-prose .mp-legal-alert-important {
+  border-color: rgba(239, 68, 68, 0.32);
+  background: rgba(239, 68, 68, 0.06);
+}
+.mp-welcome-prose .mp-legal-alert-important .mp-legal-alert-title {
+  color: #b91c1c;
+}
+html.dark .mp-welcome-prose .mp-legal-alert-important .mp-legal-alert-title {
+  color: #fca5a5;
+}
+.mp-welcome-prose .mp-legal-alert-warning,
+.mp-welcome-prose .mp-legal-alert-caution {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+}
+.mp-welcome-prose .mp-legal-alert-warning .mp-legal-alert-title,
+.mp-welcome-prose .mp-legal-alert-caution .mp-legal-alert-title {
+  color: #b45309;
+}
+html.dark .mp-welcome-prose .mp-legal-alert-warning .mp-legal-alert-title,
+html.dark .mp-welcome-prose .mp-legal-alert-caution .mp-legal-alert-title {
+  color: #fcd34d;
+}
+.mp-welcome-prose .mp-legal-alert-note,
+.mp-welcome-prose .mp-legal-alert-tip {
+  border-color: rgba(59, 130, 246, 0.3);
+  background: rgba(59, 130, 246, 0.06);
+}
+.mp-welcome-prose .mp-legal-alert-note .mp-legal-alert-title,
+.mp-welcome-prose .mp-legal-alert-tip .mp-legal-alert-title {
+  color: var(--color-accent-hover-text);
+}
+html.dark .mp-welcome-prose .mp-legal-alert-note .mp-legal-alert-title,
+html.dark .mp-welcome-prose .mp-legal-alert-tip .mp-legal-alert-title {
+  color: var(--color-accent-text);
 }
 } /* end @layer components */
 

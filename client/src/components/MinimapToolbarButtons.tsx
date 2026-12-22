@@ -43,8 +43,8 @@ export function MinimapToolbarButtons({
   const lastOpenedAtRef = useRef(0);
 
   useEffect(() => {
-    if (!collapsed || !visible) setMenuOpen(false);
-  }, [collapsed, visible]);
+    if (!visible) setMenuOpen(false);
+  }, [visible]);
 
   const reportError = (action: string, err: unknown) => {
     const detail = formatInvokeError(err);
@@ -205,7 +205,7 @@ export function MinimapToolbarButtons({
   const modeTitle = isWindowed ? t('minimap.switchToOverlay') : t('minimap.switchToWindowed');
 
   if (placement === 'sidebar') {
-    const showMenu = collapsed && visible;
+    const showMenu = visible;
     const mapLabel = showMenu ? t('minimap.toggleTitle') : toggleTitle;
     const buttonClass = (active: boolean) => clsx(
       'size-8 max-w-full rounded-md inline-flex items-center justify-center transition-colors disabled:opacity-60',
@@ -256,9 +256,8 @@ export function MinimapToolbarButtons({
             <MapIcon className="size-4" aria-hidden="true" />
           </button>
         </Tooltip>
-        {!collapsed && visible && actions}
         {showMenu && menuOpen && (
-          <SidebarPopover anchorRef={mapRef} collapsed label={mapLabel}
+          <SidebarPopover anchorRef={mapRef} collapsed={collapsed} label={mapLabel}
             onClose={() => setMenuOpen(false)} className="flex gap-1 p-1">
             {actions}
             <Tooltip content={toggleTitle}>

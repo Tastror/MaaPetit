@@ -25,7 +25,6 @@ beforeEach(() => {
 
 it.each([
   ['Cooking', 'AutoCook_MiracleFeastScreenshotDir', 'config/cooking_screenshots/miracle_feast'],
-  ['Cooking', 'AutoCookNext_MiracleFeastScreenshotDir', 'config/cooking_screenshots/miracle_feast'],
   ['Fishing', 'CoastalFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
   ['Fishing', 'InlandLakeFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
 ])('opens the default %s screenshot folder when blank', async (file, key, folder) => {

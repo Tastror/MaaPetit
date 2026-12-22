@@ -117,6 +117,7 @@ class SideRouteOptions:
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S
     chop_hold_s: float = 0.0
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S
+    pickup_on_move: bool = False
     auto_eat: bool = True
     max_trees: int = 0
     # The forward walk's safety stop: this many steps in a row without chopping (a route has no step limit).
@@ -702,6 +703,8 @@ class _SideRoute:
             return
         if frame is not shot:
             self.break_vo()  # The view changed during the checks (ate, closed a popup).
+        if self.opt.pickup_on_move and self.walk_from is not None:
+            tc.pickup_on_walk_frame(self.runtime, self.adapter, self.pickup_detector, frame)
         self.steps += 1
         _, sight = self.look(frame)
         self._learn_speed()
@@ -1113,6 +1116,7 @@ def run_side_route(
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_on_move: bool = False,
     auto_eat: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
     max_steps_without_tree: int = tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
@@ -1130,6 +1134,7 @@ def run_side_route(
         chop_interval_s=float(chop_interval_s),
         chop_hold_s=float(chop_hold_s),
         pickup_hold_s=pickup_hold_s,
+        pickup_on_move=pickup_on_move,
         auto_eat=bool(auto_eat),
         max_trees=max(0, int(max_trees)),
         max_steps_without_tree=max(1, int(max_steps_without_tree)),

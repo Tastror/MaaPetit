@@ -140,3 +140,31 @@ class FriendshipPopupTests(unittest.TestCase):
         for x in (610, 670):
             cv2.ellipse(bright_bg, (x, 192), (36, 38), 0, 0, 360, (40, 214, 247), -1)
         self.assertFalse(_has_friendship_completion_cue(bright_bg))
+
+    def test_centered_sunlit_dirt_cliff_wall_does_not_block_pre_eat(self):
+        # Centered L-shaped orange-brown pond cliff wall (HSV ~ 19, 176, 198..228) over shadowed
+        # green water (V ~ 121): does not touch ROI edges and has fill ~ 0.53, yet must not
+        # masquerade as the bright golden friendship stars (HSV ~ 25, 214, 247).
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), ToolIdlePolicy(is_idle=lambda _: True))
+        for hsv_color in ((19, 176, 198), (19, 168, 228), (20, 175, 205), (22, 175, 198)):
+            with self.subTest(hsv_color=hsv_color):
+                frame = np.full((720, 1280, 3), (58, 121, 52), dtype=np.uint8)
+                cliff_bgr = tuple(
+                    int(v)
+                    for v in cv2.cvtColor(np.array([[hsv_color]], dtype=np.uint8), cv2.COLOR_HSV2BGR)[0, 0]
+                )
+                cliff = np.array([[589, 181], [662, 181], [662, 205], [615, 205], [615, 238], [589, 238]])
+                cv2.fillPoly(frame, [cliff], cliff_bgr)
+                self.assertFalse(_has_friendship_completion_cue(frame))
+                self.assertTrue(guard.ready(frame))
+
+        # Genuine warm golden-yellow stars (HSV = 23, 200, 230) on a dimmed modal still match.
+        warm_stars = np.zeros((720, 1280, 3), dtype=np.uint8)
+        star_bgr = tuple(
+            int(v)
+            for v in cv2.cvtColor(np.array([[[23, 200, 230]]], dtype=np.uint8), cv2.COLOR_HSV2BGR)[0, 0]
+        )
+        for x in (610, 670):
+            cv2.ellipse(warm_stars, (x, 192), (36, 38), 0, 0, 360, star_bgr, -1)
+        self.assertTrue(_has_friendship_completion_cue(warm_stars))
+        self.assertFalse(guard.ready(warm_stars))

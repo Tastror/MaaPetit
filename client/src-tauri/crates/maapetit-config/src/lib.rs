@@ -7,6 +7,7 @@ mod error;
 mod future_channels;
 mod keychain;
 mod redact;
+mod renamed_tasks;
 pub use error::CommitError;
 mod progress;
 pub use progress::{notification_task, progress_interval, progress_options, FishingScene, ProgressKind};
@@ -14,10 +15,11 @@ mod notification_revisions;
 pub use notification_revisions::{bot_commands_enabled, preference as notification_preference};
 mod config_secrets;
 mod credential;
+pub use config_secrets::publication::PublicationFile;
 
 pub use app_config::{
     AppConfigState, CommitReceipt, ConfigRecoveryNotice, NotificationGuard, NotificationHost, Project,
-    Snapshot,
+    Snapshot, WebhookApprovals, WebhookSpec,
 };
 pub use credential::{
     credential_status, delete_credential, get_credential_if_configured, migrate_legacy_at_startup,
@@ -31,7 +33,7 @@ pub use config_secrets::{
 pub use web::ConfigChange;
 
 pub use app_config::{parse_jsonc, read_interface_project_name};
-pub use credential::clear_os_credentials;
+pub use credential::{clear_os_credentials,preview_os_credentials};
 
 impl AppConfigState {
     /// A desktop form can omit a locked field. Check the saved task before running it.

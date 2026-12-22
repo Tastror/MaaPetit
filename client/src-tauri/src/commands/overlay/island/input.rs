@@ -27,7 +27,10 @@ pub(super) struct Input {
     pub scroll_hover: bool,
     fishing_active: bool,
     pub(super) analysis: Analysis,
+    pub species_filter: u8,
     pub hover: Option<std::time::Instant>,
+    pub leave: Option<std::time::Instant>,
+    pub collapse_mode: String,
     pub auto: bool,
     pub suppress_hover: bool,
     pub offset: usize,
@@ -47,15 +50,57 @@ pub(super) struct Input {
 }
 
 impl Input {
-    pub(super) fn sync_fishing(&mut self, active: bool, expand: bool, locked: bool) {
-        if locked {
+    pub(super) fn sync_collapse_mode(&mut self, mode: &str) {
+        if self.collapse_mode == mode {
+            return;
+        }
+        self.collapse_mode = mode.to_owned();
+        self.hover = None;
+        self.leave = None;
+        if mode != "pinned-header" && self.auto {
+            self.expanded = false;
+            self.auto = false;
+            self.offset = 0;
+        }
+        match mode {
+            "hover-only" | "hover" => {
+                if !self.expanded {
+                    // v0.3.0-beta.2 parity: hover-only starts collapsed as a dot until hovered.
+                    self.away_since = std::time::Instant::now()
+                        .checked_sub(std::time::Duration::from_secs(1))
+                        .or_else(|| Some(std::time::Instant::now()));
+                }
+            }
+            "never" | "pinned-header" => {
+                self.away_since = None;
+            }
+            _ => {
+                self.away_since = Some(std::time::Instant::now());
+            }
+        }
+    }
+
+    pub(super) fn sync_fishing(
+        &mut self,
+        active: bool,
+        expand: bool,
+        locked: bool,
+        collapse_mode: &str,
+    ) {
+        let pinned_header = collapse_mode == "pinned-header";
+        if locked && pinned_header {
+            // v0.3.0-beta.2 parity: only pinned-header forces collapse on click-through lock;
+            // never / auto-dot / hover-only keep an expanded drawer & honor auto-expand on fishing.
             self.expanded = false;
             self.auto = false;
             self.hover = None;
+            self.leave = None;
         } else if active && !self.fishing_active && expand {
             self.expanded = true;
             self.auto = false;
             self.hover = None;
+            self.leave = None;
+            self.away_since = None;
             self.offset = 0;
         }
         self.fishing_active = active;
@@ -65,29 +110,41 @@ impl Input {
 #[test]
 fn auto_expand_only_on_start_and_respect_manual_collapse() {
     let mut input = Input::default();
-    input.sync_fishing(true, true, false);
+    input.sync_fishing(true, true, false, "never");
     assert!(input.expanded);
     input.expanded = false;
-    input.sync_fishing(true, true, false);
+    input.sync_fishing(true, true, false, "never");
     assert!(!input.expanded);
-    input.sync_fishing(false, true, false);
-    input.sync_fishing(true, true, true);
+    // In pinned-header mode, lock blocks hover/auto expand just like v0.3.0-beta.2.
+    input.sync_fishing(false, true, false, "pinned-header");
+    input.sync_fishing(true, true, true, "pinned-header");
     assert!(!input.expanded);
-    input.sync_fishing(true, true, false);
+    input.sync_fishing(true, true, false, "pinned-header");
     assert!(!input.expanded);
-    input.sync_fishing(false, true, false);
-    input.sync_fishing(true, true, false);
+    input.sync_fishing(false, true, false, "pinned-header");
+    input.sync_fishing(true, true, false, "pinned-header");
+    assert!(input.expanded);
+    // In never mode, click-through lock keeps auto-expand working (v0.3.0-beta.2 parity).
+    input.expanded = false;
+    input.sync_fishing(false, true, true, "never");
+    input.sync_fishing(true, true, true, "never");
     assert!(input.expanded);
 }
 
 impl Input {
     pub fn compact(&self, mode: &str, seconds: u32, locked: bool) -> bool {
-        if self.expanded || (!locked && self.down.is_some()) {
+        if !locked && self.down.is_some() {
             return false;
         }
         let delay = match mode {
-            "hover-only" | "hover" => std::time::Duration::from_millis(320),
-            "auto-dot" | "auto" => std::time::Duration::from_secs(seconds.max(1) as u64),
+            "hover-only" | "hover" => {
+                if self.expanded {
+                    return false;
+                }
+                std::time::Duration::from_millis(650)
+            }
+            // v0.3.0-beta.2 parity: auto-dot collapses both pill and expanded drawer after idle.
+            "auto-dot" | "auto" => std::time::Duration::from_secs(seconds.max(5) as u64),
             _ => return false,
         };
         self.away_since.is_some_and(|t| t.elapsed() >= delay)
@@ -159,13 +216,19 @@ impl Input {
                 self.auto = false;
             }
             Action::Analysis(i) => {
-                self.analysis.change(i);
+                let modes = if self.scene == "beachcombing" { 3 } else { 6 };
+                self.analysis.change_for(i, modes);
                 self.offset = 0;
                 self.auto = false;
             }
             Action::Series(i) => {
                 self.auto = false;
                 self.hidden ^= 1 << i;
+            }
+            Action::SpeciesFilter(i) => {
+                self.auto = false;
+                self.species_filter = i.min(3);
+                self.offset = 0;
             }
             Action::Start => self.offset = 0,
             Action::Scope(today) => {
@@ -237,6 +300,7 @@ impl Input {
         hwnd: HWND,
         last: Option<&(Capsule, (i32, i32))>,
         locked: bool,
+        allow_hover_expand: bool,
     ) -> Result<()> {
         let allowed =
             last.is_some() && (!locked || win32_overlay::is_alt_pressed()) && !mouse_guard_armed();
@@ -273,6 +337,9 @@ impl Input {
             }
             self.scroll_hover = matches!(self.down, Some((_, _, Action::Thumb(_))))
                 || last.filter(|_| inside).is_some_and(|(f, (x, y))| {
+                    if f.compact() || f.width == 0 {
+                        return false;
+                    }
                     let scale = 484. / f.width as f32;
                     f.drawer
                         .as_ref()
@@ -284,7 +351,13 @@ impl Input {
                         })
                 });
             self.point = last.filter(|_| inside).and_then(|(f, (x, y))| {
+                if f.compact() || f.width == 0 {
+                    return None;
+                }
                 let drawer = f.drawer.as_ref()?;
+                if !drawer.controls.first().is_some_and(|c| c.1) {
+                    return None;
+                }
                 let n = drawer.trend.len().checked_sub(1)?;
                 let scale = 484. / f.width as f64;
                 let u = (mouse.x - x) as f64 * scale;
@@ -292,30 +365,35 @@ impl Input {
                 ((40.0..=444.0).contains(&u) && (68.0..=179.0).contains(&v))
                     .then(|| (((u - 61.) / 362.).clamp(0., 1.) * n as f64).round() as usize)
             });
-            if !inside && self.down.is_none() {
+            if !allow_hover_expand {
+                self.hover = None;
+                self.leave = None;
+                if !inside && self.down.is_none() {
+                    self.suppress_hover = false;
+                }
+            } else if !inside && self.down.is_none() {
                 self.suppress_hover = false;
                 self.hover = None;
                 if self.auto {
-                    self.expanded = false;
-                    self.auto = false;
-                    self.offset = 0;
+                    let left = self.leave.get_or_insert_with(std::time::Instant::now);
+                    if left.elapsed().as_millis() >= 480 {
+                        self.expanded = false;
+                        self.auto = false;
+                        self.leave = None;
+                        self.offset = 0;
+                    }
+                } else {
+                    self.leave = None;
                 }
-            } else if inside
-                && !self.suppress_hover
-                && self.down.is_none()
-                && !self.expanded
-                && self.hover.is_none()
-            {
-                self.hover = Some(std::time::Instant::now());
-            } else if inside
-                && !self.expanded
-                && self.down.is_none()
-                && self
-                    .hover
-                    .is_some_and(|start| start.elapsed().as_millis() >= 350)
-            {
-                self.auto = true;
-                self.expanded = true;
+            } else if inside {
+                self.leave = None;
+                if !self.suppress_hover && self.down.is_none() && !self.expanded {
+                    let start = self.hover.get_or_insert_with(std::time::Instant::now);
+                    if start.elapsed().as_millis() >= 220 {
+                        self.auto = true;
+                        self.expanded = true;
+                    }
+                }
             }
             self.filters.keyboard(hwnd, allowed)?;
             let mut msg = MSG::default();
@@ -333,7 +411,8 @@ impl Input {
                     continue;
                 };
                 let p = msg.pt;
-                let scale = f.width as f64 / 484.;
+                let logical_w = if f.compact() { 44. } else { 484. };
+                let scale = (f.width.max(1) as f64) / logical_w;
                 let x = ((p.x - pos.0) as f64 / scale) as i32;
                 let y = ((p.y - pos.1) as f64 / scale) as i32;
                 match msg.message {
@@ -346,8 +425,9 @@ impl Input {
                         if let Some((start, origin, pressed)) = self.down {
                             if let Action::Thumb(grab) = pressed {
                                 if let Some(t) = f.drawer.as_ref().and_then(|d| d.scrollbar()) {
+                                    let track = (t.height - t.length).max(1.);
                                     self.offset = (((y - grab) as f32 - t.top)
-                                        / (t.height - t.length)
+                                        / track
                                         * t.max as f32)
                                         .round()
                                         .clamp(0., t.max as f32)
@@ -489,26 +569,38 @@ fn analysis_coalesces_clicks_without_losing_window_actions() {
             "tab":3, "mode":0, "b":0, "scope":1, "goal":1, "view":0, "today":true
         })
     );
+    input.offset = 3;
+    input.update(Action::SpeciesFilter(2));
+    assert_eq!(input.species_filter, 2);
+    assert_eq!(input.offset, 0);
 }
 
 #[test]
-fn compact_only_after_idle_and_even_when_locked_but_not_open() {
+fn compact_only_after_idle_and_matches_beta2_collapse_modes() {
     let mut input = Input::default();
     assert!(!input.compact("hover-only", 15, false));
-    input.away_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    input.away_since = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
     assert!(input.compact("hover-only", 15, false));
     assert!(input.compact("hover", 15, false));
-    assert!(input.compact("auto-dot", 1, false));
+    assert!(input.compact("auto-dot", 5, false));
     assert!(!input.compact("auto", 15, false));
-    assert!(!input.compact("never", 1, false));
-    assert!(!input.compact("pinned-header", 1, false));
-    assert!(input.compact("hover", 1, true));
-    assert!(input.compact("auto-dot", 1, true));
+    assert!(!input.compact("never", 5, false));
+    assert!(!input.compact("pinned-header", 5, false));
+    assert!(input.compact("hover", 5, true));
+    assert!(input.compact("auto-dot", 5, true));
     input.offset = 42;
     input.update(Action::Ignore);
     assert_eq!(input.offset, 42);
+    // hover-only stays open while expanded, whereas auto-dot collapses expanded drawer too (v0.3.0-beta.2 parity).
     input.expanded = true;
-    assert!(!input.compact("hover", 1, false));
+    assert!(!input.compact("hover", 5, false));
+    assert!(input.compact("auto-dot", 5, false));
+    // Switching to hover-only starts in dot state when collapsed; switching to never wakes immediately.
+    input.expanded = false;
+    input.sync_collapse_mode("hover-only");
+    assert!(input.compact("hover-only", 15, false));
+    input.sync_collapse_mode("never");
+    assert!(!input.compact("never", 15, false));
     input.update(Action::More);
     assert!(input.menu && input.pending.is_none());
     input.offset = 10;
