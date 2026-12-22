@@ -648,9 +648,11 @@ class SlotMacros:
             ledger.reserve_slots(budget, part, pool, available - want * len(kept))
         return kept
 
-    def fill_order(self, plans: Sequence[SlotPlan], stock: Survey) -> Sequence[SlotPlan]:
-        """Split the last stack by releasing the fullest slot first, even if it is on the right."""
-        if len(plans) < 2 or len(stock.stacks) != 1 or (stock.stacks[0][2] or 0) >= MAX_BATCH * len(plans):
+    def fill_order(self, plans: Sequence[SlotPlan], stock: Survey, max_rank: int,
+                   max_stars: int) -> Sequence[SlotPlan]:
+        """Split a short supply by releasing the fullest slot first, even if it is on the right."""
+        usable = stock.available(plans[0].choice.reserve, max_rank, max_stars)
+        if not any(0 < units < MAX_BATCH * len(plans) for units in usable.values()):
             return plans
         seen = self._stove.observe()
         centers = self._slot_centers(seen)

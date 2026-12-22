@@ -1107,8 +1107,8 @@ class StoveMacros:
                 if reading is not None:
                     surveys[first.choice.name] = replace(reading, stacks=tuple(
                         stack for stack in reading.stacks if stack[:2] == kept_plan.stack))
-            elif not kept and stock is not None:
-                order = self.slots.fill_order(plans, stock)
+            elif not kept and stock is not None and len(plans) > 1:
+                order = self.slots.fill_order(plans, stock, max_rank, max_stars)
         for plan in order:
             if plan.choice.index in kept:
                 units.append(want)

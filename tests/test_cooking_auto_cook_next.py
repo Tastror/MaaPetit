@@ -1764,7 +1764,7 @@ class CookWithChoicesTest(unittest.TestCase):
                 kitchen.slot[:] = [self.SALMON1] * 5
                 kitchen.stacks[self.SALMON1][3] = 43
                 kitchen.stacks[(272, 265)] = ["鲑鱼", 1, 0, second]
-                choices = [dataclasses.replace(c, reserve=Reserve(keep=(0, 10, -1, -1))) for c in choices]
+                choices = [dataclasses.replace(c, reserve=Reserve(keep=(0, 10, 0, 0))) for c in choices]
                 macros = KitchenMacros(kitchen)
                 selected = macros.slots.survey_selected(choices, {"鲑鱼"})
                 run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices, max_stars=1,
@@ -1942,12 +1942,14 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.stacks[self.SALMON1][3], 0)
 
     def test_last_stack_is_split_even_when_the_second_slot_holds_all_of_it(self):
-        kitchen, choices = self.shared(4)
+        kitchen, choices = self.shared(4, keep=Reserve(keep=(0, 0, 0, 10)))
+        kitchen.stacks[ChooseIngredientTest.SALMON3] = ["鲑鱼", 3, 0, 10]
         kitchen.other[:] = [self.SALMON1] * 4
         macros = KitchenMacros(kitchen)
         selected = macros.slots.survey_selected(choices, {"鲑鱼"})
         run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices, selected=selected, rotate=True)
         self.assertEqual((run.portions, kitchen.stacks[self.SALMON1][3]), (2, 0))
+        self.assertEqual(kitchen.stacks[ChooseIngredientTest.SALMON3][3], 10)
 
     def test_a_shared_ingredient_keeps_the_rounds_first_count_when_the_list_shows_what_is_left(self):
         # Some stacks show what no slot holds yet: after the first slot takes 4 of 8, the second
