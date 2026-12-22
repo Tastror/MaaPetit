@@ -1884,6 +1884,50 @@ class StarReserveTest(unittest.TestCase):
         self.assertEqual(prepare(SlotPlan(self.choice(Reserve((0, 1, 0, 0)))), 5, 1), (5, None))
 
 
+class PickerStockTaskTest(unittest.TestCase):
+    """The account receives a fresh survey once, then each completed round."""
+
+    def setUp(self):
+        import tempfile
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("maapetit.agent.cuisine_record._root", return_value=self.root))
+        self.grass, self.tilapia = (204, 196), (272, 196)
+        self.screen = FakeKitchen({self.grass: ("草鱼", 1, 0, 44), self.tilapia: ("罗非鱼", 1, 0, 20)},
+                                  [self.grass] * 5, [self.tilapia] * 5)
+        self.screen.tab_of.update({"草鱼": 3, "罗非鱼": 3})
+
+    def task(self, portions):
+        stove = KitchenMacros(self.screen)
+        params = {"plan": [{"recipe": "时鱼汤", "portions": portions, "materials": ["41002", "41002"]}],
+                  "max_stars": 1, "max_quality": "white", "reserve": {"41002": {"keep": {"1": 10}}}}
+        with patch.object(stove, "overlay", return_value=contextlib.nullcontext(lambda _: None)), \
+                patch.object(stove, "dish_status", return_value="cookable"), \
+                patch("maapetit.agent.telemetry.record_task_metrics"):
+            return auto_cook_task(parts(FakeCatalog(), stove), params)
+
+    def test_shared_slots_do_not_count_the_survey_twice(self):
+        from maapetit.agent.cuisine_record import read_record, replace_inventory
+        replace_inventory("default", {"41002": [3, 4, 7], "30161": [9]}, root=self.root)
+        self.assertTrue(self.task(17), self.screen.logs)
+        self.assertEqual(self.screen.starts, 4)
+        record = read_record("default", root=self.root)
+        self.assertEqual(record["inventory"]["items"], {"41002": [10, 4, 7], "30161": [9]})
+
+    def test_no_inventory_yet_is_seeded_before_a_round_is_deducted(self):
+        from maapetit.agent.cuisine_record import read_record
+        self.assertTrue(self.task(5), self.screen.logs)
+        inv = read_record("default", root=self.root)["inventory"]
+        self.assertEqual(inv["coverage"], "partial")
+        self.assertEqual(inv["items"], {"41002": [34, 0, 0]})
+        self.assertEqual([u["stars"] for u in inv["unresolved"]], [2, 3])
+
+    def test_failed_inventory_write_does_not_report_a_deduction(self):
+        with patch("maapetit.agent.cuisine_record.merge_inventory_levels", side_effect=OSError("disk full")):
+            self.assertTrue(self.task(5), self.screen.logs)
+        self.assertTrue(any("未能写入" in text for text in self.screen.logs))
+        self.assertFalse(any("库存记录已扣掉" in text for text in self.screen.logs))
+
+
 class PlanChoicesTest(unittest.TestCase):
     def test_material_ids_become_slot_choices(self):
         recipes = Recipes.load()

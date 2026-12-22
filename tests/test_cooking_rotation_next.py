@@ -58,8 +58,10 @@ class CookRotatingTest(unittest.TestCase):
             count, sure = count if isinstance(count, tuple) else (count or 0, count is not None)
             return {1: count}, sure
 
-        account = None if units is None else SimpleNamespace(units=known, consume=lambda used, log: [],
-                                                             stock=lambda name, rank: units.get(name))
+        account = None if units is None else SimpleNamespace(
+            units=known, consume=lambda used, log: [], stock=lambda name, rank: units.get(name),
+            update_stock=lambda surveys, log: None,
+        )
         progress = []
         settings = Settings(0, max_quality, True, False, None, True)
         run, asked, refused = _cook_entry(macros, settings, PlanEntry("鱼汤", portions, choices), self.RECIPES, keep,
@@ -234,7 +236,8 @@ class CookRotatingTest(unittest.TestCase):
                 slots = self.RECIPES.slots["鱼汤"]
                 choices = tuple(self.RECIPES._choice(index, names[0], tuple(slots[index]), keep, tuple(names[1:]))
                                 for index, names in chosen.items())
-                account = SimpleNamespace(units=lambda *args: ({1: 20}, True), consume=lambda used, log: [], stock=lambda *args: 6)
+                account = SimpleNamespace(units=lambda *args: ({1: 20}, True), consume=lambda used, log: [],
+                                          stock=lambda *args: 6, update_stock=lambda surveys, log: None)
                 run, portions, refused = _cook_entry(macros, Settings(0, "blue", True, False, None, True),
                                                      PlanEntry("鱼汤", target, choices), self.RECIPES, keep, account,
                                                      lambda run, target: None, None)

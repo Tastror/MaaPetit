@@ -113,6 +113,19 @@ export const DEFAULT_EXPLORE_PLAN: AutoCookPlan = { ...DEFAULT_AUTO_COOK_PLAN, m
 const recipeById = new Map(CUISINE_RECIPES.map((recipe) => [recipe.id, recipe]));
 const QUALITY_RANK: Record<AutoCookQuality, number> = { white: 0, blue: 1, purple: 2, gold: 3 };
 
+/** 盘点只写实测星级。库存协议里的 unresolved 表示同一行中其余星级仍然未知。 */
+function readLevel(inventory: CuisineInventory, id: string, level: ReserveLevel): boolean {
+  return !inventory.unresolved?.some((stack) => stack.material === id && (!stack.stars || stack.stars === level));
+}
+
+/** 统计总量时需要每一级，显示可用量时只检查能用的星级。 */
+export function hasStockReading(inventory: CuisineInventory | null, id: string, limits?: StockLimits): boolean {
+  if (!inventory?.items[id]?.length) return false;
+  const value = limits?.reserve?.[id];
+  return reserveLevels(id).every((level) =>
+    !levelAllowed(level, value, limits?.maxStars) || readLevel(inventory, id, level));
+}
+
 /** 一种食材所有星级合计的库存 */
 export function totalStock(inventory: CuisineInventory | null, id: string): number {
   return (inventory?.items[id] ?? []).reduce((sum, count) => sum + count, 0);
@@ -125,13 +138,15 @@ export function reserveLevels(id: string): ReserveLevel[] {
 
 /**
  * 一种食材在库存记录里的星级和每级的数量（只算扫描读到的）：记录按 1★、2★、3★ 存三个数，
- * 没有星级的食材只有一个数，算作星级 0；记录里没有这种食材时按它有的星级，都是 0。
+ * 没有星级的食材只有一个数，算作星级 0。未读的星级不参与估算。
  */
 function levelCounts(inventory: CuisineInventory | null, id: string): [ReserveLevel, number][] {
   const counts = inventory?.items[id] ?? [];
-  if (counts.length === 3) return counts.map((count, index) => [(index + 1) as ReserveLevel, count]);
-  if (counts.length) return [[NO_STAR_LEVEL, counts.reduce((sum, count) => sum + count, 0)]];
-  return reserveLevels(id).map((level) => [level, 0]);
+  if (!inventory || !counts.length) return [];
+  const levels: [ReserveLevel, number][] = counts.length === 3
+    ? counts.map((count, index) => [(index + 1) as ReserveLevel, count])
+    : [[NO_STAR_LEVEL, counts.reduce((sum, count) => sum + count, 0)]];
+  return levels.filter(([level]) => readLevel(inventory, id, level));
 }
 
 /** 这个星级能不能用：没有星级的总能用；有星级的按这种食材自己的星级范围，没设时按全局上限 */
@@ -189,7 +204,7 @@ export function reserveStock(
   value: ReserveValue | undefined,
   limits: Pick<StockLimits, 'maxQuality' | 'maxStars'> = {},
 ): ReserveStock | null {
-  if (!inventory) return null;
+  if (!inventory?.items[id]?.length) return null;
   const quality = cookingItems[id]?.quality;
   const qualityOut = limits.maxQuality !== undefined && quality !== undefined && quality > QUALITY_RANK[limits.maxQuality];
   const legacy = isLegacyReserve(value) ? value : 0;
@@ -198,6 +213,7 @@ export function reserveStock(
     const inside = levelAllowed(level, value, limits.maxStars);
     return { level, have, keep, allowed: inside, usable: inside ? Math.max(0, have - keep) : 0, over: inside && keep > have };
   });
+  if (!levels.length) return null;
   let usable = levels.reduce((sum, level) => sum + level.usable, 0);
   if (legacy > 0) usable = Math.max(0, Math.min(usable, levels.reduce((sum, level) => sum + level.have, 0) - legacy));
   return { levels, usable: qualityOut ? 0 : usable, qualityOut };
@@ -529,7 +545,7 @@ export function autoCookParams(plan: AutoCookPlan, explore = false): Record<stri
  * 做得出 k 份当且仅当任取几格，它们能用的食材库存合计都不少于 k × 格数，所以最多能做的份数是
  * 每组槽位「能用的食材库存合计 ÷ 格数」向下取整的最小值。槽位最多 4 格，只有 15 组，
  * 结果是精确的（不会像逐份贪心那样低估几格共用的食材），也不随库存和候选数指数增长。
- * 先去掉库存为 0 的候选，有一格没有可用的食材时直接返回 0。
+ * 部分盘点时只用已读数估算；若做不出一份且瓶颈可能来自未读材料，则不显示估算。
  */
 export function estimateServings(
   recipe: CuisineRecipe,
@@ -552,12 +568,16 @@ export function estimateServings(
     return levels;
   };
   const slots = detail.map((candidates, index) =>
-    (resolveSlot(materials[index], candidates, limits.groups) ?? [...new Set(candidates)].map((id): SlotPick => ({ id })))
-      .filter((pick) => sumLevels(usable(pick)) > 0));
-  if (slots.some((slot) => slot.length === 0)) return 0;
+    resolveSlot(materials[index], candidates, limits.groups) ?? [...new Set(candidates)].map((id): SlotPick => ({ id })));
+  const missing = new Set(slots.filter((slot) => slot.some((pick) => !hasStockReading(inventory, pick.id, limits))));
   let servings = cap;
-  for (const subset of subsetsOf(slots)) servings = Math.min(servings, Math.floor(pooledStock(subset, usable) / subset.length));
-  return servings;
+  for (const subset of subsetsOf(slots)) {
+    const incomplete = subset.some((slot) => missing.has(slot));
+    const have = pooledStock(subset, usable);
+    if (have < subset.length && !incomplete) return 0;
+    servings = Math.min(servings, Math.floor(have / subset.length));
+  }
+  return servings === 0 && missing.size > 0 ? null : servings;
 }
 
 /** 托盘最多放几份食材：自由烹饪和「探索菜肴」页一样是 4 份（菜谱的格数上限） */

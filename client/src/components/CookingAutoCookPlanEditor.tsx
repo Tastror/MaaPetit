@@ -26,6 +26,7 @@ import {
   chosenMaterials,
   estimateServings,
   explorable,
+  hasStockReading,
   materialShortages,
   pickLevels,
   pickStock,
@@ -264,10 +265,14 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
   if (!slots.length) return null;
   const stock = (id: string) => usableStock(inventory, id, limits);
   const stockOf = (pick: SlotPick) => pickStock(inventory, pick, limits);
-  const totalOf = (picks: readonly SlotPick[]) => picks.reduce((sum, pick) => sum + stockOf(pick), 0);
+  const totalOf = (picks: readonly SlotPick[]) => {
+    const count = picks.reduce((sum, pick) => sum + stockOf(pick), 0);
+    return count > 0 || picks.every((pick) => hasStockReading(inventory, pick.id, limits)) ? count : undefined;
+  };
   const allGroups = listGroups(custom);
   const picks = slots.map((candidates, slot) => resolveSlot(entry.materials[slot], candidates, limits.groups) ?? []);
-  const shortages = inventory ? materialShortages(entry, (pick) => pickLevels(inventory, pick, limits), picks) : [];
+  const shortages = inventory ? materialShortages(entry, (pick) => pickLevels(inventory, pick, limits),
+    picks.filter((slot) => slot.every((pick) => hasStockReading(inventory, pick.id, limits)))) : [];
   return (
     <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[54px] text-caption text-text-secondary">
       {slots.map((candidates, slot) => {
@@ -275,7 +280,7 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
         const label = ingredient ? getSlotLabel(ingredient) : `${slot + 1}`;
         const options = [...candidates]
           .sort((a, b) => stock(b) - stock(a))
-          .map((id) => ({ id, name: itemName(id), stock: inventory ? stock(id) : undefined }));
+          .map((id) => ({ id, name: itemName(id), stock: totalOf([{ id }]) }));
         // 一种都放不进这一格的组不列
         const groups = allGroups.flatMap(({ ref, name }) => {
           const members = resolveSlot(ref, candidates, limits.groups);
@@ -404,7 +409,7 @@ export function AutoCookPlanList({
                 )}
               </span>
             )}
-            {(servings !== null || showStockUnknown) && (
+            {(servings !== null || (showStockUnknown && !inventory)) && (
               <div className={clsx('shrink-0 text-caption tabular-nums', short ? 'text-warning' : 'text-text-secondary')}>
                 {servings === null
                   ? t('cookingWorkbench.autoCookStockUnknown')
@@ -562,7 +567,8 @@ function ReserveRow({
   const allowed = reserveStars(id, value, limits.maxStars);
   const levelStock = (level: ReserveLevel) => stock?.levels.find((entry) => entry.level === level);
   const overs = stock?.levels.filter((entry) => entry.over) ?? [];
-  const zero = stock !== null && stock.usable === 0;
+  const measured = hasStockReading(inventory, id, limits);
+  const zero = measured && stock !== null && stock.usable === 0 && stock.levels.every((entry) => entry.keep >= 0 || !entry.allowed);
   const flagged = zero || overs.length > 0;
   return (
     <li
@@ -636,7 +642,7 @@ function ReserveRow({
           className={clsx('ml-auto whitespace-nowrap text-caption tabular-nums', zero ? 'font-semibold text-error' : 'text-text-secondary')}
           data-autocook-reserve-usable={stock ? stock.usable : 'unknown'}
         >
-          {stock
+          {inventory && !measured ? null : stock
             ? t('cookingWorkbench.autoCookReserveUsable', { count: stock.usable })
             : t('cookingWorkbench.autoCookStockUnknown')}
         </span>
@@ -715,7 +721,7 @@ export function AutoCookReserveList({
   }
   const options = candidates.map((id) => {
     const name = itemName(id);
-    return { value: id, label: inventory ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
+    return { value: id, label: hasStockReading(inventory, id) ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
   });
   return (
     <div className="space-y-1.5 text-xs text-text-secondary" data-autocook-reserve>

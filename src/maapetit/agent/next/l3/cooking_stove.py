@@ -47,7 +47,7 @@ from maapetit.agent.task_control import TaskStopped
 
 from .checkpoint import Requirement, Verdict, checkpoint
 from .cooking_budget import portions_from_stock, portions_left, round_cap, slots_out
-from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown
+from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown, Survey
 
 SLOT_MAX_RETRIES = 2
 SLOT_ROW_TOLERANCE = 12  # adjacent ingredient rows are ~93 px apart at 720p
@@ -141,6 +141,7 @@ class CookRun:
     portions: int = 0  # dishes made, read off the batch bar (only when the batch is limited)
     notes: list[str] = field(default_factory=list)
     used: list[Used] = field(default_factory=list)  # what the rounds took from the stock (``track_use``)
+    surveys: dict[str, Survey] = field(default_factory=dict)  # first readings, before any round is spent
     # The chosen slots (index) whose ingredient cannot fill another portion, when that ended a cook
     # with ``rotate``: the plan may put another ingredient there.
     spent: tuple[int, ...] = ()
@@ -946,6 +947,10 @@ class StoveMacros:
                     stock_limit = _stock_limit(plans)
             else:
                 ready = self._prepare(run, tier, auto_max, stop_when_daily_full, want, bar_expected=bar_expected)
+            if not run.rounds:
+                for plan in plans:
+                    if plan.survey is not None:
+                        run.surveys.setdefault(plan.choice.name, plan.survey)
             if ready is None:
                 break
             if ready.batch is not None and ready.bare != bare:
@@ -1029,6 +1034,7 @@ class StoveMacros:
         makes 1 then, so each slot needs 1). Returns what ``_prepare`` returns."""
         stove = self._stove
         max_rank = QUALITY_RANK[tier]
+        surveys: dict[str, Survey] = {}
         left = portions_left(target=max_portions, done=run.portions, stock_limit=stock_limit, cooked=cooked)
         if rotate and left is not None and stock_limit is not None:
             left = min(left, stock_limit - cooked)
@@ -1050,6 +1056,8 @@ class StoveMacros:
             need = (left * uses, left) if max_portions > 0 and left is not None and not rotate else None
             if plan.shared:
                 plan.stack = None
+            plan.shared = _uses(plans, plan) > 1
+            plan.survey = surveys.get(plan.choice.name)
             slots = self.slots
             if slots is None:
                 placed, problem = 0, "缺少食材图标，无法指定食材"
@@ -1066,6 +1074,8 @@ class StoveMacros:
                 run.notes.append(problem)
                 stove.log(f"指定食材没有完成：{problem}。这道菜不再继续做（已完成 {run.rounds} 轮）。")
                 return None
+            if plan.survey is not None:
+                surveys[plan.choice.name] = plan.survey
             units.append(placed)
         if (max_portions <= 0 or rotate) and stock_limit is None:
             for plan in plans:
