@@ -560,6 +560,17 @@ class CatalogScrollTest(unittest.TestCase):
                 with patch.object(ops, "observe", return_value=after), self.assertRaises(DetectionFailed):
                     vision.scroll(page, upward=upward)
 
+    def test_elastic_pull_off_the_top_is_not_another_page(self):
+        ops = CatalogOps()
+        vision = CookingCatalogVision(cast(BasicOps, ops))
+        stretched = self.top_page(offset=24)
+        stretched.frame[218:235, 431:442] = 110
+        page = self.top_page()
+        frames = iter((stretched, stretched, self.top_page(offset=12)))
+        with patch.object(ops, "observe", side_effect=lambda: next(frames, page)):
+            self.assertIsNone(vision.scroll(page, upward=True))
+        self.assertEqual(len(ops.sent), 1)
+
     def test_stationary_recipes_in_the_middle_are_not_the_top(self):
         ops = CatalogOps()
         vision = CookingCatalogVision(cast(BasicOps, ops))

@@ -355,9 +355,10 @@ class CookingCatalogVision:
             return observation
         raise DetectionFailed(f"没能切换到「{label}」分类。")
 
-    def settle(self, observation: Observation) -> Observation:
-        """Wait for inertial scrolling to stop (``recipe_explore.settled_catalog``)."""
+    def settle(self, observation: Observation, *, stable_intervals: int = 1) -> Observation:
+        """Wait for the cards and scroll thumb to stop moving across fresh captures."""
         before = self.page(observation)
+        stable = 0
         for _ in range(5):
             if self._ops.stopped:
                 raise TaskStopped("任务已停止")
@@ -365,7 +366,11 @@ class CookingCatalogVision:
             fresh = self._ops.observe()
             after = self.page(fresh)
             if [c.center for c in after.cards] == [c.center for c in before.cards] and after.thumb == before.thumb:
-                return fresh
+                stable += 1
+                if stable >= stable_intervals:
+                    return fresh
+            else:
+                stable = 0
             observation, before = fresh, after
         return observation
 
@@ -439,6 +444,24 @@ class CookingCatalogVision:
         travel = (now[0] - before[0]) * view / (before[1] - before[0] + 1)
         return bool(travel > view - CARD_ROW_PITCH * sy)
 
+    def _same_top(self, before: Observation, after: Observation) -> bool:
+        """Only compare the first recipes if neither thumb leaves a full row above the list."""
+        if before.scales != after.scales:
+            return False
+        sy = before.scales[1]
+        view = 720 - round(THUMB_TRACK_TOP * sy) - round(LIST_BOTTOM_MARGIN * sy)
+        first, last = self.thumb(before), self.thumb(after)
+        for thumb in (first, last):
+            if thumb is not None:
+                travel = (thumb[0] - THUMB_TRACK_TOP) * view / (thumb[1] - thumb[0] + 1)
+                if travel >= CARD_ROW_PITCH * sy:
+                    return False
+        # During a pull the upper end stays pinned. The visible length can change
+        # in either direction as the translucent lower end crosses the background.
+        stretched = (first is not None and last is not None
+                     and abs(last[0] - first[0]) <= 3 and first[1] != last[1])
+        return same_top_recipes(before.frame, after.frame, before.scales, stretched=stretched)
+
     def scroll(self, observation: Observation, *, upward: bool = False) -> Observation | None:
         """Move the list one page and return the new observation.
 
@@ -473,6 +496,12 @@ class CookingCatalogVision:
             # Sent or uncertain: the screen says whether the list moved. If it did not, the next
             # way is safe to try, since it is checked the same way.
             current = self._ops.observe()
+            if upward:
+                # A pull at the top stretches the list and compresses its thumb. Two
+                # captures can show the same stretch before the spring-back starts.
+                current = self.settle(current, stable_intervals=2)
+                if command.sent and self._same_top(observation, current):
+                    return None
             moved = catalog_moved(observation.frame, current.frame, not upward, current.scales)
             if not moved and command.uncertain:
                 # A drag refused midway can still be moving the list: look once more first.
@@ -485,16 +514,6 @@ class CookingCatalogVision:
                 return current
             if thumb is None and command.sent:
                 return None  # a short list without a thumb: nothing more to see
-            if upward and command.sent and thumb is not None and observation.scales == current.scales:
-                # A bright background can hide the top of the thumb. Only trust the first
-                # row if the thumb leaves too little room for a whole row above it.
-                sy = current.scales[1]
-                view = 720 - round(THUMB_TRACK_TOP * sy) - round(LIST_BOTTOM_MARGIN * sy)
-                travel = (thumb[0] - THUMB_TRACK_TOP) * view / (thumb[1] - thumb[0] + 1)
-                if travel < CARD_ROW_PITCH * sy and same_top_recipes(
-                    observation.frame, current.frame, current.scales
-                ):
-                    return None
             tried.append(f"{method}没有滚动" + ("" if command.sent else "（输入没有确认发出）"))
             basis = current
         if thumb is None:
