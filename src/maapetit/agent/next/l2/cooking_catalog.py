@@ -36,6 +36,7 @@ from .cooking_cards import (
     dish_title_roi,
     locked_rows,
     recipe_key,
+    same_top_recipes,
 )
 from .cooking_inventory import CATALOG_ROI, CookingInventoryVision, DetectionFailed, StaleBudget
 from .cooking_resources import DISH_ATLAS, dish_icons
@@ -443,9 +444,9 @@ class CookingCatalogVision:
 
         None means the end (the top when ``upward``) of the list in ``observation``: its thumb
         is at that end of the track, or it has no thumb and a drag that went out did not move
-        it (a short list: nothing more to see, though its end was not seen). A list whose
-        thumb is short of the end and that no attempt moved raises ``DetectionFailed``: that
-        is not the end. Ask ``thumb(observation)`` to tell the two kinds of None apart.
+        it (a short list). A partly hidden thumb near the top can also be confirmed by
+        the same first row after a sent upward gesture. Otherwise a stuck list raises
+        ``DetectionFailed`` rather than silently skipping recipes.
 
         The ordinary wheel comes last: how far it moves the list is not known on every system,
         so a page that went too far to keep a row in common raises instead of skipping dishes.
@@ -484,6 +485,16 @@ class CookingCatalogVision:
                 return current
             if thumb is None and command.sent:
                 return None  # a short list without a thumb: nothing more to see
+            if upward and command.sent and thumb is not None and observation.scales == current.scales:
+                # A bright background can hide the top of the thumb. Only trust the first
+                # row if the thumb leaves too little room for a whole row above it.
+                sy = current.scales[1]
+                view = 720 - round(THUMB_TRACK_TOP * sy) - round(LIST_BOTTOM_MARGIN * sy)
+                travel = (thumb[0] - THUMB_TRACK_TOP) * view / (thumb[1] - thumb[0] + 1)
+                if travel < CARD_ROW_PITCH * sy and same_top_recipes(
+                    observation.frame, current.frame, current.scales
+                ):
+                    return None
             tried.append(f"{method}没有滚动" + ("" if command.sent else "（输入没有确认发出）"))
             basis = current
         if thumb is None:

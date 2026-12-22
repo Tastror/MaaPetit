@@ -153,6 +153,20 @@ def locked_rows(frame, scales=(1., 1.)):
     return sorted(py for _, py in _locked_padlocks(frame, scales))
 
 
+def same_top_recipes(before, after, scales=(1., 1.)) -> bool:
+    """Compare full cards at the first row's resting position, ignoring the animated background."""
+    expected = round(156 * scales[1])  # card top at 92, centre 64 below it
+
+    def first_row(frame):
+        return [(x, y) for x, y, _ in catalog_cards(frame, scales) if abs(y - expected) <= 4]
+
+    first, last = first_row(before), first_row(after)
+    return bool(first) and len(first) == len(last) and all(
+        abs(x - u) <= 4 and abs(y - v) <= 4 and same_card(card_image(before, x, y), card_image(after, u, v))
+        for (x, y), (u, v) in zip(first, last)
+    )
+
+
 def catalog_moved(before, after, down, scales=(1., 1.)):
     first, last = catalog_thumb(before, scales), catalog_thumb(after, scales)
     if first and last and abs((first[1] - first[0]) - (last[1] - last[0])) <= 12:
