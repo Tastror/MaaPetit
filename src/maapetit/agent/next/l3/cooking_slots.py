@@ -1140,6 +1140,8 @@ class SlotMacros:
         def remaining(seen: Observation, placed: int | None) -> int:
             if placed is None:
                 raise DetectionFailed("读不到槽位里的数量")
+            if placed == 0:
+                return 0  # the next slot has its own picker
             for other in joint:
                 count = self._units(seen, other)
                 if count is None:
@@ -1158,8 +1160,12 @@ class SlotMacros:
                     return done
             raise DetectionFailed("取出槽位里的食材时画面一再过期，没有按旧画面继续点。")
 
+        def visible(seen: Observation, point: tuple[int, int]) -> bool:
+            return any(abs(x - point[0]) <= 3 and abs(y - point[1]) <= 3
+                       for (x, y), _ in picker.badges(seen))
+
         def take(observation: Observation, placed: int) -> bool | None:
-            """Click the badges of ``held``'s stacks on ``observation``. True: done (or a problem),
+            """Click the badges of ``held``'s stacks on ``observation``. True: done,
             False: the page holds no more of the slot's units, None: a click went stale."""
             # The badge covers a corner of its stack's icon: name such a stack by a whole-icon match.
             mine = []
@@ -1183,13 +1189,21 @@ class SlotMacros:
             for minus in mine:
                 if (top := self._top(observation)) is not None:
                     self._badge_pages[held, tab] = top
-                # The cursor stays on the badge after a click and can hide it: keep clicking the
-                # same point while the active slot's count goes down.
-                limit = MAX_BATCH * (1 + len(joint)) + 1
-                if joint:
+                # Once a pile is empty its minus becomes a click on the ingredient.
+                # The slot total can still be positive because of a different pile.
+                limit = min(placed, MAX_BATCH * (1 + len(joint)))
+                if len(mine) > 1:
                     limit = min(limit, picker.badge_count(observation, minus) or limit)
                 for _ in range(limit):
                     self._check_stop()
+                    if not visible(observation, minus):
+                        picker.uncover_badge(observation)
+                        self._stove.wait(0.1)
+                        observation, active = self._read_placed(center)
+                        if remaining(observation, active) != placed:
+                            return None  # re-evaluate a delayed change on the new frame
+                        if not visible(observation, minus):
+                            break
                     before = placed
                     others_before = [self._units(observation, other) for other in protected]
                     if picker.click(observation, minus).stale:  # decided on the latest picture

@@ -1241,6 +1241,8 @@ class FakeKitchen:
                     if center in units:
                         units.remove(center)
                         return SENT
+                # Once the badge disappears this point selects the ingredient again.
+                point = center
             if point == center and self.free(center) > 0 and len(active) < self.most():
                 active.append(center)
                 self.popup_at = center
@@ -1344,6 +1346,17 @@ class ChooseIngredientTest(unittest.TestCase):
         self.assertEqual(self.prepare(kitchen, 3), (3, None))
         self.assertEqual(kitchen.clicks.count((self.BLUE[0] + 13, self.BLUE[1] - 24)), 5)
         self.assertFalse(kitchen.open)
+
+    def test_emptying_two_piles_never_adds_the_first_one_back(self):
+        second = (272, 265)
+        for count in (2, None, 9):
+            with self.subTest(first_badge=count):
+                kitchen = self.kitchen(slot=[self.BLUE] * 2 + [second] * 3)
+                kitchen.stacks[second] = ["蓝带荷包鱼", 1, 0, 4]
+                kitchen.badge_count = lambda seen, point, first=count: first if point[0] == self.BLUE[0] + 13 else 3
+                self.assertEqual(self.prepare(kitchen, 5), (5, None))
+                self.assertEqual(kitchen.slot, [self.SALMON1] * 5)
+                self.assertEqual(kitchen.other, [self.PERCH] * 5)
 
     def test_fewest_stars_within_the_quality_range_first(self):
         kitchen = self.kitchen()
