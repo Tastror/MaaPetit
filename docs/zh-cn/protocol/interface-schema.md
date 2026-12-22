@@ -236,9 +236,9 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AutoCook_MaxRounds` | 最大烹饪轮数 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`5`, `10`, `20`, `50` |
 | `AutoCookNext_Scope` | 做菜范围 | `select` | `"selected"` | `selected`（当前选中的菜，`plan` 置空，激活 `AutoCookNext_SelectedPortions`）、`plan`（按菜谱清单，激活 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`） |
 | `AutoCookNext_SelectedPortions` | 做菜份数 | `input` | `"0"` | 字段 `portions`（`pipeline_type: "int"`，`^(0\|[1-9][0-9]{0,2})$`），写入 `max_portions`：当前选中的菜一共做几份，0 表示做到食材用完；只在 `selected` 下出现 |
-| `AutoCookNext_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`target` 只在「自动探索」页签发起时出现（只探索，0 份，同时传 `explore: true`）；任务选项里的自动做菜只做学会了的菜，不写 `target`，旧版留下的 `target: "unlock"` 条目智能体不当探索：0 份的去掉并在日志里列出，有份数的照常做 |
-| `AutoCookNext_MaxStars` | 食材星级范围 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCookNext_Reserve` 里单独设了星级范围的食材按它自己的 |
-| `AutoCookNext_Reserve` | 保留数量 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`）：界面上用列表编辑，保存为 JSON 文本 `{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，和页签交给智能体的 `reserve` 形状相同：`stars` 是这种食材只用的星级（1～3，不给时按 `max_stars`），`keep` 是每个星级至少留几个（0～999，缺的按 0），没有星级的食材只用 `"0"` 并且不设 `stars`；旧格式 `{"材料 id": 0～999}`（所有星级合计）仍能读；只在清单里指定了这种食材的槽位遵守 |
+| `AutoCookNext_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [材料 id、鱼类 id 数组或 null], "followPrevious": [跟随前一相同槽位的下标，从 0 开始], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`target` 只在「自动探索」页签发起时出现（只探索，0 份，同时传 `explore: true`）；任务选项里的自动做菜只做学会了的菜，不写 `target`，旧版留下的 `target: "unlock"` 条目智能体不当探索：0 份的去掉并在日志里列出，有份数的照常做 |
+| `AutoCookNext_MaxStars` | 食材星级范围 | `select` | `"3"` | `max_stars`（1～3）限制指定食材的最高星级，旧 `stars` 只能进一步缩小范围 |
+| `AutoCookNext_Reserve` | 保留数量 | `input` | `"{}"` | `reserve`（`input_type: "cooking_reserve"`）以材料编号或 `all_fish` 为键，如 `{"all_fish":{"keep":{"1":10,"2":-1}}}`。各星级保留 0～999 个，-1 全部保留，无星级用键 `"0"`。同级取最大保留量。兼容旧数字合计和单项 `stars` |
 | `AutoCookNext_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `white`（仅白色）、`blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
 | `AutoCookNext_MaxBatch` | 每轮自动调至最大数量（5 份） | `switch` | `"Yes"` | `Yes`, `No` |
 | `AutoCookNext_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |

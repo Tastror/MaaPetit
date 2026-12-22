@@ -1,5 +1,6 @@
 /** 工作台「自动做菜」和「自动探索」页签的方案：本机分开保存，只在各自的页签发起时使用 */
 import { create } from 'zustand';
+import type { SlotMaterial } from '@/utils/cookingPlanOption';
 import type { CuisineRecipe } from '@/utils/cuisineRecipes';
 import {
   AUTO_COOK_PLAN_KEY,
@@ -40,7 +41,7 @@ export interface AutoCookPlanState {
   remove: (recipe: string) => void;
   move: (recipe: string, offset: -1 | 1) => void;
   setPortions: (recipe: string, portions: number) => void;
-  setMaterial: (recipe: string, slot: number, material: string | null) => void;
+  setMaterial: (recipe: string, slot: number, material: SlotMaterial) => void;
   setQuality: (quality: AutoCookQuality) => void;
   setStars: (stars: AutoCookStars) => void;
   /** 设一种食材的保留数量（按星级，见 ReserveEntry）；null 表示从列表里去掉 */

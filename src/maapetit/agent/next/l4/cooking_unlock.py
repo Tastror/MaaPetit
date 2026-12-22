@@ -160,7 +160,7 @@ class UnlockData:
             return None, "缺少这道菜的厨具资料"
         if len(groups) > slot_limit:
             return None, f"最多放 {slot_limit} 份食材，这道菜要 {len(groups)} 格"
-        chosen = {choice.index: choice.name for choice in choices}
+        chosen = {choice.index: tuple(choice.options) for choice in choices}
         free_slots = []
         for index, (slot, group) in enumerate(zip(recipe.slots, groups)):
             requirement = str(slot.quality)
@@ -168,12 +168,13 @@ class UnlockData:
             if not ranks:
                 color = SLOT_QUALITY_NAMES.get(requirement, requirement)
                 return None, f"第 {index + 1} 格要{color}食材，超出「食材品质范围」"
-            candidates = (chosen[index],) if index in chosen else tuple(dict.fromkeys(group))
+            candidates = chosen[index] if index in chosen else tuple(dict.fromkeys(group))
             free_slots.append(FreeSlot(slot.label or f"第 {index + 1} 格", candidates, ranks))
         names = sorted({candidate for slot in free_slots for candidate in slot.candidates})
         reserve = {name: kept for name, kept in (keep or {}).items() if not kept.empty}  # an empty one would hide a choice's
         for choice in choices:
-            reserve.setdefault(choice.name, choice.reserve)
+            for ingredient, minimum in choice.options.items():
+                reserve.setdefault(ingredient, minimum)
         return FreeDish(name, recipe.appliance, tuple(free_slots), tuple((n, tab(n)) for n in names),
                         self.rivals(name),
                         tuple((n, reserve[n]) for n in names if n in reserve and not reserve[n].empty)), ""

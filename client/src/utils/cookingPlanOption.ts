@@ -4,12 +4,12 @@
  *
  * 选项值是 JSON 文本，形状和工作台「自动做菜」页签交给智能体的 `plan`、`reserve` 参数相同
  * （见 cookingAutoCookPlan.ts 的 autoCookParams），智能体用同一套解析：
- * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，
+ * - 菜谱清单：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id、鱼类 id 数组或 null], "followPrevious": [跟随前一相同槽位的下标], "target": "unlock"}]`，
  *   portions 为 0 表示做到食材用完，target 只在「自动探索」页签发起时出现（另带 explore: true）。
  *   任务选项里旧版留下的 target 'unlock'、0 份的条目，智能体去掉不做，编辑器和摘要也不算；
- * - 保留数量：`{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，按星级填：
- *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「食材星级范围」），keep 是每个星级至少留几个
- *   （0～999，缺的星级按 0）；没有星级的食材只用 `"0"` 这一级，不设 stars。都是 0 又没有 stars 的一项不起作用
+ * - 保留数量：`{"材料 id": {"keep": {"1": 4, "2": 0, "3": -1}}}`，按星级填：
+ *   keep 是每个星级至少留几个（0～999，-1 全部保留，缺的星级按 0）。旧 stars 只能缩小全局范围，
+ *   未选星级转为 -1。没有星级的食材只用 `"0"` 这一级。都是 0 又没有 stars 的一项不起作用
  *   （留在列表里方便再改，智能体忽略）。旧格式 `{"材料 id": 0～999}`（所有星级合计）也能读，智能体照旧遵守。
  * 空文本按空清单处理。
  *
@@ -20,13 +20,17 @@ import type { TFunction } from 'i18next';
 import type { InputItem, OptionDefinition, OptionValue, ProjectInterface, SelectedTask } from '@/types/interface';
 import { generateTaskPipelineOverride } from './pipelineOverride';
 
+import type { SlotMaterial } from './cookingMaterialChoice';
+export type { SlotMaterial } from './cookingMaterialChoice';
+
 export type CookingOptionKind = 'plan' | 'reserve';
 
 /** 选项里清单的一项；读的时候宽松一些：materials 可以没有，target 也可以写 'cook' */
 export interface PlanOptionItem {
   recipe: string;
   portions: number;
-  materials?: (string | null)[];
+  materials?: SlotMaterial[];
+  followPrevious?: number[];
   target?: 'cook' | 'unlock';
 }
 
@@ -49,12 +53,15 @@ const isCount = (value: unknown): value is number =>
 
 function isPlanItem(item: unknown): item is PlanOptionItem {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-  const { recipe, portions, materials, target } = item as Record<string, unknown>;
+  const { recipe, portions, materials, target, followPrevious } = item as Record<string, unknown>;
   return (
     typeof recipe === 'string' &&
     isCount(portions) &&
+    (followPrevious === undefined || (Array.isArray(followPrevious) &&
+      followPrevious.every((index) => Number.isInteger(index) && index > 0 && Array.isArray(materials) && index < materials.length))) &&
     (materials === undefined ||
-      (Array.isArray(materials) && materials.every((id) => id === null || typeof id === 'string'))) &&
+      (Array.isArray(materials) && materials.every((id) => id === null || typeof id === 'string' ||
+        (Array.isArray(id) && id.length > 0 && id.every((item) => typeof item === 'string' && item.length > 0))))) &&
     (target === undefined || target === 'cook' || target === 'unlock')
   );
 }
@@ -78,7 +85,7 @@ export function readPlanOption(value: string): PlanOptionItem[] | null {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** 保留数量的一项形状对不对：旧格式的个数，或 stars 是 1～3 星里至少一个、keep 的键是星级且个数是 0 到 999 的整数 */
+/** 只有按星级填写的保留数量接受 -1（全部保留）。 */
 function isReserveItem(item: unknown): item is ReserveOptionItem {
   if (isCount(item)) return true;
   if (!isObject(item)) return false;
@@ -86,13 +93,14 @@ function isReserveItem(item: unknown): item is ReserveOptionItem {
   if (stars !== undefined && !(Array.isArray(stars) && stars.length > 0 && stars.every((level) => level === 1 || level === 2 || level === 3))) {
     return false;
   }
-  return keep === undefined || (isObject(keep) && Object.entries(keep).every(([level, count]) => RESERVE_LEVELS.includes(level) && isCount(count)));
+  return keep === undefined || (isObject(keep) && Object.entries(keep).every(([level, count]) =>
+    RESERVE_LEVELS.includes(level) && (count === -1 || isCount(count))));
 }
 
 /** 这一项有没有要遵守的：旧格式大于 0，或设了星级范围、某个星级要留 */
 export function reserveItemActive(item: ReserveOptionItem): boolean {
   if (typeof item === 'number') return item > 0;
-  return item.stars !== undefined || Object.values(item.keep ?? {}).some((count) => count > 0);
+  return item.stars !== undefined || Object.values(item.keep ?? {}).some((count) => count !== 0);
 }
 
 /** 选项里的保留数量，原样读出；不是 JSON 对象或有一项形状不对（见 isReserveItem）时返回 null */

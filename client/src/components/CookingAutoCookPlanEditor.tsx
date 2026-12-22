@@ -9,10 +9,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Fish, Plus, Trash2, X } from 'lucide-react';
+import type { SlotMaterial } from '@/utils/cookingPlanOption';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { HelpTip } from './ui/HelpTip';
 import { SearchInput } from './ui/SearchInput';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { CookingMaterialPicker } from './CookingMaterialPicker';
 import { useProficiencyLabel } from './CookingRecipeStatus';
 import type { CuisineInventory } from '@/services/cuisineRecordService';
 import {
@@ -20,7 +23,11 @@ import {
   AUTO_COOK_MAX_DISHES,
   AUTO_COOK_MAX_PORTIONS,
   AUTO_COOK_MAX_RESERVE,
-  AUTO_COOK_STARS,
+  ALL_FISH,
+  FOLLOW_PREVIOUS,
+  KEEP_ALL,
+  isFish,
+  slotIds,
   NO_STAR_LEVEL,
   addPlanEntry,
   addReserve,
@@ -28,6 +35,7 @@ import {
   explorable,
   materialShortages,
   movePlanEntry,
+  previousMatchingSlot,
   needsUnlock,
   recipeRounds,
   removePlanEntry,
@@ -37,13 +45,11 @@ import {
   setPlanMaterial,
   setPlanPortions,
   setReserveKeep,
-  setReserveStars,
   slotCandidates,
   isLegacyReserve,
   totalStock,
   usableStock,
   type AutoCookPlanEntry,
-  type AutoCookStars,
   type ReserveLevel,
   type ReserveValue,
   type StockLimits,
@@ -240,14 +246,14 @@ export function AutoCookAddRecipe({
 
 /**
  * 每个槽位用什么食材：默认交给游戏自动放（自由烹饪专属的菜由智能体选范围内最便宜的），
- * 也可以指定一种（按可用数量从多到少排）
+ * 也可以指定食材，鱼类槽位可多选（按可用数量从多到少排）
  */
 function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
   recipe: CuisineRecipe;
   entry: AutoCookPlanEntry;
   inventory: CuisineInventory | null;
   limits: StockLimits;
-  onSet: (slot: number, material: string | null) => void;
+  onSet: (slot: number, material: SlotMaterial) => void;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
@@ -273,20 +279,38 @@ function SlotMaterials({ recipe, entry, inventory, limits, onSet, disabled }: {
               };
             }),
         ];
+        const multiple = candidates.length > 1 && candidates.every(isFish);
+        const previous = previousMatchingSlot(slots, slot);
+        const selected = entry.followPrevious?.includes(slot) ? FOLLOW_PREVIOUS : entry.materials[slot];
+        if (previous >= 0) {
+          const names = slotIds(entry.materials[previous]).map(itemName);
+          const material = names.join('、') || options[0].label;
+          const follow = { value: FOLLOW_PREVIOUS, label: t('cookingWorkbench.autoCookFollowPrevious', { material }) };
+          // 鱼类弹层在打开时单独置顶当前选择；普通下拉框默认把自动放排在最前。
+          options.splice(!multiple && !selected ? 1 : 0, 0, follow);
+        }
+        const ariaLabel = t('cookingWorkbench.autoCookMaterial', { slot: label });
         return (
           <span key={slot} className="inline-flex items-center gap-1" data-autocook-slot={slot}>
             <span className="text-text-muted">{label}</span>
-            <SelectDropdown
-              value={entry.materials[slot] ?? ''}
-              options={options}
-              onChange={(value) => onSet(slot, value || null)}
-              ariaLabel={t('cookingWorkbench.autoCookMaterial', { slot: label })}
-              disabled={disabled}
-              triggerClassName="mp-control-sm"
-              minMenuWidth={200}
-              maxMenuHeight={300}
-              align="start"
-            />
+            {multiple ? (
+              <CookingMaterialPicker mode="fish"
+                value={selected} options={options} ariaLabel={ariaLabel} disabled={disabled}
+                onChange={(value) => onSet(slot, value)}
+              />
+            ) : (
+              <SelectDropdown
+                value={typeof selected === 'string' ? selected : ''}
+                options={options}
+                onChange={(value) => onSet(slot, value || null)}
+                ariaLabel={ariaLabel}
+                disabled={disabled}
+                triggerClassName="mp-control-sm"
+                minMenuWidth={200}
+                maxMenuHeight={300}
+                align="start"
+              />
+            )}
           </span>
         );
       })}
@@ -332,7 +356,7 @@ export function AutoCookPlanList({
   const { t } = useTranslation();
   // The estimate only changes with the dishes, their chosen ingredients, the ranges and the record;
   // the option editor parses its value again on every render, so go by what they hold.
-  const dishesKey = entries.map((entry) => `${entry.recipe}:${entry.materials.join(',')}`).join('|');
+  const dishesKey = JSON.stringify(entries.map(({ recipe, materials }) => [recipe, materials]));
   const limitsKey = JSON.stringify([limits.maxQuality ?? null, limits.maxStars ?? null, limits.reserve ?? {}]);
   const servingsByRecipe = useMemo(() => {
     const servings = new Map<string, number | null>();
@@ -453,9 +477,40 @@ function useLevelLabel() {
   return (level: ReserveLevel) => (level === NO_STAR_LEVEL ? t('cookingWorkbench.autoCookReserveNoStars') : `${level}★`);
 }
 
+function ReserveCount({ count, label, disabled, over, onChange }: {
+  count: number; label: string; disabled: boolean; over: boolean; onChange: (count: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const infinity = count === KEEP_ALL && !editing;
+  return (
+    <span className="relative inline-flex">
+      <input
+        type="number" min={KEEP_ALL} max={AUTO_COOK_MAX_RESERVE}
+        value={editing ? '' : count} disabled={disabled}
+        onFocus={(event) => { if (count === KEEP_ALL) event.currentTarget.select(); }}
+        onChange={(event) => {
+          const raw = event.target.value;
+          setEditing(raw === '');
+          if (raw !== '') onChange(Math.min(AUTO_COOK_MAX_RESERVE, Math.max(KEEP_ALL, Math.trunc(Number(raw)))));
+        }}
+        onBlur={() => { if (editing) { setEditing(false); onChange(0); } }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && count === 0 && !editing) {
+            event.preventDefault();
+            onChange(KEEP_ALL);
+          }
+        }}
+        className={clsx('mp-input mp-control-xs w-16 text-right tabular-nums', over && 'border-error text-error')}
+        style={infinity ? { color: 'transparent' } : undefined}
+        aria-label={label} aria-invalid={over || undefined} aria-valuetext={infinity ? '∞' : undefined}
+      />
+      {infinity && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-base">∞</span>}
+    </span>
+  );
+}
+
 /**
- * 保留数量的一行：食材、星级范围（1★/2★/3★ 三个开关，都不选时按全局的「食材星级范围」）、每个星级留几个、
- * 还能用几个。某个星级留的比库存多，或者还能用 0 个时标红并说明；旧格式的一行标出来，一改就换成按星级填。
+ * 保留数量的一行：每级保留数量和可用库存。旧格式的一行标出来，一改就换成按星级填。
  */
 function ReserveRow({
   id,
@@ -469,19 +524,18 @@ function ReserveRow({
   id: string;
   value: ReserveValue;
   inventory: CuisineInventory | null;
-  limits: Pick<StockLimits, 'maxQuality' | 'maxStars'>;
-  onChange: (change: { level: ReserveLevel; count: number } | { stars: AutoCookStars[] }) => void;
+  limits: StockLimits;
+  onChange: (level: ReserveLevel, count: number) => void;
   onRemove: () => void;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
   const itemName = useItemName();
   const levelLabel = useLevelLabel();
-  const name = itemName(id);
+  const group = id === ALL_FISH;
+  const name = group ? t('cookingWorkbench.autoCookAllFish') : itemName(id);
   const levels = reserveLevels(id);
-  const starred = levels[0] !== NO_STAR_LEVEL;
   const legacy = isLegacyReserve(value) ? value : null;
-  const own = !isLegacyReserve(value) && value.stars?.length ? value.stars : undefined;
   const stock = reserveStock(inventory, id, value, limits);
   const levelStock = (level: ReserveLevel) => stock?.levels.find((entry) => entry.level === level);
   const overs = stock?.levels.filter((entry) => entry.over) ?? [];
@@ -493,10 +547,11 @@ function ReserveRow({
       data-autocook-reserve-item={id}
       data-autocook-reserve-flag={flagged ? (zero ? 'zero' : 'over') : undefined}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="inline-flex min-w-[96px] items-center gap-1.5 font-semibold text-text-primary">
-          <HandbookItemIcon name={cookingItems[id]?.name ?? id} size={20} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="inline-flex min-w-32 items-center gap-1.5 font-semibold text-text-primary">
+          {group ? <Fish className="h-5 w-5" /> : <HandbookItemIcon name={cookingItems[id]?.name ?? id} size={20} />}
           {name}
+          <HelpTip alwaysVisible content={t('cookingWorkbench.autoCookReserveCountHint')} />
         </span>
         {legacy !== null && (
           <span
@@ -507,33 +562,7 @@ function ReserveRow({
             {t('cookingWorkbench.autoCookReserveLegacy', { count: legacy })}
           </span>
         )}
-        {starred && (
-          <span
-            className="inline-flex items-center gap-1"
-            role="group"
-            aria-label={t('cookingWorkbench.autoCookReserveStars', { name })}
-            data-mp-tooltip={t('cookingWorkbench.autoCookReserveStarsHint')}
-          >
-            {AUTO_COOK_STARS.map((level) => {
-              const on = own?.includes(level) ?? false;
-              return (
-                <button
-                  key={level}
-                  type="button"
-                  disabled={disabled}
-                  aria-pressed={on}
-                  onClick={() => onChange({ stars: on ? (own ?? []).filter((star) => star !== level) : [...(own ?? []), level] })}
-                  className={clsx('mp-btn mp-btn-xs tabular-nums', on && 'mp-btn-selected')}
-                  data-autocook-reserve-star={level}
-                >
-                  {level}★
-                </button>
-              );
-            })}
-            {!own && <span className="text-caption text-text-muted">{t('cookingWorkbench.autoCookReserveStarsGlobal')}</span>}
-          </span>
-        )}
-        <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-2">
           {levels.map((level) => {
             const entry = levelStock(level);
             const keep = isLegacyReserve(value) ? 0 : (value.keep[String(level) as '0' | '1' | '2' | '3'] ?? 0);
@@ -541,7 +570,7 @@ function ReserveRow({
             return (
               <label
                 key={level}
-                className={clsx('inline-flex items-center gap-1', entry && !entry.allowed && 'opacity-50')}
+                className={clsx('inline-flex items-center gap-1.5', inventory && 'min-w-40', entry && !entry.allowed && 'opacity-50')}
                 data-autocook-reserve-level={level}
               >
                 <span className="whitespace-nowrap">
@@ -549,16 +578,10 @@ function ReserveRow({
                     ? t('cookingWorkbench.autoCookReserveLevelNone')
                     : t('cookingWorkbench.autoCookReserveLevel', { level: levelLabel(level) })}
                 </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={AUTO_COOK_MAX_RESERVE}
-                  value={keep}
-                  disabled={disabled}
-                  onChange={(event) => onChange({ level, count: Number(event.target.value) })}
-                  className={clsx('mp-input mp-control-xs w-14 text-right tabular-nums', over && 'border-error text-error')}
-                  aria-label={t('cookingWorkbench.autoCookReserveLevelCount', { name, level: levelLabel(level) })}
-                  aria-invalid={over || undefined}
+                <ReserveCount
+                  count={keep} disabled={disabled} over={over}
+                  onChange={(count) => onChange(level, count)}
+                  label={t('cookingWorkbench.autoCookReserveLevelCount', { name, level: levelLabel(level) })}
                 />
                 {entry && (
                   <span className={clsx('whitespace-nowrap text-caption tabular-nums', over ? 'font-semibold text-error' : 'text-text-muted')}>
@@ -575,7 +598,7 @@ function ReserveRow({
         >
           {stock
             ? t('cookingWorkbench.autoCookReserveUsable', { count: stock.usable })
-            : t('cookingWorkbench.autoCookStockUnknown')}
+            : !group && t('cookingWorkbench.autoCookStockUnknown')}
         </span>
         <button
           type="button"
@@ -604,7 +627,7 @@ function ReserveRow({
 }
 
 /**
- * 每种食材的保留数量：每个星级做完后至少留几个，以及指定了它的槽位只用哪些星级（不选时按全局的「食材星级范围」）。
+ * 每种食材的保留数量：各星级做完后至少留下的个数，-1 表示全部保留。
  * 可加的食材是清单里各道菜槽位能放的，指定了的排前面。没有可加的也没有已加的时，
  * 显示 emptyText（不给就什么都不显示）。`limits` 是全局的品质和星级范围，用来算「还能用 N 个」。
  */
@@ -631,21 +654,25 @@ export function AutoCookReserveList({
   const { t } = useTranslation();
   const itemName = useItemName();
   const candidates = useMemo(() => {
-    const chosen = new Set(entries.flatMap((entry) => entry.materials.filter((id): id is string => !!id)));
+    const chosen = new Set(entries.flatMap((entry) => entry.materials.flatMap(slotIds)));
     const accepted = new Set<string>();
     for (const entry of entries) {
       const recipe = recipeById.get(entry.recipe);
       if (recipe) for (const slot of slotCandidates(recipe)) for (const id of slot) accepted.add(id);
     }
-    return [...accepted]
+    const items = [...accepted]
       .filter((id) => cookingItems[id] && !(id in reserve))
       .sort((a, b) => Number(chosen.has(b)) - Number(chosen.has(a)) || totalStock(inventory, b) - totalStock(inventory, a));
+    if (!(ALL_FISH in reserve) && [...accepted].some(isFish)) items.unshift(ALL_FISH);
+    return items;
   }, [entries, reserve, inventory]);
   const reserved = Object.keys(reserve).filter((id) => cookingItems[id]);
+  if (ALL_FISH in reserve) reserved.unshift(ALL_FISH);
   if (!reserved.length && !candidates.length) {
     return emptyText ? <p className="text-xs text-text-secondary" data-autocook-reserve="empty">{emptyText}</p> : null;
   }
   const options = candidates.map((id) => {
+    if (id === ALL_FISH) return { value: id, label: t('cookingWorkbench.autoCookAllFish') };
     const name = itemName(id);
     return { value: id, label: inventory ? t('cookingWorkbench.autoCookReserveOption', { name, count: totalStock(inventory, id) }) : name };
   });
@@ -655,19 +682,12 @@ export function AutoCookReserveList({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           {label}
           {candidates.length > 0 && (
-            <SelectDropdown
-              value=""
+            <CookingMaterialPicker
+              mode="reserve"
               options={options}
-              onChange={(id) => {
-                if (id) onChange(addReserve(reserve, id));
-              }}
-              placeholder={t('cookingWorkbench.autoCookReserveAdd')}
+              onChange={(id) => onChange(addReserve(reserve, id))}
               ariaLabel={t('cookingWorkbench.autoCookReserveAdd')}
               disabled={disabled}
-              triggerClassName="mp-control-sm"
-              minMenuWidth={200}
-              maxMenuHeight={300}
-              align="start"
             />
           )}
         </div>
@@ -680,12 +700,10 @@ export function AutoCookReserveList({
               id={id}
               value={reserve[id]}
               inventory={inventory}
-              limits={limits}
+              limits={{ ...limits, reserve }}
               disabled={disabled}
               onRemove={() => onChange(removeReserve(reserve, id))}
-              onChange={(change) =>
-                onChange('stars' in change ? setReserveStars(reserve, id, change.stars) : setReserveKeep(reserve, id, change.level, change.count))
-              }
+              onChange={(level, count) => onChange(setReserveKeep(reserve, id, level, count))}
             />
           ))}
         </ul>

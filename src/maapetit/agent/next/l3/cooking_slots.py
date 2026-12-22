@@ -10,15 +10,16 @@ of the cooking screen is ``StoveView``, which has no start; ``StoveMacros`` deci
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from maapetit.agent.cooking_vision import CookStartButton, SlotSafetyReport
 from maapetit.agent.next.l2 import DetectionFailed, Observation
-from maapetit.agent.next.l2.cooking_picker import IngredientPicker, SlotIcon
+from maapetit.agent.next.l2.cooking_picker import IngredientPicker, ListCell, SlotIcon
 from maapetit.agent.next.l2.cooking_stove import MAX_BATCH
 from maapetit.agent.task_control import TaskStopped
 
+from .cooking import MacroFailed
 from .cooking_budget import NO_RESERVE, Reserve, Stack, Stock, carry_over, consumed, read_stock, slot_share
 
 MAX_PICKER_PAGES = 30
@@ -59,12 +60,29 @@ class SlotChoice:
     index: int
     name: str
     candidates: tuple[str, ...]
+    require_stars: bool = field(default=False, kw_only=True)
     tabs: tuple[tuple[str, int], ...] = ()
     reserve: Reserve = NO_RESERVE
+    alternatives: tuple[tuple[str, Reserve], ...] = ()
+
+    @property
+    def options(self) -> dict[str, Reserve]:
+        """Only explicit choices. The wider candidate set is for icon recognition."""
+        return {self.name: self.reserve, **dict(self.alternatives)}
 
     def tab(self, name: str) -> int:
         """The list tab holding ``name``; 0 (全部) when not known."""
         return next((tab for known, tab in self.tabs if known == name), 0)
+
+
+@dataclass(frozen=True)
+class Survey:
+    """One round's list reading. A position is only a hint, never a click target."""
+
+    tab: int
+    stacks: tuple[Stack, ...]
+    # A badge can cover the stars once another slot has taken from this stack.
+    verified: dict[tuple[int, int], tuple[int | None, tuple[int, int]]] = field(default_factory=dict, compare=False)
 
 
 @dataclass
@@ -76,6 +94,7 @@ class SlotPlan:
     stack: tuple[int, int] | None = None  # (stars, rank) of the one stack that filled it last
     left: int = 0  # units that stack may still give after the rounds cooked from it (less where a reserve holds back)
     shared: bool = False  # the ingredient is chosen for another slot too
+    survey: Survey | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +226,50 @@ class SlotMacros:
         thumb = self._picker.thumb(observation)
         return thumb[0] if thumb is not None else None
 
+    def _open_slot(self, observation: Observation, index: int) -> None:
+        def slot_center(seen: Observation) -> tuple[int, int] | None:
+            found = self._slot_centers(seen)
+            return found[index] if index < len(found) else None
+
+        self._picker.click_found(observation, slot_center, delay=0.4)
+        for _ in range(4):
+            if self._picker.is_open(self._stove.observe()):
+                return
+            self._stove.wait(0.25)
+        raise MacroFailed("点开食材槽后没有出现食材列表")
+
+    def _close_slot(self) -> None:
+        # 开始烹饪 is visible behind the picker too. Only retry after the list title
+        # has stayed visible, never on an uncertain screen or a delayed transition.
+        picker, stove = self._picker, self._stove
+        seen = stove.observe()
+        for attempt in range(2):
+            self._check_stop()
+            if picker.is_open(seen):
+                try:
+                    picker.back(seen, retry=bool(attempt))
+                except DetectionFailed as error:
+                    raise MacroFailed(f"关闭食材列表失败：{error}") from error
+            visible = returned = 0
+            for _ in range(4):
+                stove.wait(0.08 if returned else 0.3)
+                self._check_stop()
+                seen = stove.observe()
+                if picker.is_open(seen):
+                    visible += 1
+                    returned = 0
+                else:
+                    visible = 0
+                    returned = returned + 1 if stove.button(seen) is not None else 0
+                    if returned >= 2:
+                        return
+            if attempt or visible < 2:
+                break
+            stove.log("食材列表仍在，重新确认后尝试按 Esc 返回烹饪界面。")
+            seen = stove.observe()
+        # A new recipe cannot safely be selected from an unconfirmed screen.
+        raise MacroFailed("没能从食材列表回到烹饪界面，请确认游戏在前台且右上角返回键未被遮挡")
+
     def prepare(self, plan: SlotPlan, want: int, max_rank: int = 3,
                 need: tuple[int, int] | None = None, max_stars: int = 3, *,
                 uses: int = 1, budget: dict[str, int] | None = None) -> tuple[int, str | None]:
@@ -230,6 +293,8 @@ class SlotMacros:
         since a list that shows what is left drops once the first slot is filled, and one that
         does not would let each slot take the same units of a level."""
         try:
+            if budget is None:
+                plan.survey = None
             return self._prepare(plan, want, max_rank, need, max_stars, uses=uses, budget=budget)
         except DetectionFailed as error:  # the picture kept going out of date: nothing old was clicked
             return 0, str(error)
@@ -256,19 +321,8 @@ class SlotMacros:
         if placed > 0 and (not held.sure or held.name is None):
             return 0, f"认不出第 {choice.index + 1} 个槽位里现在的食材"
         hold = self._holding(observation, centers, plan, uses)
-        index = choice.index
-
-        def slot_center(seen: Observation) -> tuple[int, int] | None:
-            found = self._slot_centers(seen)
-            return found[index] if index < len(found) else None
-
-        picker.click_found(observation, slot_center, delay=0.4)  # aimed again on a new picture when stale
-        for _ in range(4):
-            if picker.is_open(stove.observe()):
-                break
-            stove.wait(0.25)
-        else:
-            return 0, "点开食材槽后没有出现食材列表"
+        stove.log(f"正在为第 {choice.index + 1} 格选择「{choice.name}」。")
+        self._open_slot(observation, choice.index)
         started, pages = picker.now(), picker.pages
         try:
             problem, units = self._swap(plan, center, others, held.name if placed > 0 else None, want, max_rank,
@@ -281,18 +335,52 @@ class SlotMacros:
             picker.diagnostic(f"指定食材：{problem}", stove.observe(),
                               {"slot": choice.index, "want": choice.name, "count": want, "held": held.name,
                                "stock": plan.stock})
-        try:
-            picker.back(stove.observe())
-        except DetectionFailed as error:
-            return 0, f"{problem}；{error}" if problem is not None else str(error)
-        for _ in range(4):
-            stove.wait(0.3)
-            back = stove.observe()
-            if not picker.is_open(back) and stove.button(back) is not None:
-                break
-        else:
-            return 0, problem or "没能从食材列表回到烹饪界面"
+        self._close_slot()
         return (0, problem) if problem is not None else (units, None)
+
+    def survey_ingredients(self, choices: Sequence[SlotChoice]) -> dict[str, Survey]:
+        """Read the selected ingredients once across compatible slots."""
+        readings: dict[str, Survey] = {}
+        wanted = {name for choice in choices for name in choice.options}
+        for choice in choices:
+            names = {name for name in wanted.intersection(choice.candidates) - readings.keys()
+                     if choice.tab(name) == choice.tab(choice.name)}
+            if not names:
+                continue
+            self._check_stop()
+            self._open_slot(self._stove.observe(), choice.index)
+            try:
+                tab = choice.tab(choice.name)
+                if not self._picker.show_tab(tab):
+                    tab = 0
+                    if not self._picker.show_tab(tab):
+                        raise DetectionFailed("食材列表没能切换分类")
+                found: dict[str, list[Stack]] = {name: [] for name in names}
+
+                def visit(observation: Observation) -> bool:
+                    top = self._top(observation)
+                    for cell in self._survey_cells(observation, choice, names):
+                        if cell.name is None or (choice.require_stars and not cell.stars):
+                            continue
+                        # Overlapping pages may show the same stack twice.
+                        key = cell.stars, cell.rank, cell.count
+                        seen = found[cell.name]
+                        if key not in seen:
+                            seen.append(key)
+                        if top is not None:
+                            self._stack_pages[(cell.name, tab, cell.stars, cell.rank)] = top
+                            self._first_pages.setdefault((cell.name, tab), top)
+                    self._remember_badges(observation, choice, tab)
+                    # A later page can still hold another stack of a selected ingredient.
+                    return False
+
+                self._walk_picker(visit)
+                for name, stacks in found.items():
+                    readings[name] = Survey(tab, tuple(stacks))
+            finally:
+                if not self._stove.stopped:
+                    self._close_slot()
+        return readings
 
     def seen(self, plan: SlotPlan, observation: Observation) -> SlotSeen:
         """What the plan's slot shows on ``observation`` (``SlotSeen``)."""
@@ -366,17 +454,35 @@ class SlotMacros:
                 return True
             return tab != 0 and show(0)
 
-        tab = choice.tab(choice.name)
+        tab = plan.survey.tab if plan.survey is not None else choice.tab(choice.name)
         if not show(tab):
             return "食材列表没能切换分类", 0
-        stacks = self._survey(choice, tab, held)
-        if not stacks and shown[0] != 0 and show(0):
-            stacks = self._survey(choice, 0, held)
-        tab = shown[0] if shown[0] is not None else 0
-        if not stacks:
+        if plan.survey is None:
+            tab = shown[0] or 0
+            scanned = self._survey(choice, tab, held)
+            if choice.require_stars and held == choice.name and any(not stars for stars, _, _ in scanned):
+                # The minus badge hides the stars. Removing the active slot's own
+                # units is part of the normal refill. Re-read that page, not the list.
+                problem = self._take_out(center, others, held, choice.candidates, tab)
+                if problem is not None:
+                    return problem, 0
+                held = None
+                fresh = picker.settled(self._stove.observe())
+                for cell in picker.cells(fresh, {choice.name}, choice.candidates, counts=True):
+                    key = cell.stars, cell.rank, cell.count
+                    if cell.name == choice.name and cell.stars and key not in scanned:
+                        scanned.append(key)
+                        top = self._top(fresh)
+                        if top is not None:
+                            self._stack_pages[(choice.name, tab, cell.stars, cell.rank)] = top
+            if not scanned and tab != 0 and show(0):
+                tab = 0
+                scanned = self._survey(choice, tab, held)
+            plan.survey = Survey(tab, tuple(stack for stack in scanned if stack[0] or not choice.require_stars))
+        if not plan.survey.stacks:
             return f"食材列表里没有找到「{choice.name}」", 0
         reserve = choice.reserve
-        stock = read_stock(stacks, max_rank=max_rank, max_stars=max_stars, reserve=reserve)
+        stock = read_stock(plan.survey.stacks, max_rank=max_rank, max_stars=max_stars, reserve=reserve)
         scope = "品质范围" if max_stars >= 3 and reserve.stars is None else "品质和星级范围"
         if stock.problem == "out_of_range":
             return f"「{choice.name}」只有超出{scope}的", 0
@@ -443,6 +549,49 @@ class SlotMacros:
             self._record(plan, used)
         return None, units
 
+    def _survey_cells(self, observation: Observation, choice: SlotChoice, names: set[str]) -> list[ListCell]:
+        """Inspect a badged stack only when it is already in the full active slot."""
+        picker = self._picker
+        cells = [cell for cell in picker.cells(observation, names, choice.candidates, counts=True)
+                 if cell.name in names]
+        if not choice.require_stars or all(cell.stars for cell in cells):
+            return cells
+        badges = picker.badges(observation)
+        centers = self._slot_centers(observation)
+        if not badges or choice.index >= len(centers):
+            return cells
+        center = centers[choice.index]
+        counts = picker.slot_counts(observation, center)
+        if counts is None or counts[0] != MAX_BATCH:
+            return cells
+        held = picker.slot_icon(observation, center, choice.candidates)
+        if not held.sure or not held.name:
+            return cells
+        matches = [i for i, cell in enumerate(cells) if not cell.stars and cell.name == held.name
+                   and any(abs(x - cell.center[0]) <= 10 and abs(y - cell.center[1]) <= 10
+                           for _, (x, y) in badges)]
+        if len(matches) != 1:
+            return cells
+        index = matches[0]
+        self._check_stop()
+        if picker.click(observation, cells[index].center, delay=0.35).stale:
+            return cells
+        fresh, placed = self._read_placed(center)
+        if placed != counts[0]:
+            raise DetectionFailed("查看食材详情后，槽位数量与查看前不符")
+        stars = picker.detail_stars(fresh, held.name, choice.candidates)
+        if stars is not None:
+            cells[index] = replace(cells[index], stars=stars)
+        return cells
+
+    def _remember_badges(self, observation: Observation, choice: SlotChoice, tab: int) -> None:
+        top = self._top(observation)
+        if top is not None:
+            for _, stack in self._picker.badges(observation):
+                icon = self._picker.slot_icon(observation, stack, choice.candidates)
+                if icon.sure and icon.name:
+                    self._badge_pages[(icon.name, tab)] = top
+
     def _holding(self, observation: Observation, centers: Sequence[tuple[int, int]], plan: SlotPlan,
                  uses: int) -> int:
         """Units of ``plan``'s ingredient the slots hold on the cooking screen: all a read of its
@@ -495,49 +644,44 @@ class SlotMacros:
 
     def _survey(self, choice: SlotChoice, tab: int, held: str | None = None) -> list[Stack]:
         """Every stack of the chosen ingredient as (stars, rank, count), top to bottom. Its stacks
-        sit together in the list, so the walk stops at the first page past them. Notes the page of
+        can be separated. Walk to the end on the first survey, then use the pages of
         each stack, and of a stack of ``held`` in a slot when one shows on the way, for the steps
         after (``_take_out``, ``_fill``). Starts two pages above where the stacks began last time,
         unless that page already shows one of them."""
         picker = self._picker
+        # An empty page alone never proves that later star levels are absent.
+        known = {(stars, rank) for name, category, stars, rank in self._stack_pages
+                 if name == choice.name and category == tab}
         stacks: list[Stack] = []
         pages: dict[tuple[int, int], int] = {}
-        badged: list[int] = []
 
         def visit(observation: Observation) -> bool:
             top = self._top(observation)
-            found = [cell for cell in picker.cells(observation, {choice.name}, choice.candidates, counts=True)
-                     if cell.name == choice.name]
+            found = self._survey_cells(observation, choice, {choice.name})
             for cell in found:
                 key = (cell.stars, cell.rank, cell.count)
                 if key not in stacks:
                     stacks.append(key)
                 if top is not None:
                     pages.setdefault((cell.stars, cell.rank), top)
-            if held is not None and top is not None and not badged:
-                for _, stack in picker.badges(observation):
-                    guess = picker.slot_icon(observation, stack, choice.candidates)
-                    if guess.name == held and guess.sure:
-                        badged.append(top)
-                        break
-            return bool(stacks) and not found
+            if held is not None or choice.require_stars:
+                self._remember_badges(observation, choice, tab)
+            return bool(known) and not found and known.issubset(pages)
 
         def clear(observation: Observation) -> bool:
             return picker.at_top(observation) or not any(
                 cell.name == choice.name for cell in picker.cells(observation, {choice.name}, choice.candidates))
 
         def restart() -> None:
+            known.clear()
             stacks.clear()
             pages.clear()
-            badged.clear()
 
         self._walk_picker(visit, self._first_pages.get((choice.name, tab)), before=2, first=clear, restart=restart)
         for (stars, rank), top in pages.items():
             self._stack_pages[(choice.name, tab, stars, rank)] = top
         if pages:
             self._first_pages[(choice.name, tab)] = min(pages.values())
-        if held is not None and badged:
-            self._badge_pages[(held, tab)] = badged[0]
         return stacks
 
     def _take_out(self, center: tuple[int, int], others: Sequence[tuple[int, int]], held: str,
