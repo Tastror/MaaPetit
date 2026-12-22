@@ -724,7 +724,6 @@ export function AutoCookReserveList({
           {label && <span className="font-semibold text-text-primary">{label}</span>}
           {candidates.length > 0 && (
             <CookingMaterialPicker
-              mode="reserve"
               options={options}
               onChange={(id) => onChange(addReserve(reserve, id))}
               ariaLabel={t('cookingWorkbench.autoCookReserveAdd')}

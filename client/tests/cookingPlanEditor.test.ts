@@ -445,6 +445,8 @@ describe('the task option editor', () => {
     const search = () => find('data-mp-select-menu').elements('input')[0];
     const option = () => find('data-autocook-reserve-option', fish);
     const name = option().textContent;
+    await type(search(), 'abc-no-match');
+    expect(find('data-mp-select-menu').textContent).toContain('cookingWorkbench.slotPickerEmpty');
     await type(search(), name);
     expect(find('data-mp-select-menu').elements('button').map((el) => el.textContent)).toEqual([name]);
     await click(option());

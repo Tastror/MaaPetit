@@ -1534,14 +1534,13 @@ def auto_cook_task(kitchen: KitchenParts, params: Mapping[str, Any],
             raise
         lines = result.lines or []
         finished = completed(result.endings)
-        # A refusal can be skipped to try another recipe. It cannot, by itself,
-        # complete a plan that made nothing.
-        if not result.rounds and not exploring and (
-            "ingredient_choice_failed" in result.endings
-            or ("ingredients_exhausted" in result.endings and any(entry.choices for entry in plan))
-        ):
-            finished = False
-            result.stop_reason = result.stop_reason or "ingredient_choice_failed"
+        if not result.rounds and not exploring:
+            # A refusal can be skipped to try another recipe. Reaching the reserve is a normal end.
+            if "ingredient_choice_failed" in result.endings:
+                finished = False
+                result.stop_reason = result.stop_reason or "ingredient_choice_failed"
+            elif "ingredients_exhausted" in result.endings:
+                result.stop_reason = result.stop_reason or "ingredients_exhausted"
         summary = (f"自动做菜{'结束' if finished else '未完成'}：共 {result.rounds} 轮"
                    + (f"，探索成功 {result.unlocked} 道" if unlocker else "") + "。")
         stove.log(summary + "\n" + "\n".join(lines))

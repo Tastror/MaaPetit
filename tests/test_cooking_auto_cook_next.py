@@ -1577,6 +1577,19 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.opened, 1)
         self.assertEqual(kitchen.stacks[self.SALMON1][3], 8)
 
+    def test_picker_failure_reports_the_active_slot_and_never_starts_cooking(self):
+        from maapetit.agent.next.l3.cooking import MacroFailed
+        kitchen = self.kitchen(20)
+        stove = KitchenMacros(kitchen)
+        stages = []
+        with patch.object(stove.slots, "prepare", side_effect=MacroFailed("无法返回")):
+            run = stove.cook(max_portions=2, wait_for_menu=False, choices=[ChooseIngredientTest.CHOICE],
+                             stage=stages.append)
+        self.assertEqual((run.stop_reason, run.rounds, kitchen.starts), ("ingredient_picker_failed", 0, 0))
+        self.assertIn("第 1 格", stages[-1])
+        self.assertIn("鲑鱼", stages[-1])
+        self.assertIn("无法返回", run.notes[-1])
+
     def test_a_target_above_the_stock_is_refused(self):
         kitchen = self.kitchen(9)
         macros = KitchenMacros(kitchen)
@@ -2201,7 +2214,7 @@ class PickerDetectorsTest(unittest.TestCase):
     def test_delayed_picker_return_does_not_send_an_extra_escape(self):
         screen = FakeKitchen({}, [])
         screen.back = Mock(return_value=SENT)
-        screen.is_open = Mock(side_effect=[True, True, True, False, False])
+        screen.is_open = Mock(side_effect=[True, True, True, True, False, False])
         screen.button = Mock(return_value=object())
         SlotMacros(screen, screen)._close_slot()
         screen.back.assert_called_once()
@@ -2716,6 +2729,17 @@ class TaskEndingTest(unittest.TestCase):
         with patch("maapetit.agent.telemetry.record_task_metrics"):
             done = auto_cook_task(parts(Catalog(), stove), {})
         return done, None, None, stove.logs
+
+    def test_zero_rounds_distinguish_normal_exhaustion_from_failed_selection(self):
+        params = {"plan": [{"recipe": "时鱼汤", "portions": 0, "materials": ["41002", None]}]}
+        for reason, expected in (("ingredients_exhausted", True), ("ingredient_choice_failed", False),
+                                 ("ingredient_picker_failed", False)):
+            with self.subTest(reason=reason), patch("maapetit.agent.telemetry.record_task_metrics") as metrics:
+                stove = FakeStove({}, {"": (0, reason)})
+                stove.ready = True
+                self.assertEqual(auto_cook_task(parts(FakeCatalog(), stove), params), expected)
+                self.assertEqual(metrics.call_args.kwargs["stop_reason"], reason)
+                self.assertEqual(metrics.call_args.kwargs["rounds"], 0)
 
     def test_a_plan_whose_next_dish_times_out_keeps_what_was_cooked_and_is_not_completed(self):
         names = list(Recipes.load().category)[:3]

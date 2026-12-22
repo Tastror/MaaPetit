@@ -262,7 +262,11 @@ class SlotMacros:
                 except DetectionFailed as error:
                     raise MacroFailed(f"关闭食材列表失败：{error}") from error
             visible = returned = 0
-            for _ in range(4):
+            # Allow a second confirming frame if the picker disappeared on the last poll.
+            polls = 4
+            for poll in range(polls + 1):
+                if poll == polls and not returned:
+                    break
                 stove.wait(0.08 if returned else 0.3)
                 self._check_stop()
                 seen = stove.observe()
