@@ -995,15 +995,11 @@ class StoveMacros:
             done = ready.batch or 0
             cooked += done
             for plan in plans:
-                plan.left -= done
+                plan.consume(done)
             if ready.batch is not None:
                 run.portions += done
             if track_use or selected:
-                previous = len(run.used)
-                found = self._note_use(run, ready, plans, use_names, untracked)
-                for use in run.used[previous:]:
-                    if use.name in selected:
-                        selected[use.name] = selected[use.name].after(use.stars, use.rank, use.units)
+                found = self._note_use(run, ready, plans, use_names, untracked, selected)
                 if use_names is None and found:
                     # A slot read as nothing keeps the full match: it may read next time.
                     use_names = [(name,) if name else () for name in found]
@@ -1012,7 +1008,8 @@ class StoveMacros:
         return run
 
     def _note_use(self, run: CookRun, ready: _Ready, plans: Sequence[SlotPlan],
-                  names: Sequence[Sequence[str]] | None, untracked: set[int]) -> list[str | None]:
+                  names: Sequence[Sequence[str]] | None, untracked: set[int],
+                  selected: dict[str, Survey]) -> list[str | None]:
         """Note what the round just cooked took: one unit a dish from each slot, of the ingredient
         the slot showed on the picture the round was started from. The dishes are the batch read
         before the click, or read off that picture now when the batch was not limited. A slot or
@@ -1042,6 +1039,9 @@ class StoveMacros:
             plan = chosen.get(seen.index)
             stars = plan.stack[0] if plan is not None and plan.stack is not None and plan.choice.name == name else None
             run.used.append(Used(name, seen.rank, stars, dishes))
+            if name in selected:
+                count = plan.drawn_from if plan is not None and stars is not None else None
+                selected[name] = selected[name].after(stars, seen.rank, dishes, count)
         return [seen.name for seen in shown]
 
     def _prepare_choices(self, run: CookRun, plans: Sequence[SlotPlan], tier: str, max_portions: int, cooked: int,
@@ -1076,9 +1076,15 @@ class StoveMacros:
         units = []
         budget: dict[BudgetKey, int] = {}  # usable units read this round
         kept: set[int] = set()
+        order = plans
         if all(p.choice.part == plans[0].choice.part for p in plans) and self.slots is not None:
             first = plans[0]
             if len(plans) > 1:
+                # Finish a short stack before refilling. Unplacing it while two stacks
+                # are badged could remove food from the other slot.
+                sources = {plan.source for plan in plans}
+                if None not in sources and len(sources) == len(plans) and all(p.left > 0 for p in plans):
+                    want = min(want, *(p.left for p in plans))
                 kept = self.slots.refilled_slots(plans, want, budget)
             stock = surveys.get(first.choice.name)
             if (not kept and stock is not None and (len(plans) > 1 or first.stack is None)
@@ -1101,7 +1107,9 @@ class StoveMacros:
                 if reading is not None:
                     surveys[first.choice.name] = replace(reading, stacks=tuple(
                         stack for stack in reading.stacks if stack[:2] == kept_plan.stack))
-        for plan in plans:
+            elif not kept and stock is not None:
+                order = self.slots.fill_order(plans, stock)
+        for plan in order:
             if plan.choice.index in kept:
                 units.append(want)
                 continue

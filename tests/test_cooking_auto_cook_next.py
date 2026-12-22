@@ -1746,6 +1746,34 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.turns.count("top"), 0)
         self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1] * 2)
 
+    def test_two_equal_stacks_survive_an_overlap_with_a_clipped_star(self):
+        kitchen = FakeKitchen({
+            (340, 475): ("鲑鱼", 3, 0, 10), (340, 164): ("鲑鱼", 2, 0, 10),
+            (136, 545): ("鲑鱼", 2, 0, 48), (136, 234): ("鲑鱼", 2, 0, 48),
+            (204, 545): ("鲑鱼", 1, 0, 43), (272, 545): ("鲑鱼", 1, 0, 43),
+        }, [self.BLUE] * 5)
+        kitchen.page_of = {(340, 164): 1, (136, 234): 1}
+        kitchen.PAGE_STEP, kitchen.THUMB = 78, 129
+        stocks = SlotMacros(kitchen, kitchen).survey_selected([ChooseIngredientTest.CHOICE], {"鲑鱼"})
+        self.assertCountEqual(stocks["鲑鱼"].stacks, [(3, 0, 10), (2, 0, 48), (1, 0, 43), (1, 0, 43)])
+
+    def test_two_slots_draw_from_separate_stacks_until_the_shared_reserve(self):
+        for second, portions in ((41, 37), (43, 38)):
+            with self.subTest(second=second):
+                kitchen, choices = self.masked_shared()
+                kitchen.slot[:] = [self.SALMON1] * 5
+                kitchen.stacks[self.SALMON1][3] = 43
+                kitchen.stacks[(272, 265)] = ["鲑鱼", 1, 0, second]
+                choices = [dataclasses.replace(c, reserve=Reserve(keep=(0, 10, -1, -1))) for c in choices]
+                macros = KitchenMacros(kitchen)
+                selected = macros.slots.survey_selected(choices, {"鲑鱼"})
+                run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices, max_stars=1,
+                                  rotate=True, selected=selected)
+                self.assertEqual(run.portions, portions)
+                left = [n for name, _, _, n in kitchen.stacks.values() if name == "鲑鱼"]
+                self.assertEqual(sum(left), 10)
+                self.assertCountEqual([n for _, _, n in selected["鲑鱼"].stacks], left)
+
     def test_alternating_refills_use_only_the_shared_level_and_charge_the_kept_slot_once(self):
         kitchen, choices = self.shared(52, keep=Reserve(keep=(0, 10, 10, 0)))
         other_level = (190, 322)
@@ -1912,6 +1940,14 @@ class CookWithChoicesTest(unittest.TestCase):
         run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices)
         self.assertEqual((run.stop_reason, macros.batches), ("ingredients_exhausted", [2]))
         self.assertEqual(kitchen.stacks[self.SALMON1][3], 0)
+
+    def test_last_stack_is_split_even_when_the_second_slot_holds_all_of_it(self):
+        kitchen, choices = self.shared(4)
+        kitchen.other[:] = [self.SALMON1] * 4
+        macros = KitchenMacros(kitchen)
+        selected = macros.slots.survey_selected(choices, {"鲑鱼"})
+        run = macros.cook(max_portions=0, wait_for_menu=False, choices=choices, selected=selected, rotate=True)
+        self.assertEqual((run.portions, kitchen.stacks[self.SALMON1][3]), (2, 0))
 
     def test_a_shared_ingredient_keeps_the_rounds_first_count_when_the_list_shows_what_is_left(self):
         # Some stacks show what no slot holds yet: after the first slot takes 4 of 8, the second
