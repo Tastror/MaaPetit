@@ -1057,7 +1057,7 @@ class StoveMacros:
                 for member in plans:
                     allocated[member.choice.index] = len(plans) - len(kept)
                 # Only this exact stack was accounted for, even with a legacy
-                # reserve that pools all stars. Keep its original badge hints.
+                # reserve that pools all stars.
                 surveys[first.choice.name] = replace(first.survey, stacks=tuple(
                     stack for stack in first.survey.stacks if stack[:2] == first.stack))
         for plan in plans:

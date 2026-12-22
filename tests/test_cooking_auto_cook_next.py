@@ -1146,6 +1146,9 @@ class FakeKitchen:
                 for center, (name, stars, rank, owned) in self.stacks.items()
                 if (self.tab == 0 or self.tab_of.get(name, 0) == self.tab) and self.on_page(center)]
 
+    def uncover_badge(self, observation):
+        self.cursor = None
+
     def badges(self, observation):
         found = []
         for center in self.stacks:
@@ -1784,6 +1787,102 @@ class CookWithChoicesTest(unittest.TestCase):
                     self.assertEqual((kitchen.starts, kitchen.slot, kitchen.other), (0, [self.SALMON1] * 5, []))
                     self.assertEqual(kitchen.clicks.count((424, 430)), 1)
                     self.assertIn("已撤回", run.notes[-1])
+
+    def masked_shared(self, *, remaining=False):
+        kitchen, choices = self.shared(40, remaining=remaining)
+        cells = kitchen.cells
+
+        def masked(*args, **kwargs):
+            return [dataclasses.replace(cell, stars=0)
+                    if cell.name == "鲑鱼" and cell.stars == 1 and cell.center in kitchen.slot + kitchen.other else cell
+                    for cell in cells(*args, **kwargs)]
+
+        kitchen.cells = masked
+        kitchen.detail_stars = Mock(return_value=1)
+        kitchen.check_ingredient = Mock(return_value=True)
+        return kitchen, [dataclasses.replace(c, require_stars=True) for c in choices]
+
+    def test_second_slot_relocates_the_badge_after_a_seek_with_margin(self):
+        kitchen, choices = self.masked_shared()
+        kitchen.page_of = {self.SALMON1: 4}
+        seek, thumb = kitchen.seek, kitchen.thumb
+        moved = self.SALMON1[0], self.SALMON1[1] + 32
+
+        def seek_with_margin(*args, **kwargs):
+            seen = seek(*args, **kwargs)
+            if kitchen.active is kitchen.other and kitchen.page == 4 and self.SALMON1 in kitchen.stacks:
+                # The second slot opens on page 0 to remove its old ingredient.
+                # Seeking back lands 4 thumb pixels higher, shifting the icon and its badge.
+                kitchen.thumb = lambda frame: tuple(edge - 4 for edge in thumb(frame))
+                kitchen.stacks[moved] = kitchen.stacks.pop(self.SALMON1)
+                kitchen.page_of[moved] = kitchen.page_of.pop(self.SALMON1)
+                kitchen.slot[:] = [moved] * len(kitchen.slot)
+            return seen
+
+        kitchen.seek = seek_with_margin
+        run = KitchenMacros(kitchen).cook(max_portions=5, wait_for_menu=False, choices=choices)
+        self.assertEqual(run.portions, 5)
+        self.assertIn(moved, kitchen.clicks)
+        kitchen.check_ingredient.assert_called_once()
+
+    def test_another_slots_badge_does_not_hide_the_lowest_level_in_a_short_batch(self):
+        for want, own in ((1, self.BLUE), (1, self.SALMON1), (3, self.SALMON1), (4, self.SALMON1)):
+            with self.subTest(want=want, own=own):
+                kitchen, choices = self.masked_shared()
+                kitchen.slot[:] = [own] * want
+                kitchen.other[:] = [self.SALMON1] * want
+                kitchen.stacks[ChooseIngredientTest.SALMON3] = ["鲑鱼", 3, 0, 30]
+                self.assertEqual(SlotMacros(kitchen, kitchen).prepare(SlotPlan(choices[0]), want), (want, None))
+                self.assertEqual(kitchen.slot, [self.SALMON1] * want)
+                self.assertEqual(kitchen.other, [self.SALMON1] * want)
+                self.assertNotIn(ChooseIngredientTest.SALMON3, kitchen.clicks)
+                kitchen.detail_stars.assert_called_once()
+                kitchen.check_ingredient.assert_called_once()
+
+    def test_unconfirmed_badge_retracts_the_probe_and_does_not_spend_a_higher_level(self):
+        from maapetit.agent.next.l2 import DetectionFailed
+        for result in (None, DetectionFailed("详情显示另一种食材")):
+            with self.subTest(result=result):
+                kitchen, choices = self.masked_shared()
+                kitchen.other[:] = [self.SALMON1]
+                kitchen.stacks[ChooseIngredientTest.SALMON3] = ["鲑鱼", 3, 0, 30]
+                kitchen.detail_stars.side_effect = [result]
+                plan = SlotPlan(choices[0])
+                units, problem = SlotMacros(kitchen, kitchen).prepare(plan, 1)
+                self.assertEqual((units, kitchen.slot, kitchen.other), (0, [], [self.SALMON1]))
+                self.assertIsNotNone(problem)
+                self.assertIsNone(plan.survey)
+                self.assertNotIn(ChooseIngredientTest.SALMON3, kitchen.clicks)
+                self.assertEqual(kitchen.clicks.count((424, 430)), 1)
+
+    def test_retaking_a_survey_replaces_the_old_count_of_a_readable_stack(self):
+        kitchen, choices = self.masked_shared(remaining=True)
+        high = ChooseIngredientTest.SALMON3
+        kitchen.stacks[high] = ["鲑鱼", 3, 0, 12]
+        kitchen.slot[:] = [high] * 3 + [self.SALMON1]
+        plan = SlotPlan(choices[0])
+        self.assertEqual(SlotMacros(kitchen, kitchen).prepare(plan, 1), (1, None))
+        self.assertCountEqual(plan.survey.stacks, [(1, 0, 40), (3, 0, 12)])
+        self.assertEqual(plan.stock, 52)
+
+    def test_ambiguous_badges_do_not_take_food_out_of_the_other_slot(self):
+        kitchen, choices = self.masked_shared()
+        high = ChooseIngredientTest.SALMON3
+        kitchen.stacks[high] = ["鲑鱼", 3, 0, 12]
+        kitchen.slot[:] = [high] * 3
+        kitchen.other[:] = [self.SALMON1]
+        units, problem = SlotMacros(kitchen, kitchen).prepare(SlotPlan(choices[0]), 1)
+        self.assertIn("无法确认该退回", problem)
+        self.assertEqual((units, kitchen.slot, kitchen.other), (0, [high] * 3, [self.SALMON1]))
+
+    def test_full_survey_evicts_missing_levels_only_from_the_scanned_tab(self):
+        kitchen, choices = self.shared(40)
+        kitchen.page_of = {self.SALMON1: 2, self.PERCH: 4}
+        kitchen.tab = 3
+        slots = SlotMacros(kitchen, kitchen)
+        slots._stack_pages.update({("鲑鱼", 3, 2, 0): 181, ("鲑鱼", 0, 2, 0): 182, ("黄脚立", 3, 1, 0): 183})
+        self.assertEqual(slots._survey(choices[0], 3), [(1, 0, 40)])
+        self.assertEqual(slots._stack_pages, {("鲑鱼", 3, 1, 0): 220, ("鲑鱼", 0, 2, 0): 182, ("黄脚立", 3, 1, 0): 183})
 
     def test_a_shared_ingredient_is_split_between_its_slots(self):
         # 4 salmon make 2 portions; the first slot must not take all 4 and leave the second empty.

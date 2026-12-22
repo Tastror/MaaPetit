@@ -69,6 +69,8 @@ SLOT_COUNT_BOX = (-8, 14, 52, 22)  # "placed/portions" under a slot icon, from i
 EMPTY_SLOT_RADIUS = 25  # an empty slot is a dark disc with the category's outline and no count
 EMPTY_SLOT_DARK = 0.5
 BADGE_TO_CELL = (-13, 24)  # a stack's centre from its minus badge
+DETAIL_NAME_AREA = (422, 193, 655, 231)  # panel corners of the name on the selected card
+DETAIL_STARS_AREA = (403, 91, 466, 139)  # stars at the top left of the card
 POPUP_AREA = (520, 90, 760, 700)  # where the "− n +" bar opens, right of the list
 POPUP_SPAN = 221  # from its "−" to its "+"
 STEP_DELAY = 0.18
@@ -423,10 +425,15 @@ class IngredientPicker:
                           observation.panel_point(px + BADGE_TO_CELL[0], py + BADGE_TO_CELL[1])))
         return found
 
+    def uncover_badge(self, observation: Observation) -> None:
+        """Move the cursor from the last minus button to the list header, without clicking."""
+        if self._ops.can_move:
+            self._ops.move(*observation.panel_point(*TITLE_ROI[:2]), basis=observation)
+
     def detail_stars(self, observation: Observation, name: str, candidates: Sequence[str]) -> int | None:
         """Read the star marks beside the ingredient picture, only on the named detail card."""
-        x, y = observation.panel_point(422, 193)
-        right, bottom = observation.panel_point(655, 231)
+        x, y = observation.panel_point(*DETAIL_NAME_AREA[:2])
+        right, bottom = observation.panel_point(*DETAIL_NAME_AREA[2:])
         sx, sy = observation.scales
         hits = self._ops.read(observation.frame, (x, y, right - x, bottom - y), zoom=2.0,
                               width_scale=sy / sx, min_score=0.90)
@@ -436,12 +443,13 @@ class IngredientPicker:
             return None
         if actual != name:
             raise DetectionFailed(f"详情显示「{actual}」，与所选「{name}」不符")
-        x, y = observation.panel_point(403, 91)
-        right, bottom = observation.panel_point(466, 139)
+        x, y = observation.panel_point(*DETAIL_STARS_AREA[:2])
+        right, bottom = observation.panel_point(*DETAIL_STARS_AREA[2:])
         corner = observation.frame[y:bottom, x:right]
         if corner.size == 0:
             return None
-        patch = cv2.resize(corner, (63, 48))
+        x0, y0, x1, y1 = DETAIL_STARS_AREA
+        patch = cv2.resize(corner, (x1 - x0, y1 - y0))
         bright = star_mask(patch, detail=True)
         stats = cv2.connectedComponentsWithStats(bright)[2]
         marks = sum(3 <= w <= 12 and 3 <= h <= 12 and abs(w - h) <= 4 and 12 <= area <= 95
