@@ -30,7 +30,7 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.next.l1 import NOT_SENT, REPEAT_INTERVAL, BasicOps, Command, Observation
 from maapetit.agent.next.l1.ops import text_key
 
-from .cooking_ingredients import INVENTORY_TABS, SWATCHES, minus_centers, stack_stars
+from .cooking_ingredients import INVENTORY_TABS, SWATCHES, minus_centers, stack_stars, star_mask
 from .cooking_inventory import (
     FREE_LIST,
     MIN_THUMB_DRAG,
@@ -422,6 +422,37 @@ class IngredientPicker:
             found.append((observation.panel_point(px, py),
                           observation.panel_point(px + BADGE_TO_CELL[0], py + BADGE_TO_CELL[1])))
         return found
+
+    def detail_stars(self, observation: Observation, name: str, candidates: Sequence[str]) -> int | None:
+        """Read the star marks beside the ingredient picture, only on the named detail card."""
+        x, y = observation.panel_point(422, 193)
+        right, bottom = observation.panel_point(655, 231)
+        sx, sy = observation.scales
+        hits = self._ops.read(observation.frame, (x, y, right - x, bottom - y), zoom=2.0,
+                              width_scale=sy / sx, min_score=0.90)
+        labels = {text_key(hit.text) for hit in hits}
+        actual = next((candidate for candidate in candidates if text_key(candidate) in labels), None)
+        if actual is None:
+            return None
+        if actual != name:
+            raise DetectionFailed(f"详情显示「{actual}」，与所选「{name}」不符")
+        x, y = observation.panel_point(403, 91)
+        right, bottom = observation.panel_point(466, 139)
+        corner = observation.frame[y:bottom, x:right]
+        if corner.size == 0:
+            return None
+        patch = cv2.resize(corner, (63, 48))
+        bright = star_mask(patch, detail=True)
+        stats = cv2.connectedComponentsWithStats(bright)[2]
+        marks = sum(3 <= w <= 12 and 3 <= h <= 12 and abs(w - h) <= 4 and 12 <= area <= 95
+                    for _, _, w, h, area in stats[1:])
+        return int(marks) if 1 <= marks <= 3 else None
+
+    def check_ingredient(self, observation: Observation, name: str, stars: int, candidates: Sequence[str]) -> bool:
+        marks = self.detail_stars(observation, name, candidates)
+        if marks is not None and marks != stars:
+            raise DetectionFailed(f"放料后「{name}」详情显示 {marks}★，与列表的 {stars}★ 不符")
+        return marks == stars
 
     def popup(self, observation: Observation) -> PopupBar | None:
         """The ``− n +`` bar of the stack just clicked: its "+" is a white cross on a dark disc."""

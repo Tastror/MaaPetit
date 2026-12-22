@@ -35,7 +35,7 @@ These changes are deliberate:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -47,7 +47,7 @@ from maapetit.agent.task_control import TaskStopped
 
 from .checkpoint import Requirement, Verdict, checkpoint
 from .cooking_budget import portions_from_stock, portions_left, round_cap, slots_out
-from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown
+from .cooking_slots import BudgetKey, Part, SlotChoice, SlotMacros, SlotPlan, SlotSeen, SlotShown, Survey
 
 SLOT_MAX_RETRIES = 2
 SLOT_ROW_TOLERANCE = 12  # adjacent ingredient rows are ~93 px apart at 720p
@@ -1029,6 +1029,7 @@ class StoveMacros:
         makes 1 then, so each slot needs 1). Returns what ``_prepare`` returns."""
         stove = self._stove
         max_rank = QUALITY_RANK[tier]
+        surveys: dict[str, Survey] = {}
         left = portions_left(target=max_portions, done=run.portions, stock_limit=stock_limit, cooked=cooked)
         if rotate and left is not None and stock_limit is not None:
             left = min(left, stock_limit - cooked)
@@ -1040,16 +1041,38 @@ class StoveMacros:
             else:
                 stove.log(f"指定的食材已用完（共完成 {run.rounds} 轮）。")
             return None
+        # Slots whose full target was checked already only have to budget for
+        # this round. Count just the slots still drawing from the shared stock.
+        allocated: dict[int, int] = {}
         want = round_cap(left)
         if want > 1 and self._without_bar():
             want = 1  # the checks before the click still confirm it on two pictures
         units = []
         budget: dict[BudgetKey, int] = {}  # usable units read this round
+        kept: set[int] = set()
+        if len(plans) > 1 and all(p.choice.part == plans[0].choice.part for p in plans) and self.slots is not None:
+            kept = self.slots.refilled_slots(plans, want, budget)
+            first = plans[0]
+            if kept and first.survey is not None:
+                for member in plans:
+                    allocated[member.choice.index] = len(plans) - len(kept)
+                # Only this exact stack was accounted for, even with a legacy
+                # reserve that pools all stars. Keep its original badge hints.
+                surveys[first.choice.name] = replace(first.survey, stacks=tuple(
+                    stack for stack in first.survey.stacks if stack[:2] == first.stack))
         for plan in plans:
+            if plan.choice.index in kept:
+                units.append(want)
+                continue
             uses = _uses(plans, plan)
-            need = (left * uses, left) if max_portions > 0 and left is not None and not rotate else None
+            required = left
+            if plan.choice.index in allocated:
+                uses = allocated[plan.choice.index]
+                required = want
+            need = (required * uses, required) if max_portions > 0 and required is not None and not rotate else None
             if plan.shared:
                 plan.stack = None
+            plan.survey = surveys.get(plan.choice.name)
             slots = self.slots
             if slots is None:
                 placed, problem = 0, "缺少食材图标，无法指定食材"
@@ -1066,6 +1089,8 @@ class StoveMacros:
                 run.notes.append(problem)
                 stove.log(f"指定食材没有完成：{problem}。这道菜不再继续做（已完成 {run.rounds} 轮）。")
                 return None
+            if plan.survey is not None:
+                surveys[plan.choice.name] = plan.survey
             units.append(placed)
         if (max_portions <= 0 or rotate) and stock_limit is None:
             for plan in plans:

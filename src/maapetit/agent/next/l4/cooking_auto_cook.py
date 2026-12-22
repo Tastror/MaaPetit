@@ -237,7 +237,8 @@ class Recipes:
         tabs = tuple((candidate, self.tab(candidate)) for candidate in accepts)
         reserve = keep.get(name, NO_RESERVE)
         cap = dict(caps).get(name)
-        return SlotChoice(index, name, accepts, tabs, reserve if cap is None else reserve.capped(cap), others, caps)
+        return SlotChoice(index, name, accepts, tabs, reserve if cap is None else reserve.capped(cap), others, caps,
+                          require_stars=name in self.starred)
 
     def _picked(self, items: Sequence[Any], accepts: Sequence[str], groups: Groups,
                 say: Callable[[str], None]) -> dict[str, int | None]:

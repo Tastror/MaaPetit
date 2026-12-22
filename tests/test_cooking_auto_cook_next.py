@@ -1212,6 +1212,9 @@ class FakeKitchen:
     def click(self, observation, point, *, delay=0.18):
         self.clicks.append(point)
         self.cursor = point
+        if point == (424, 430) and self.popup_at in self.active:
+            self.active.remove(self.popup_at)
+            return SENT
         if point in (self.SLOT, self.OTHER):
             self.open = True
             self.opened += 1
@@ -1386,6 +1389,15 @@ class ChooseIngredientTest(unittest.TestCase):
         self.assertEqual(kitchen.slot, [self.SALMON3] * 3)
         self.assertTrue(any("没再找到盘点时看到的「鲑鱼」1★ 那一格" in text for text in kitchen.logs), kitchen.logs)
         self.assertEqual(kitchen.records[-1][0], "指定食材：没再找到「鲑鱼」1★")
+
+    def test_one_ingredient_can_span_an_unrelated_page(self):
+        kitchen = self.paged(salmon_page=2, pages=6)
+        kitchen.page_of[self.PERCH] = 3
+        kitchen.page_of[self.SALMON1] = 4
+        macros = SlotMacros(kitchen, kitchen)
+        for count in (3, 5):
+            self.assertEqual(macros.prepare(SlotPlan(self.CHOICE), count, 1), (count, None))
+            self.assertEqual(kitchen.slot, [self.SALMON1] * count)
 
     def test_a_later_survey_of_the_same_ingredient_starts_near_its_stacks(self):
         kitchen = self.paged()
@@ -1697,6 +1709,82 @@ class CookWithChoicesTest(unittest.TestCase):
         # The bar read 2 on the last picture before the one click, and 2 were counted once.
         self.assertEqual((kitchen.starts, run.portions, run.rounds), (1, 2, 1))
 
+    def test_one_survey_and_no_unrelated_stack_click_for_two_fish_slots(self):
+        kitchen, choices = self.shared(12, keep=2)
+        kitchen.page_of = {self.BLUE: 0, self.SALMON1: 5, self.PERCH: 5}
+        macros = KitchenMacros(kitchen)
+        with patch.object(macros.slots, "_survey", wraps=macros.slots._survey) as survey:
+            run = macros.cook(max_portions=5, wait_for_menu=False, choices=choices)
+        self.assertEqual((run.stop_reason, survey.call_count), ("portions_reached", 1))
+        self.assertEqual(kitchen.turns.count("down"), 5)
+        self.assertEqual(kitchen.turns.count("top"), 0)
+        self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1] * 2)
+
+    def test_alternating_refills_use_only_the_shared_level_and_charge_the_kept_slot_once(self):
+        kitchen, choices = self.shared(52, keep=Reserve(keep=(0, 10, 10, 0)))
+        other_level = (190, 322)
+        kitchen.stacks[other_level] = ["鲑鱼", 2, 0, 80]
+        cook = kitchen.cook
+
+        def substitute(batch):
+            cook(batch)
+            if kitchen.starts == 2:
+                kitchen.slot[:] = [self.BLUE] * 5
+            if kitchen.starts == 3:
+                kitchen.other[:] = [self.PERCH] * 5
+
+        kitchen.cook = substitute
+        macros = KitchenMacros(kitchen)
+        with patch.object(macros.slots, "_survey", wraps=macros.slots._survey) as survey:
+            run = macros.cook(max_portions=21, wait_for_menu=False, choices=choices)
+        self.assertEqual((run.portions, run.rounds), (21, 5), kitchen.logs)
+        self.assertEqual(survey.call_count, 1)
+        self.assertNotIn(other_level, kitchen.clicks)
+        self.assertEqual(kitchen.stacks[self.SALMON1][3], 10)
+        self.assertEqual(kitchen.opened, 4)
+
+    def test_masked_star_is_reread_in_place_without_trying_another_fish(self):
+        kitchen, choices = self.shared(20)
+        kitchen.slot[:] = [self.SALMON1] * 5
+        choice = dataclasses.replace(choices[0], require_stars=True)
+        cells = kitchen.cells
+
+        def masked(*args, **kwargs):
+            return [dataclasses.replace(cell, stars=0) if cell.name == "鲑鱼" and kitchen.slot else cell
+                    for cell in cells(*args, **kwargs)]
+
+        kitchen.cells = masked
+        kitchen.detail_stars = Mock(return_value=1)
+        kitchen.check_ingredient = Mock()
+        self.assertEqual(SlotMacros(kitchen, kitchen).prepare(SlotPlan(choice), 5), (5, None))
+        self.assertEqual([point for point in kitchen.clicks if point in kitchen.stacks], [self.SALMON1] * 2)
+        kitchen.detail_stars.assert_called_once()
+        self.assertEqual(kitchen.pages, 0)
+        kitchen.check_ingredient.assert_not_called()
+
+    def test_second_slot_checks_a_badged_stack_and_only_retracts_the_added_fish(self):
+        from maapetit.agent.next.l2 import DetectionFailed
+        for second in (True, False, DetectionFailed("详情显示 2★")):
+            with self.subTest(second=second):
+                kitchen, choices = self.shared(40)
+                choices = [dataclasses.replace(c, require_stars=True) for c in choices]
+                cells = kitchen.cells
+
+                def masked(*args, **kwargs):
+                    return [dataclasses.replace(cell, stars=0) if cell.name == "鲑鱼" and self.SALMON1 in kitchen.slot
+                            else cell for cell in cells(*args, **kwargs)]
+
+                kitchen.cells = masked
+                kitchen.check_ingredient = Mock(side_effect=[second])
+                run = KitchenMacros(kitchen).cook(max_portions=5, wait_for_menu=False, choices=choices)
+                kitchen.check_ingredient.assert_called_once()
+                if second is True:
+                    self.assertEqual(run.portions, 5)
+                else:
+                    self.assertEqual((kitchen.starts, kitchen.slot, kitchen.other), (0, [self.SALMON1] * 5, []))
+                    self.assertEqual(kitchen.clicks.count((424, 430)), 1)
+                    self.assertIn("已撤回", run.notes[-1])
+
     def test_a_shared_ingredient_is_split_between_its_slots(self):
         # 4 salmon make 2 portions; the first slot must not take all 4 and leave the second empty.
         kitchen, choices = self.shared(4)
@@ -1893,7 +1981,8 @@ class PlanChoicesTest(unittest.TestCase):
                                  {"recipe": "天然沙拉", "portions": 2, "materials": ["999999"]}], recipes, 0)
         accepts = tuple(dict.fromkeys(slots[0]))
         self.assertEqual(entries[0].choices,
-                         (SlotChoice(0, slots[0][0], accepts, tuple((name, recipes.tab(name)) for name in accepts)),))
+                         (SlotChoice(0, slots[0][0], accepts, tuple((name, recipes.tab(name)) for name in accepts),
+                                     require_stars=True),))
         self.assertEqual(entries[0].choices[0].tab(slots[0][0]), 3)  # 水生生物
         self.assertEqual(entries[1].choices, ())
         self.assertEqual((entries[0].unknown, entries[1].unknown), ((), (0,)))
@@ -2214,6 +2303,18 @@ class PickerDetectorsTest(unittest.TestCase):
                 patch.object(picker, "slot_icon", return_value=SlotIcon("青鱼", 0.5, 0.3)):
             cells = picker.cells(Observation(vivid), {"青鱼"}, ("青鱼", "草鱼"))
         self.assertEqual([cell.name for cell in cells], [None])  # an unsure match names nothing
+
+    def test_ingredient_card_uses_cream_highlights_at_different_exposures(self):
+        picker = self.picker("苹果")
+        for color in ((200, 249, 249), (165, 207, 204), (252, 255, 255)):
+            with self.subTest(color=color):
+                frame = np.zeros((720, 1280, 3), np.uint8)
+                view = Observation(frame)
+                self.assertIsNone(picker.detail_stars(view, "苹果", ("苹果",)))
+                for index in range(3):
+                    x, y = view.panel_point(415 + 12 * index, 112)
+                    frame[y-3:y+4, x-3:x+4] = color
+                    self.assertEqual(picker.detail_stars(view, "苹果", ("苹果",)), index + 1)
 
     def test_the_slot_list_is_known_by_either_title(self):
         observation = Observation(np.zeros((720, 1280, 3), np.uint8))

@@ -147,6 +147,20 @@ def minus_centers(patch, *, tray=False):
             yield x, y
 
 
+def star_mask(patch, *, detail=False):
+    """The list and the detail card share the cream star colour. On the card
+    also accept tone-mapped highlights. Shape and area are checked there."""
+    cream = color_mask(patch, (183, 238, 238), (244, 255, 255))
+    if not detail:
+        return cream
+    # A lower exposure moves all three channels together. Keep the blue deficit
+    # of a cream highlight and reject blue sky and saturated yellow decorations.
+    blue, green, red = cv2.split(patch.astype(np.int16))
+    pale = ((green >= 180) & (red >= 180) & (np.abs(green - red) <= 22)
+            & (blue >= np.minimum(green, red) - 75) & (blue <= np.minimum(green, red) + 3))
+    return cv2.bitwise_or(cream, pale.astype(np.uint8) * 255)
+
+
 def stack_stars(frame, center):
     """Read the cream stars at the upper left of a normalized inventory cell."""
     if not isinstance(frame, np.ndarray):
@@ -157,7 +171,7 @@ def stack_stars(frame, center):
         patch = frame[y+dy-2:y+dy+3, x+dx-2:x+dx+3]
         if patch.shape[:2] != (5, 5):
             return 0
-        bright = cv2.countNonZero(color_mask(patch, (183, 238, 238), (244, 255, 255)))
+        bright = cv2.countNonZero(star_mask(patch))
         if bright < 13:
             break
         stars += 1
