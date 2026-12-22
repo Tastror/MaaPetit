@@ -9,7 +9,7 @@
  *   任务选项里旧版留下的 target 'unlock'、0 份的条目，智能体去掉不做，编辑器和摘要也不算；
  * - 保留数量：`{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，按星级填：
  *   stars 是指定了这种食材的槽位只用的星级（1～3，不给时按全局的「默认可用星级」），keep 是每个星级至少留几个
- *   （0～999，缺的星级按 0）；没有星级的食材只用 `"0"` 这一级，不设 stars。都是 0 又没有 stars 的一项不起作用
+ *   （0～999，-1 表示全部保留，缺的星级按 0）；没有星级的食材只用 `"0"` 这一级，不设 stars。都是 0 又没有 stars 的一项不起作用
  *   （留在列表里方便再改，智能体忽略）。旧格式 `{"材料 id": 0～999}`（所有星级合计）也能读，智能体照旧遵守。
  * 空文本按空清单处理。
  *
@@ -27,6 +27,7 @@ export interface PlanOptionItem {
   recipe: string;
   portions: number;
   materials?: (string | string[] | null)[];
+  followPrevious?: number[];
   target?: 'cook' | 'unlock';
 }
 
@@ -49,13 +50,15 @@ const isCount = (value: unknown): value is number =>
 
 function isPlanItem(item: unknown): item is PlanOptionItem {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-  const { recipe, portions, materials, target } = item as Record<string, unknown>;
+  const { recipe, portions, materials, followPrevious, target } = item as Record<string, unknown>;
   return (
     typeof recipe === 'string' &&
     isCount(portions) &&
     (materials === undefined ||
       (Array.isArray(materials) &&
         materials.every((slot) => slot === null || [slot].flat().every((id) => typeof id === 'string')))) &&
+    (followPrevious === undefined || (Array.isArray(followPrevious)
+      && followPrevious.every((slot) => Number.isInteger(slot) && slot > 0 && Array.isArray(materials) && slot < materials.length))) &&
     (target === undefined || target === 'cook' || target === 'unlock')
   );
 }
@@ -79,7 +82,7 @@ export function readPlanOption(value: string): PlanOptionItem[] | null {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** 保留数量的一项形状对不对：旧格式的个数，或 stars 是 1～3 星里至少一个、keep 的键是星级且个数是 0 到 999 的整数 */
+/** 保留数量的一项形状对不对：旧格式的个数，或 stars 是 1～3 星里至少一个、keep 的键是星级且个数是 -1 到 999 的整数 */
 function isReserveItem(item: unknown): item is ReserveOptionItem {
   if (isCount(item)) return true;
   if (!isObject(item)) return false;
@@ -87,13 +90,13 @@ function isReserveItem(item: unknown): item is ReserveOptionItem {
   if (stars !== undefined && !(Array.isArray(stars) && stars.length > 0 && stars.every((level) => level === 1 || level === 2 || level === 3))) {
     return false;
   }
-  return keep === undefined || (isObject(keep) && Object.entries(keep).every(([level, count]) => RESERVE_LEVELS.includes(level) && isCount(count)));
+  return keep === undefined || (isObject(keep) && Object.entries(keep).every(([level, count]) => RESERVE_LEVELS.includes(level) && (count === -1 || isCount(count))));
 }
 
 /** 这一项有没有要遵守的：旧格式大于 0，或设了星级范围、某个星级要留 */
 export function reserveItemActive(item: ReserveOptionItem): boolean {
   if (typeof item === 'number') return item > 0;
-  return item.stars !== undefined || Object.values(item.keep ?? {}).some((count) => count > 0);
+  return item.stars !== undefined || Object.values(item.keep ?? {}).some(Boolean);
 }
 
 /** 选项里的保留数量，原样读出；不是 JSON 对象或有一项形状不对（见 isReserveItem）时返回 null */

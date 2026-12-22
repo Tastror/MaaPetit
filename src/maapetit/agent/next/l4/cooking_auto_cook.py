@@ -72,6 +72,7 @@ from typing import Any, NamedTuple, Protocol
 
 from maapetit.agent.cuisine_catalog import CuisineCatalog, load_catalog
 from maapetit.agent.ingredient_groups import IngredientGroup, IngredientGroupError
+from maapetit.agent.next.l3.cooking_budget import KEEP_ALL, higher_keep
 from maapetit.agent.next.l3.cooking_slots import Survey
 from maapetit.agent.next.l3 import (
     INVENTORY_TABS,
@@ -214,6 +215,9 @@ class Recipes:
                    {material.name: material.cooking_tags for material in materials},
                    frozenset(material.name for material in materials if len(material.sell_prices) == len(STAR_LEVELS)),
                    quality)
+
+    def is_fish(self, name: str) -> bool:
+        return not {"any_fish", "freshwater_fish", "sea_fish"}.isdisjoint(self.tags.get(name, ()))
 
     def tab(self, name: str) -> int:
         """The slot list's tab (``INVENTORY_TABS`` index) an ingredient sits under; 0 (全部)
@@ -576,7 +580,7 @@ def _is_level(value: Any, levels: Sequence[int]) -> bool:
 def _reserve(where: str, value: Any, starred: bool, errors: list[str]) -> Reserve | None:
     """One ingredient's reserve: per star level (``{"stars": [1], "keep": {"1": 4}}``), or the old
     format (a count of every level together). None, with what is wrong in ``errors``, for a value
-    that is there but wrong: a count that is not a whole number of 0 or more, a star level the
+    that is there but wrong: an invalid count (-1 keeps a whole level), a star level the
     ingredient does not have (1 to 3 with stars, ``"0"`` without), or an empty star range."""
     if not isinstance(value, Mapping):
         count = _keep_count(value)
@@ -611,11 +615,11 @@ def _reserve(where: str, value: Any, starred: bool, errors: list[str]) -> Reserv
         if not _is_level(level, levels):
             errors.append(f"{where}的星级「{key}」不对，" + ("只能是 1、2、3" if starred else "没有星级的食材只用「0」"))
             return None
-        count = _keep_count(raw)
+        count = KEEP_ALL if raw in (KEEP_ALL, "-1") else _keep_count(raw)
         if count is None:
-            errors.append(f"{where}{_level(level)}的数量「{raw}」不是 0 或正整数")
+            errors.append(f"{where}{_level(level)}的数量「{raw}」不是 -1、0 或正整数")
             return None
-        keep[level] = count
+        keep[level] = higher_keep(keep[level], count)
     return Reserve((keep[0], keep[1], keep[2], keep[3]), stars)
 
 
@@ -636,14 +640,25 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
         raw = None
     if isinstance(raw, Mapping):
         unknown = 0
+        group = None
         for key, value in raw.items():
+            if key == "all_fish":
+                if not isinstance(value, Mapping) or "stars" in value:
+                    errors.append("所有鱼类只能按星级设置保留数量")
+                else:
+                    group = _reserve("单独保留里「所有鱼类」", value, True, errors)
+                continue
             name = recipes.materials.get(str(key)) or recipes.ingredient(str(key))
             if name is None:
                 unknown += 1
                 continue
             reserve = _reserve(f"单独保留里「{name}」", value, name in recipes.starred, errors)
             if reserve is not None and not reserve.empty:
-                keep[name] = reserve
+                keep[name] = keep.get(name, NO_RESERVE).with_minimum(reserve)
+        if group is not None and not group.empty:
+            for name in recipes.tags:
+                if recipes.is_fish(name):
+                    keep[name] = keep.get(name, NO_RESERVE).with_minimum(group)
         if unknown:
             notes.append(f"单独保留里有 {unknown} 种食材认不出，已忽略")
     elif isinstance(raw, str):
@@ -658,7 +673,7 @@ def parse_reserve(raw: Any, recipes: Recipes, *,
             elif name is None or match is None:
                 notes.append(f"单独保留里的「{part}」认不出是哪种食材，已忽略")
             elif count := _keep_count(match["count"]):
-                keep[name] = Reserve(total=count)
+                keep[name] = keep.get(name, NO_RESERVE).with_minimum(Reserve(total=count))
     return keep, notes
 
 
@@ -1073,9 +1088,13 @@ def log_reserve(log: Callable[[str], None], keep: Mapping[str, Reserve], plan: S
     again per level."""
     if not keep:
         return
+    grouped: dict[Reserve, list[str]] = {}
+    for name, reserve in keep.items():
+        grouped.setdefault(reserve, []).append(name)
     log("单独保留（指定了这种食材的槽位，以及游戏自动放了它的槽位）：" + "；".join(
-        f"{name}：{reserve.describe()}" for name, reserve in keep.items()) + "。")
-    old = [name for name, reserve in keep.items() if not reserve.by_star]
+        "、".join(names[:5]) + (f"等 {len(names)} 种" if len(names) > 5 else "") + f"：{reserve.describe()}"
+        for reserve, names in grouped.items()) + "。")
+    old = [name for name, reserve in keep.items() if reserve.total]
     if old:
         log("、".join(f"「{name}」" for name in old[:10]) + "的保留数量是旧格式（所有星级合计），照旧遵守；"
             "在编辑器里改一下就换成按星级填。")
@@ -1292,7 +1311,7 @@ class Account:
                 levels = [(stars, counts[stars - 1]) for stars in range(1, MAX_STARS + 1)
                           if reserve.allows(stars, max_stars)]
             else:
-                levels = [(0, sum(counts))]
+                levels = [(0, sum(counts))] if reserve.allows(0, max_stars) else []
             usable = {stars: max(0, count - reserve.kept(stars)) for stars, count in levels}
             if reserve.total:
                 usable = {0: max(0, min(sum(usable.values()), sum(counts) - reserve.total))}

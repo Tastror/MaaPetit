@@ -2911,9 +2911,9 @@ class BadValueTest(unittest.TestCase):
                              ({fish: {"stars": ["1"]}}, "「鲑鱼」的星级范围"),
                              ({fish: {"stars": [True]}}, "「鲑鱼」的星级范围"),
                              ({fish: {"stars": 1}}, "「鲑鱼」的星级范围「1」不对"),
-                             ({fish: {"keep": {"1": -1}}}, "「鲑鱼」1★ 的数量「-1」不是 0 或正整数"),
-                             ({fish: {"keep": {"2": 1.5}}}, "「鲑鱼」2★ 的数量「1.5」不是 0 或正整数"),
-                             ({fish: {"keep": {"3": "x"}}}, "「鲑鱼」3★ 的数量「x」不是 0 或正整数"),
+                             ({fish: {"keep": {"1": -2}}}, "「鲑鱼」1★ 的数量「-2」不是 -1、0 或正整数"),
+                             ({fish: {"keep": {"2": 1.5}}}, "「鲑鱼」2★ 的数量「1.5」不是 -1、0 或正整数"),
+                             ({fish: {"keep": {"3": "x"}}}, "「鲑鱼」3★ 的数量「x」不是 -1、0 或正整数"),
                              ({fish: {"keep": {"4": 1}}}, "「鲑鱼」的星级「4」不对，只能是 1、2、3"),
                              ({fish: {"keep": {"0": 1}}}, "「鲑鱼」的星级「0」不对，只能是 1、2、3"),
                              ({fish: {"keep": [1, 2]}}, "「鲑鱼」的「keep」不是按星级填的个数"),
@@ -3056,6 +3056,31 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(self.stock(max_rank=3).usable, 22)
         self.assertEqual(self.stock(((0, 3, 10),)).problem, "out_of_range")
         self.assertEqual(self.stock(((1, 0, None), (3, 0, 4))).problem, "unreadable")
+
+    def test_all_fish_merges_per_level_without_overriding_individual_star_limits(self):
+        recipes = Recipes({}, materials={"10": "草鱼", "11": "鲑鱼", "12": "虾"},
+                          tags={"草鱼": ["freshwater_fish"], "鲑鱼": ["sea_fish"], "虾": ["shrimp"]},
+                          starred=frozenset({"草鱼", "鲑鱼", "虾"}))
+        raw = {"all_fish": {"keep": {"1": 10, "2": 2, "3": -1}},
+               "10": {"stars": [1, 2, 3], "keep": {"1": 1, "2": 4, "3": 99}},
+               "草鱼": {"keep": {"1": 5}}}
+        for data in (raw, dict(reversed(list(raw.items())))):
+            keep, notes = parse_reserve(data, recipes)
+            self.assertFalse(notes)
+            self.assertEqual(set(keep), {"草鱼", "鲑鱼"})
+            self.assertEqual(keep["草鱼"].keep, (0, 10, 4, -1))
+            stacks = ((1, 0, 15), (2, 0, 7), (3, 0, 100))
+            self.assertEqual(self.stock(stacks, reserve=keep["草鱼"], max_stars=1).usable, 8)
+            self.assertEqual(self.stock(stacks, reserve=keep["鲑鱼"], max_stars=1).usable, 5)
+
+    def test_keep_all_and_legacy_total_share_the_same_stock(self):
+        reserve = Reserve(total=12).with_minimum(Reserve(keep=(0, 3, 4, -1)))
+        stock = self.stock(((1, 0, 9), (2, 0, 6), (3, 0, 1)), reserve=reserve)
+        self.assertEqual(stock.room(), {1: 4, 2: 0})
+        unread = self.stock(((1, 0, 9), (3, 0, None)), reserve=reserve)
+        self.assertEqual((unread.problem, unread.usable), ("reserve_unreadable", 0))
+        self.assertFalse(Reserve(keep=(-1, 0, 0, 0)).allows(0))
+        self.assertEqual(Reserve(keep=(0, -1, -1, -1)).levels(), ())
 
     def test_a_reserve_counts_every_stack_and_caps_what_may_be_used(self):
         for keep, usable, reserved in ((19, 3, True), (15, 7, True), (5, 12, False), (22, 0, True), (30, 0, True)):

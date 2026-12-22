@@ -289,8 +289,8 @@ describe('the plan list as a controlled component', () => {
     // No record: no estimate, and the row says so.
     expect(find('data-autocook-reserve-usable').getAttribute('data-autocook-reserve-usable')).toBe('unknown');
     expect(find('data-autocook-reserve-item', fish).textContent).toContain('cookingWorkbench.autoCookStockUnknown');
-    // Says how to enter ∞ without hovering anything.
-    expect(find('data-autocook-reserve-note').textContent).toBe('cookingWorkbench.autoCookReserveNote');
+    expect(dom.document.body.elements().some((el) => el.getAttribute('data-autocook-reserve-note') !== null)).toBe(false);
+    expect(find('data-mp-tooltip', 'cookingWorkbench.autoCookReserveCountHint')).toBeDefined();
     const input = (level: string) => find('data-autocook-reserve-level', level).elements('input')[0];
     await type(input('2'), '7');
     // Saving the 3★ ones leaves 1★ and 2★ usable.
@@ -301,8 +301,8 @@ describe('the plan list as a controlled component', () => {
     await click(find('data-autocook-reserve-option', otherFish));
     expect(onChange.mock.calls.map(([next]) => next)).toEqual([
       { [fish]: { keep: { 1: 3, 2: 7 } } },
-      { [fish]: { stars: [1, 2], keep: { 1: 3 } } },
-      { [fish]: { stars: [1, 2], keep: { 1: 3 } } },
+      { [fish]: { keep: { 1: 3, 3: -1 } } },
+      { [fish]: { keep: { 1: 3, 3: -1 } } },
       {},
       { [fish]: { keep: { 1: 3 } }, [otherFish]: { keep: {} } },
     ]);
@@ -316,7 +316,7 @@ describe('the plan list as a controlled component', () => {
     expect(onChange).toHaveBeenLastCalledWith({ [fish]: { stars: [1, 2, 3], keep: { 2: 5 } } });
   });
 
-  it('starts from the default star levels and always leaves one level usable', async () => {
+  it('starts from the default star levels and allows keeping every level', async () => {
     const onChange = vi.fn();
     const show = (value: unknown, maxStars: 1 | 2 | 3) => render(React.createElement(AutoCookReserveList, {
       entries: entries.slice(0, 1), reserve: { [fish]: value as never }, inventory: null, limits: { maxStars }, onChange,
@@ -329,15 +329,31 @@ describe('the plan list as a controlled component', () => {
     // One level of this ingredient can be allowed past the default.
     await type(input('3'), '2');
     expect(onChange).toHaveBeenLastCalledWith({ [fish]: { stars: [1, 2, 3], keep: { 3: 2 } } });
-    // A row saved with only 3★ lit now says what it does; its last level cannot be closed.
+    // The last remaining level can be reserved too.
     await show({ stars: [3], keep: { 3: 5 } }, 3);
     expect(row().elements('input').map((entry) => entry.value)).toEqual(['∞', '∞', '5']);
     expect(input('1').getAttribute('data-mp-tooltip')).toContain('cookingWorkbench.autoCookReserveAllKept(');
     onChange.mockClear();
     await type(input('3'), 'inf');
-    expect(onChange).not.toHaveBeenCalled();
-    expect(input('3').getAttribute('aria-invalid')).toBe('true');
-    expect(find('data-autocook-reserve-refused').textContent).toContain('cookingWorkbench.autoCookReserveNoneLeft(');
+    expect(onChange).toHaveBeenLastCalledWith({ [fish]: { stars: [3], keep: { 3: -1 } } });
+  });
+
+  it('places the shared rule first, shows no stock warning for the group and steps between zero and infinity', async () => {
+    const onChange = vi.fn();
+    const show = (count: number) => render(React.createElement(AutoCookReserveList, {
+      entries: entries.slice(0, 1), inventory: record({ [fish]: [5, 0, 0] }).inventory, reserve: { [fish]: { keep: {} }, all_fish: { keep: { 1: count } } }, onChange,
+    }));
+    await show(0);
+    const row = () => find('data-autocook-reserve-item', 'all_fish');
+    expect(find('data-autocook-reserve-item')).toBe(row());
+    expect(row().getAttribute('data-autocook-reserve-flag')).toBeNull();
+    const step = (index: number) => find('data-autocook-reserve-level', '1').elements('button')[index];
+    await click(step(1));
+    expect(onChange.mock.lastCall?.[0].all_fish.keep[1]).toBe(-1);
+    await show(-1);
+    expect(row().elements('input')[0].value).toBe('∞');
+    await click(step(0));
+    expect(onChange.mock.lastCall?.[0].all_fish.keep[1]).toBe(0);
   });
 
   it('keeps a half-typed value in the box until it can be read', async () => {
@@ -367,7 +383,7 @@ describe('the plan list as a controlled component', () => {
     expect(find('data-autocook-reserve-item', fish).elements('input').map((input) => input.value)).toEqual(['0', '0', '0']);
     await type(find('data-autocook-reserve-level', '1').elements('input')[0], '2');
     await type(find('data-autocook-reserve-level', '2').elements('input')[0], 'inf');
-    expect(onChange.mock.calls.map(([next]) => next)).toEqual([{ [fish]: { keep: { 1: 2 } } }, { [fish]: { stars: [1, 3], keep: {} } }]);
+    expect(onChange.mock.calls.map(([next]) => next)).toEqual([{ [fish]: { keep: { 1: 2 } } }, { [fish]: { keep: { 2: -1 } } }]);
   });
 
   it('shows what is left to use and flags a reserve beyond the stock', async () => {

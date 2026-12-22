@@ -55,6 +55,39 @@ function Harness({ initial, onChange, list = options }: { initial: string[]; onC
 }
 
 describe('the ingredients of one slot', () => {
+  it('keeps automatic first and follow second for automatic, manual and linked selections', async () => {
+    const onSelect = vi.fn();
+    const onChange = vi.fn();
+    const show = (active: boolean, value: string[] = []) => React.act(async () => root.render(React.createElement(CookingSlotIngredients, {
+      value, options, autoLabel: '游戏自动放', ariaLabel: '鱼类', onChange,
+      follow: { active, label: '与前一个选项一致（游戏自动放）', onSelect },
+    })));
+    const follow = () => elements().find((item) => item.getAttribute('data-slot-ingredient-follow') !== null)!;
+    const open = async () => {
+      await click(trigger());
+      const rows = elements().filter((el) =>
+        el.getAttribute('data-slot-ingredient') !== null || el.getAttribute('data-slot-ingredient-follow') !== null);
+      expect(rows[0]).toBe(option(''));
+      expect(rows[1]).toBe(follow());
+      expect(dom.document.body.textContent).not.toContain('可以勾几种');
+    };
+    await show(false);
+    await open();
+    await click(trigger());
+    await show(false, ['a']);
+    await open();
+    await click(follow());
+    expect(onSelect).toHaveBeenCalledOnce();
+    await show(true);
+    expect(trigger().textContent).toContain('与前一个选项一致');
+    await open();
+    expect(follow().getAttribute('aria-pressed')).toBe('true');
+    expect(option('')!.getAttribute('aria-pressed')).toBe('false');
+    await click(option('')!);
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+
   it('stays open while several are checked, and says how many and how much in all', async () => {
     const onChange = vi.fn();
     await React.act(async () => root.render(React.createElement(Harness, { initial: [], onChange })));

@@ -39,6 +39,8 @@ export interface CookingSlotIngredientsProps {
   total?: { count: number; stock?: number };
   /** 一种都不选时的说法 */
   autoLabel: string;
+  /** 只有前面存在候选范围相同的槽位时才允许跟随。 */
+  follow?: { active: boolean; label: string; onSelect: () => void };
   ariaLabel: string;
   onChange: (ids: string[]) => void;
   disabled?: boolean;
@@ -78,6 +80,7 @@ export function CookingSlotIngredients({
   groups = [],
   total,
   autoLabel,
+  follow,
   ariaLabel,
   onChange,
   disabled = false,
@@ -129,7 +132,7 @@ export function CookingSlotIngredients({
     stock === undefined
       ? t('cookingWorkbench.autoCookMaterialMany', { count })
       : t('cookingWorkbench.autoCookMaterialManyStock', { count, stock });
-  const text =
+  const summary =
     picked.length + pickedGroups.length === 0
       ? autoLabel
       : pickedGroups.length === 0 && picked.length === 1
@@ -137,6 +140,8 @@ export function CookingSlotIngredients({
         : pickedGroups.length === 1 && picked.length === 0
           ? [pickedGroups[0].name, t('cookingWorkbench.groupKinds', { count }), stock].filter((part) => part !== undefined).join(' · ')
           : many;
+  const text = follow?.active ? follow.label : summary;
+  const automatic = !follow?.active && value.length === 0;
   const shown = options.filter((option) => matchesHandbookQuery(query, option.name, option.alias));
   const shownGroups = groups.filter((group) => matchesHandbookQuery(query, group.name));
   const choose = (ids: string[]) => {
@@ -175,15 +180,24 @@ export function CookingSlotIngredients({
       )}
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {!single && !query.trim() && (
-          <button
-            type="button"
-            className={clsx(row, value.length === 0 && 'mp-btn-selected')}
-            aria-pressed={value.length === 0}
-            data-slot-ingredient=""
-            onClick={() => choose([])}
-          >
-            {autoLabel}
-          </button>
+          <>
+            <button type="button" className={clsx(row, automatic && 'mp-btn-selected')}
+              aria-pressed={automatic} data-slot-ingredient="" onClick={() => choose([])}>
+              {autoLabel}
+            </button>
+            {follow && (
+              <button type="button" className={clsx(row, follow.active && 'mp-btn-selected')}
+                aria-pressed={follow.active} data-slot-ingredient-follow data-mp-tooltip={follow.label}
+                onClick={() => {
+                  follow.onSelect();
+                  close();
+                  triggerRef.current?.focus();
+                }}
+              >
+                <span className="truncate">{follow.label}</span>
+              </button>
+            )}
+          </>
         )}
         {!query.trim() && lost.length > 0 && (
           <button type="button" role="checkbox" aria-checked data-slot-ingredient-lost className={row}
@@ -240,11 +254,6 @@ export function CookingSlotIngredients({
           <p className="px-2.5 py-3 text-center text-xs text-text-muted">{t('cookingWorkbench.slotPickerEmpty')}</p>
         )}
       </div>
-      {!single && (
-        <p className="shrink-0 border-t border-border/70 px-2.5 py-1.5 text-caption text-text-muted">
-          {t('cookingWorkbench.autoCookMaterialManyHint')}
-        </p>
-      )}
     </div>
   );
 
@@ -259,6 +268,7 @@ export function CookingSlotIngredients({
         aria-label={`${ariaLabel}: ${text}`}
         disabled={disabled}
         data-slot-ingredients={value.join(',')}
+        data-mp-tooltip={follow?.active ? follow.label : undefined}
         onClick={() => setOpen((shownNow) => !shownNow)}
         className={clsx(
           'mp-select-trigger mp-control-sm flex max-w-56 min-w-0 items-center justify-between gap-2 text-left transition-colors',

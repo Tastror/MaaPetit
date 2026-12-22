@@ -9,8 +9,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Fish, Plus, Trash2, X } from 'lucide-react';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { HelpTip } from './ui/HelpTip';
 import { SearchInput } from './ui/SearchInput';
 import { CookingMaterialPicker } from './CookingMaterialPicker';
 import { CookingSlotIngredients } from './CookingSlotIngredients';
@@ -20,6 +21,12 @@ import {
   AUTO_COOK_CATEGORIES,
   AUTO_COOK_MAX_DISHES,
   AUTO_COOK_MAX_PORTIONS,
+  AUTO_COOK_MAX_RESERVE,
+  ALL_FISH,
+  FOLLOW_PREVIOUS,
+  KEEP_ALL,
+  isFish,
+  previousMatchingSlot,
   NO_STAR_LEVEL,
   addPlanEntry,
   addReserve,
@@ -269,6 +276,7 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
     return count > 0 || picks.every(measured) ? count : undefined;
   };
   const allGroups = listGroups(custom);
+  const autoLabel = t(recipe.category === 'free' ? 'cookingWorkbench.autoCookMaterialCheapest' : 'cookingWorkbench.autoCookMaterialAuto');
   const picks = slots.map((candidates, slot) => resolveSlot(entry.materials[slot], candidates, limits.groups) ?? []);
   const shortages = inventory
     ? materialShortages(entry, (pick) => pickLevels(inventory, pick, limits), picks.filter((slot) => slot.every(measured)))
@@ -276,6 +284,9 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
   return (
     <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-[54px] text-caption text-text-secondary">
       {slots.map((candidates, slot) => {
+        const previous = previousMatchingSlot(slots, slot);
+        const previousNames = chosenMaterials(entry.materials[previous]).map((id) =>
+          allGroups.find((group) => group.ref === id)?.name ?? itemName(id));
         const ingredient = recipe.ingredients[slot];
         const label = ingredient ? getSlotLabel(ingredient) : `${slot + 1}`;
         const options = candidates
@@ -294,7 +305,12 @@ function SlotIngredientRow({ recipe, entry, inventory, limits, onSet, disabled }
               options={options}
               groups={groups}
               total={picks[slot].length ? { count: picks[slot].length, stock: totalOf(picks[slot]) } : undefined}
-              autoLabel={t(recipe.category === 'free' ? 'cookingWorkbench.autoCookMaterialCheapest' : 'cookingWorkbench.autoCookMaterialAuto')}
+              autoLabel={autoLabel}
+              follow={previous < 0 ? undefined : {
+                active: entry.followPrevious?.includes(slot) ?? false,
+                label: t('cookingWorkbench.autoCookFollowPrevious', { material: previousNames.join('、') || autoLabel }),
+                onSelect: () => onSet(slot, FOLLOW_PREVIOUS),
+              }}
               onChange={(ids) => onSet(slot, slotMaterials(ids))}
               ariaLabel={t('cookingWorkbench.autoCookMaterial', { slot: label })}
               disabled={disabled}
@@ -484,58 +500,70 @@ function useLevelLabel() {
 /**
  * 一个星级留几个的输入框：填个数，或填 inf、-1 表示全部保留，显示成 ∞。
  * 没输完的（例如只有一个负号）先留在框里，离开时恢复原值；输入法还在选字时不处理。
- * `allRefused` 给了就不接受 ∞，把它显示在后面。
  */
-function ReserveCountInput({
-  value,
-  allRefused,
-  over,
-  disabled,
-  onChange,
-  label,
-  tooltip,
-}: {
-  value: number | 'all';
-  allRefused?: string;
+function ReserveCountInput({ value, over, disabled, onChange, label, tooltip }: {
+  value: number;
   over: boolean;
   disabled: boolean;
-  onChange: (count: number | 'all') => void;
+  onChange: (count: number) => void;
   label: string;
   tooltip?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const refused = draft !== null && allRefused !== undefined && parseReserveCount(draft) === 'all';
+  const display = value === KEEP_ALL ? '∞' : String(value);
   const read = (text: string, composing: boolean) => {
     const count = parseReserveCount(text);
-    if (composing || count === null || (count === 'all' && allRefused !== undefined)) {
+    if (composing || count === null) {
       setDraft(text);
       return;
     }
     setDraft(null);
     onChange(count);
   };
+  const step = (delta: number) => {
+    setDraft(null);
+    onChange(Math.max(KEEP_ALL, Math.min(AUTO_COOK_MAX_RESERVE, value + delta)));
+  };
   return (
-    <>
+    <span className="relative inline-flex w-[76px]">
       <input
         type="text"
+        role="spinbutton"
         autoComplete="off"
         spellCheck={false}
-        value={draft ?? (value === 'all' ? '∞' : String(value))}
+        value={draft ?? display}
         disabled={disabled}
         onChange={(event) => read(event.target.value, (event.nativeEvent as InputEvent).isComposing)}
         onCompositionEnd={(event) => read(event.currentTarget.value, false)}
         onBlur={() => setDraft(null)}
-        className={clsx('mp-input mp-control-xs w-14 text-right tabular-nums', (over || refused) && 'border-error text-error')}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+          event.preventDefault();
+          step(event.key === 'ArrowUp' ? 1 : -1);
+        }}
+        className={clsx('mp-input mp-control-xs w-full !pr-6 text-right tabular-nums', over && 'border-error text-error')}
         aria-label={label}
-        aria-invalid={over || refused || undefined}
+        aria-valuemin={KEEP_ALL}
+        aria-valuemax={AUTO_COOK_MAX_RESERVE}
+        aria-valuenow={value}
+        aria-valuetext={display}
+        aria-invalid={over || undefined}
         data-mp-tooltip={tooltip}
       />
-      {refused && (
-        <span className="text-caption text-error" role="status" data-autocook-reserve-refused>
-          {allRefused}
-        </span>
-      )}
-    </>
+      <span className="absolute inset-y-px right-px flex w-5 flex-col overflow-hidden rounded-r-sm">
+        {[1, -1].map((delta) => (
+          <button key={delta} type="button" tabIndex={-1}
+            aria-label={label + (delta > 0 ? ' +1' : ' −1')}
+            disabled={disabled || (delta > 0 ? value >= AUTO_COOK_MAX_RESERVE : value === KEEP_ALL)}
+            className="flex min-h-0 flex-1 items-center justify-center text-text-muted hover:bg-bg-hover disabled:opacity-30"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => step(delta)}
+          >
+            {delta > 0 ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+        ))}
+      </span>
+    </span>
   );
 }
 
@@ -556,15 +584,16 @@ function ReserveRow({
   id: string;
   value: ReserveValue;
   inventory: CuisineInventory | null;
-  limits: Pick<StockLimits, 'maxQuality' | 'maxStars'>;
-  onChange: (level: ReserveLevel, count: number | 'all') => void;
+  limits: StockLimits;
+  onChange: (level: ReserveLevel, count: number) => void;
   onRemove: () => void;
   disabled: boolean;
 }) {
   const { t } = useTranslation();
   const itemName = useItemName();
   const levelLabel = useLevelLabel();
-  const name = itemName(id);
+  const group = id === ALL_FISH;
+  const name = group ? t('cookingWorkbench.autoCookAllFish') : itemName(id);
   const levels = reserveLevels(id);
   const starred = levels[0] !== NO_STAR_LEVEL;
   const legacy = isLegacyReserve(value) ? value : null;
@@ -573,7 +602,7 @@ function ReserveRow({
   const allowed = reserveStars(id, value, limits.maxStars);
   const levelStock = (level: ReserveLevel) => stock?.levels.find((entry) => entry.level === level);
   const overs = stock?.levels.filter((entry) => entry.over) ?? [];
-  const measured = hasStockReading(inventory, id, { ...limits, reserve: { [id]: value } });
+  const measured = !group && hasStockReading(inventory, id, limits);
   const zero = measured && stock?.usable === 0;
   const visible = stock && (stock.usable > 0 || measured);
   const flagged = zero || overs.length > 0;
@@ -585,8 +614,9 @@ function ReserveRow({
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="inline-flex min-w-[96px] items-center gap-1.5 font-semibold text-text-primary">
-          <HandbookItemIcon name={cookingItems[id]?.name ?? id} size={20} />
+          {group ? <Fish size={20} aria-hidden /> : <HandbookItemIcon name={cookingItems[id]?.name ?? id} size={20} />}
           {name}
+          <HelpTip alwaysVisible content={t('cookingWorkbench.autoCookReserveCountHint')} />
         </span>
         {legacy !== null && (
           <span
@@ -602,7 +632,7 @@ function ReserveRow({
             const entry = levelStock(level);
             const keep = isLegacyReserve(value) ? 0 : (value.keep[String(level) as '0' | '1' | '2' | '3'] ?? 0);
             const over = entry?.over ?? false;
-            const unused = !allowed.includes(level);
+            const unused = !group && !allowed.includes(level);
             return (
               <span
                 key={level}
@@ -615,10 +645,7 @@ function ReserveRow({
                     : t('cookingWorkbench.autoCookReserveLevel', { level: levelLabel(level) })}
                 </span>
                 <ReserveCountInput
-                  value={unused ? 'all' : keep}
-                  allRefused={
-                    allowed.length === 1 && !unused ? t('cookingWorkbench.autoCookReserveNoneLeft', { name }) : undefined
-                  }
+                  value={unused ? KEEP_ALL : keep}
                   over={over}
                   disabled={disabled}
                   onChange={(count) => onChange(level, count)}
@@ -651,7 +678,7 @@ function ReserveRow({
         >
           {visible
             ? t('cookingWorkbench.autoCookReserveUsable', { count: stock.usable })
-            : !inventory && t('cookingWorkbench.autoCookStockUnknown')}
+            : !group && !inventory && t('cookingWorkbench.autoCookStockUnknown')}
         </span>
         <button
           type="button"
@@ -718,15 +745,19 @@ export function AutoCookReserveList({
       const recipe = recipeById.get(entry.recipe);
       if (recipe) for (const slot of slotCandidates(recipe)) for (const id of slot) accepted.add(id);
     }
-    return [...accepted]
+    const ids = [...accepted]
       .filter((id) => cookingItems[id] && !(id in reserve))
       .sort((a, b) => Number(chosen.has(b)) - Number(chosen.has(a)) || totalStock(inventory, b) - totalStock(inventory, a));
+    if (!(ALL_FISH in reserve) && [...accepted].some(isFish)) ids.unshift(ALL_FISH);
+    return ids;
   }, [entries, reserve, inventory, groups]);
   const reserved = Object.keys(reserve).filter((id) => cookingItems[id]);
+  if (ALL_FISH in reserve) reserved.unshift(ALL_FISH);
   if (!reserved.length && !candidates.length) {
     return emptyText ? <p className="text-xs text-text-secondary" data-autocook-reserve="empty">{emptyText}</p> : null;
   }
   const options = candidates.map((id) => {
+    if (id === ALL_FISH) return { value: id, label: t('cookingWorkbench.autoCookAllFish') };
     const name = itemName(id);
     const count = totalStock(inventory, id);
     const label = count > 0 || hasStockReading(inventory, id)
@@ -748,11 +779,6 @@ export function AutoCookReserveList({
           )}
         </div>
       )}
-      {reserved.some((id) => reserveLevels(id)[0] !== NO_STAR_LEVEL) && (
-        <p className="text-caption text-text-muted" data-autocook-reserve-note>
-          {t('cookingWorkbench.autoCookReserveNote')}
-        </p>
-      )}
       {reserved.length > 0 && (
         <ul className="divide-y divide-border border-t border-border pt-2 first:border-t-0 first:pt-0">
           {reserved.map((id) => (
@@ -761,7 +787,7 @@ export function AutoCookReserveList({
               id={id}
               value={reserve[id]}
               inventory={inventory}
-              limits={limits}
+              limits={{ ...limits, reserve }}
               disabled={disabled}
               onRemove={() => onChange(removeReserve(reserve, id))}
               onChange={(level, count) => onChange(setReserveLevel(reserve, id, level, count, limits.maxStars))}

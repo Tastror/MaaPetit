@@ -309,11 +309,7 @@ export function CookingAutoCookPanel({
         inventory={inventory}
         limits={limits}
         onChange={setReserveAll}
-        label={
-          <span className="cursor-help" data-mp-tooltip={t('cookingWorkbench.autoCookReserveHint')}>
-            {t('cookingWorkbench.autoCookReserve')}
-          </span>
-        }
+        label={t('cookingWorkbench.autoCookReserve')}
       />
       {!explore && (
         <div className="text-xs text-text-secondary">

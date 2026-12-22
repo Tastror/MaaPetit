@@ -47,7 +47,7 @@ from maapetit.agent.next.l2.cooking_inventory import STALE_LOOKS
 from maapetit.agent.task_control import TaskStopped
 
 from .cooking import MacroFailed
-from .cooking_budget import NO_RESERVE, Reserve
+from .cooking_budget import KEEP_ALL, NO_RESERVE, Reserve
 
 SLOT_LIMIT = 4  # the tray takes four units, in free cooking as on a dish's 探索菜肴 page
 NOT_IN_LIST = "食材列表里没找到"
@@ -166,7 +166,10 @@ def plan_units(dish: FreeDish, stock: Mapping[Stack, int]) -> tuple[list[Stack] 
     for stack, count in stock.items():
         pool = dish.pool(stack)
         totals[pool] = totals.get(pool, 0) + max(0, count)
-    spare = {pool: total - dish.kept(pool) for pool, total in totals.items()}
+    spare = {pool: 0 if dish.kept(pool) == KEEP_ALL else total - dish.kept(pool) for pool, total in totals.items()}
+    # A legacy per-ingredient total may also have a per-star all-fish reserve.
+    combined = {name: sum(n for (key, _), n in totals.items() if key == name) - reserve.total
+                for name, reserve in dish.reserves if reserve.total and reserve.by_star}
     options = [sorted(stack for stack, count in stock.items()
                       if count > 0 and stack.name in slot.candidates and stack.rank in slot.ranks
                       and spare.get(dish.pool(stack), 0) > 0)
@@ -181,6 +184,7 @@ def plan_units(dish: FreeDish, stock: Mapping[Stack, int]) -> tuple[list[Stack] 
     def search(rivals: Sequence[Rival]) -> list[Stack] | None:
         remaining = dict(stock)
         left = dict(spare)
+        overall = dict(combined)
         chosen: list[Stack | None] = [None] * len(options)
         tries = [0]
 
@@ -194,13 +198,19 @@ def plan_units(dish: FreeDish, stock: Mapping[Stack, int]) -> tuple[list[Stack] 
             index = order[position]
             for stack in options[index]:
                 pool = dish.pool(stack)
+                if overall.get(stack.name, 1) <= 0:
+                    continue
                 if remaining.get(stack, 0) <= 0 or left.get(pool, 0) <= 0:
                     continue
                 chosen[index] = stack
                 remaining[stack] -= 1
                 left[pool] -= 1
+                if stack.name in overall:
+                    overall[stack.name] -= 1
                 if fill(position + 1):
                     return True
+                if stack.name in overall:
+                    overall[stack.name] += 1
                 remaining[stack] += 1
                 left[pool] += 1
             return False
