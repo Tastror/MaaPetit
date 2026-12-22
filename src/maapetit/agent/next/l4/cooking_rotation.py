@@ -92,7 +92,7 @@ class Rotation:
 
     def __init__(self, choices: Sequence[SlotChoice], *, max_rank: int, choose: Callable[[int, str], SlotChoice],
                  quality: Callable[[str], int], units: Callable[[SlotChoice], tuple[Mapping[int, int], bool]],
-                 max_stars: int = 3):
+                 max_stars: int = 3, preferred: Collection[str] = ()):
         self._choose = choose
         self._units = units
         self._max_stars = max_stars
@@ -109,7 +109,8 @@ class Rotation:
             names = [name for name in choice.names if quality(name) <= max_rank]
             self.out_of_range += [name for name in choice.names if name not in names and name not in self.out_of_range]
             left = {use: self._left(use) for use in [self._add(choice.index, name) for name in names]}
-            self._order[choice.index] = sorted(left, key=lambda use: (not left[use], quality(use.name), -left[use]))
+            self._order[choice.index] = sorted(left, key=lambda use: (
+                not left[use], quality(use.name), use.name not in preferred, -left[use]))
         self._take_apart()
 
     def _add(self, index: int, name: str) -> Use:

@@ -678,7 +678,8 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
           *, wait_for_menu: bool = True, choices: Sequence[SlotChoice] = (),
           stage: Callable[[str], None] | None = None,
           bar_expected: bool | None = None, account: Account | None = None,
-          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0) -> CookRun:
+          slot_names: Sequence[Sequence[str]] | None = None, rotate: bool = False, rounds: int = 0,
+          selected: dict[str, Survey] | None = None) -> CookRun:
     """One dish at the stove. With ``account`` what each round used is taken off its inventory
     record as the round ends (``Account.consume``), and said once the dish is done. ``rotate``: see
     ``StoveMacros.cook``."""
@@ -686,14 +687,14 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
                    max_stars=settings.max_stars, auto_max=settings.auto_max,
                    stop_when_daily_full=settings.stop_when_daily_full, screenshots=settings.screenshots,
                    mask_uid=settings.mask_uid, wait_for_menu=wait_for_menu, choices=choices,
-                   bar_expected=bar_expected, rotate=rotate, stage=stage)
+                   bar_expected=bar_expected, rotate=rotate, stage=stage, selected=selected, slot_names=slot_names)
     if account is None:
         return cook(progress=progress)
     noted = [0]
     total: dict[str, int] = {}
 
     def tracked(run: CookRun) -> None:
-        if not noted[0] and run.rounds == 1:
+        if not noted[0] and run.rounds == 1 and run.surveys:
             account.update_stock(run.surveys, stove.log)
         fresh = run.used[noted[0]:]
         noted[0] = len(run.used)
@@ -704,8 +705,8 @@ def _cook(stove: StoveMacros, settings: Settings, portions: int, progress: Calla
         progress(run)
 
     try:
-        dish = cook(progress=tracked, slot_names=slot_names, track_use=True)
-        if not dish.rounds:
+        dish = cook(progress=tracked, track_use=True)
+        if not dish.rounds and dish.surveys:
             account.update_stock(dish.surveys, stove.log)
         return dish
     finally:
@@ -782,6 +783,7 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         result.lines = []
     lines = result.lines
     blocked = 0
+    selected: dict[str, Survey] = {}  # one execution only, never seeded from a previous run
     catalog.enter_catalog()
     for index, entry in enumerate(plan):
         if stove.stopped:
@@ -806,6 +808,9 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                 show(f"{title}\n{unlocked.text}")
             unlocked_now = unlocked.status == "unlocked"
             result.unlocked += unlocked_now
+            for unit in unlocked.used:
+                if unit.name in selected:
+                    selected[unit.name] = selected[unit.name].after(unit.stars, unit.rank, 1)
             if unlocked.used and account is not None:
                 used = [Used(unit.name, unit.rank, unit.stars, 1) for unit in unlocked.used]
                 taken = set(account.consume(used, stove.log))
@@ -833,6 +838,9 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
                 max_stars=settings.max_stars, choices=entry.choices, keep=keep or {},
                 progress=lambda done, title=title, target=entry.portions: show(
                     f"{title}\n已做 {done}/{target} 份" if target else f"{title}\n已做 {done} 份"))
+            if free.portions:
+                # Free cooking returns portions, not the individual stacks it spent.
+                selected.clear()
             catalog.enter_catalog()  # every dish starts from the list
             if not free.stop_reason:
                 lines.append(f"{entry.recipe}：{free.note}，跳过")
@@ -881,7 +889,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
         run, portions, refused = _cook_entry(
             stove, settings, entry, recipes, keep or {}, account,
             lambda run, target, title=title: show(f"{title}\n{_done(run, target)}"),
-            bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"))
+            bar_expected(tier, unlocked_now=unlocked_now), stage=lambda text, title=title: show(f"{title}\n{text}"),
+            selected=selected)
         if refused is not None:
             lines.append(f"{entry.recipe}：{refused}")
             result.endings.append("ingredient_choice_failed")
@@ -907,7 +916,8 @@ def run_plan(catalog: RecipeCatalogMacros, stove: StoveMacros, show: Callable[..
 
 def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipes: Recipes,
                 keep: Mapping[str, Reserve], account: Account | None, progress: Callable[[CookRun, int], None],
-                bar: bool | None, *, stage: Callable[[str], None] | None = None) -> tuple[CookRun, int, str | None]:
+                bar: bool | None, *, stage: Callable[[str], None] | None = None,
+                selected: dict[str, Survey] | None = None) -> tuple[CookRun, int, str | None]:
     """Cook one listed dish of the plan, selected at the stove: the run, the portions it was held to
     (0: until the ingredients run out), and why it was not cooked (None when it was).
 
@@ -917,25 +927,55 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
     ``guard_slots`` takes over from the game has only the ingredient it shows: the dish ends when that
     runs out."""
     slot_names = recipes.slots.get(entry.recipe)
+    selected = selected if selected is not None else {}
+    # Stock survives a recipe change. Evidence about the previous dish's slots does not.
+    for name, reading in selected.items():
+        if reading.badge is not None:
+            selected[name] = replace(reading, badge=None)
+    wanted = {name for choice in entry.choices for name in choice.names if name in recipes.starred}
+    missing = wanted - selected.keys()
+    if missing:
+        if stove.slots is None:
+            return CookRun(), entry.portions, "缺少食材图标，无法指定食材"
+        if stage is not None:
+            stage("检查所用食材的库存")
+        stove.log("检查所用食材的库存。")
+        try:
+            readings = stove.slots.survey_selected(entry.choices, missing)
+        except MacroFailed as error:
+            stove.log(f"检查所用食材的库存失败：{error}")
+            return CookRun(stop_reason="ingredient_picker_failed", notes=[str(error)]), entry.portions, None
+        selected.update(readings)
+        if account is not None:
+            account.update_stock(readings, stove.log)
     if not any(choice.others for choice in entry.choices):
         choices, portions, refused = guard_slots(stove, entry, recipes, keep, account)
         if refused is not None:
             return CookRun(), portions, refused
         if len({choice.part for choice in choices}) == len({choice.name for choice in choices}):
             run = _cook(stove, settings, portions, lambda run: progress(run, portions), wait_for_menu=False,
-                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage)
+                        choices=choices, bar_expected=bar, account=account, slot_names=slot_names, stage=stage,
+                        selected=selected)
             if portions != entry.portions and run.stop_reason == "portions_reached":
                 run.stop_reason = "reserve_held"
             return run, portions, None
     max_rank = QUALITY_RANK.get(settings.max_quality, 1)
     accepts = [tuple(dict.fromkeys(slot)) for slot in slot_names or ()]
     caps = {choice.index: choice.caps for choice in entry.choices}
+
+    def units(choice: SlotChoice) -> tuple[Mapping[int, int], bool]:
+        if choice.name in selected:
+            return selected[choice.name].available(choice.reserve, max_rank, settings.max_stars), False
+        if account is None:
+            return dict[int, int](), False
+        return account.units(choice.name, choice.reserve, max_rank, settings.max_stars)
+
     rotation = Rotation(
         entry.choices, max_rank=max_rank,
         choose=lambda index, name: recipes._choice(index, name, accepts[index], keep, caps=caps.get(index, ())),
         quality=lambda name: recipes.quality.get(name, 0),
-        units=lambda choice: ({}, False) if account is None else account.units(choice.name, choice.reserve, max_rank,
-                                                                              settings.max_stars),
+        units=units,
+        preferred={name for name in wanted if name in selected and selected[name].badge},
         max_stars=settings.max_stars)
     if rotation.out_of_range:
         stove.log(f"「{entry.recipe}」选的{listed(rotation.out_of_range)}超出「食材品质范围」，不用。")
@@ -986,7 +1026,7 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
                                                                 portions=before.portions + run.portions),
                                                         entry.portions),
                     wait_for_menu=False, choices=choices, bar_expected=bar, account=account,
-                    slot_names=slot_names, rotate=True, stage=stage)
+                    slot_names=slot_names, rotate=True, stage=stage, selected=selected)
         total.rounds += run.rounds
         total.portions += run.portions
         total.notes.extend(run.notes)
@@ -1357,6 +1397,8 @@ class Account:
         totals: dict[tuple[str, int], int] = {}
         incomplete: set[tuple[str, int]] = set()
         for name, survey in surveys.items():
+            if not survey.complete:
+                continue
             for stars, rank, count in survey.stacks:
                 material = self._material(name, rank)
                 if material is None or (not stars and name in self._starred):

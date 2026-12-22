@@ -770,6 +770,7 @@ class FakeCatalog:
 
 class FakeStove:
     def __init__(self, statuses, runs):
+        self.slots = SimpleNamespace(survey_selected=lambda choices, wanted: {})
         self.statuses = dict(statuses)
         self.runs = dict(runs)
         self.cooked: list[tuple[str, int]] = []
@@ -1149,6 +1150,13 @@ class FakeKitchen:
     def uncover_badge(self, observation):
         self.cursor = None
 
+    def badge_count(self, observation, minus):
+        stack = minus[0] - 13, minus[1] + 24
+        return self.slot.count(stack) + self.other.count(stack)
+
+    def detail_stars(self, observation, name, candidates):
+        return self.stacks[self.active[0]][1] if self.active else None
+
     def badges(self, observation):
         found = []
         for center in self.stacks:
@@ -1216,7 +1224,9 @@ class FakeKitchen:
         self.clicks.append(point)
         self.cursor = point
         if point == (424, 430) and self.popup_at in self.active:
-            self.active.remove(self.popup_at)
+            # The quantity bar stops at one. Only the stack badge removes the last unit.
+            if self.active.count(self.popup_at) > 1:
+                self.active.remove(self.popup_at)
             return SENT
         if point in (self.SLOT, self.OTHER):
             self.open = True
@@ -1592,6 +1602,15 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.opened, 1)
         self.assertEqual(kitchen.stacks[self.SALMON1][3], 8)
 
+    def test_stock_progress_precedes_selection_and_is_not_repeated_for_a_shared_survey(self):
+        kitchen, choices = self.shared(40)
+        stages = []
+        run = KitchenMacros(kitchen).cook(max_portions=5, wait_for_menu=False, choices=choices, stage=stages.append)
+        self.assertEqual(run.portions, 5)
+        expected = ["检查所用食材的库存", "正在为第 1 格选择「鲑鱼」", "正在为第 2 格选择「鲑鱼」"]
+        self.assertEqual([s for s in stages if s in expected], expected)
+        self.assertEqual([s for s in kitchen.logs if s.rstrip("。") in expected], [s + "。" for s in expected])
+
     def test_picker_failure_reports_the_active_slot_and_never_starts_cooking(self):
         from maapetit.agent.next.l3.cooking import MacroFailed
         kitchen = self.kitchen(20)
@@ -1778,6 +1797,29 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.pages, 0)
         kitchen.check_ingredient.assert_not_called()
 
+    def salmon_badge(self):
+        return self.SALMON1[0] + 13, self.SALMON1[1] - 24
+
+    def test_probe_of_the_other_slots_stack_can_then_fill_the_first_slot(self):
+        kitchen, choices = self.masked_shared()
+        kitchen.other[:] = [self.SALMON1] * 5
+        result = SlotMacros(kitchen, kitchen).prepare(SlotPlan(choices[0]), 5)
+        self.assertEqual(result, (5, None))
+        self.assertEqual((kitchen.slot, kitchen.other), ([self.SALMON1] * 5, [self.SALMON1] * 5))
+        self.assertEqual(kitchen.clicks.count(self.salmon_badge()), 1)
+        self.assertNotIn((424, 430), kitchen.clicks)
+        kitchen.detail_stars.assert_called_once()
+
+    def test_probe_never_clicks_a_neighbour_when_the_target_badge_is_missing(self):
+        from maapetit.agent.next.l2 import DetectionFailed
+        kitchen, _ = self.masked_shared()
+        kitchen.slot[:] = [self.SALMON1]
+        kitchen.popup_at = self.SALMON1
+        kitchen.badges = Mock(return_value=[((207, 352), (194, 376))])
+        with self.assertRaises(DetectionFailed):
+            SlotMacros(kitchen, kitchen)._undo_unit(kitchen.observe(), kitchen.SLOT, (135, 376), 0)
+        self.assertEqual(kitchen.clicks, [])
+
     def test_second_slot_checks_a_badged_stack_and_only_retracts_the_added_fish(self):
         from maapetit.agent.next.l2 import DetectionFailed
         for second in (True, False, DetectionFailed("详情显示 2★")):
@@ -1798,7 +1840,8 @@ class CookWithChoicesTest(unittest.TestCase):
                     self.assertEqual(run.portions, 5)
                 else:
                     self.assertEqual((kitchen.starts, kitchen.slot, kitchen.other), (0, [self.SALMON1] * 5, []))
-                    self.assertEqual(kitchen.clicks.count((424, 430)), 1)
+                    self.assertNotIn((424, 430), kitchen.clicks)
+                    self.assertEqual(kitchen.clicks.count(self.salmon_badge()), 1)
                     self.assertIn("已撤回", run.notes[-1])
 
     def masked_shared(self, *, remaining=False):
@@ -1866,7 +1909,8 @@ class CookWithChoicesTest(unittest.TestCase):
                 self.assertIsNotNone(problem)
                 self.assertIsNone(plan.survey)
                 self.assertNotIn(ChooseIngredientTest.SALMON3, kitchen.clicks)
-                self.assertEqual(kitchen.clicks.count((424, 430)), 1)
+                self.assertNotIn((424, 430), kitchen.clicks)
+                self.assertEqual(kitchen.clicks.count(self.salmon_badge()), 1)
 
     def test_retaking_a_survey_replaces_the_old_count_of_a_readable_stack(self):
         kitchen, choices = self.masked_shared(remaining=True)
@@ -2096,14 +2140,35 @@ class PickerStockTaskTest(unittest.TestCase):
                                   [self.grass] * 5, [self.tilapia] * 5)
         self.screen.tab_of.update({"草鱼": 3, "罗非鱼": 3})
 
-    def task(self, portions):
+    def task(self, portions, *, names=None):
         stove = KitchenMacros(self.screen)
-        params = {"plan": [{"recipe": "时鱼汤", "portions": portions, "materials": ["41002", "41002"]}],
+        params = {"plan": [{"recipe": "时鱼汤", "portions": portions, "materials": [names or "41002"] * 2}],
                   "max_stars": 1, "max_quality": "white", "reserve": {"41002": {"keep": {"1": 10}}}}
+        if names:
+            params["reserve"] = {name: {"keep": {"1": 10}} for name in names}
         with patch.object(stove, "overlay", return_value=contextlib.nullcontext(lambda _: None)), \
                 patch.object(stove, "dish_status", return_value="cookable"), \
                 patch("maapetit.agent.telemetry.record_task_metrics"):
             return auto_cook_task(parts(FakeCatalog(), stove), params)
+
+    def test_known_recipe_retries_one_extra_row_but_never_starts_on_an_incomplete_check(self):
+        for rows, starts in (((2, 3, 2, 2), 1), ((2, 3, 3, 3), 0), ((2, 1, 1, 1), 0)):
+            with self.subTest(rows=rows):
+                screen = ChooseIngredientTest().kitchen()
+                normal = screen.slots(screen.observe(), "white")
+                extra = SimpleNamespace(center=(1204, 238), rarity="normal")
+                readings = iter(rows)
+
+                def slots(observation, tier):
+                    count = next(readings, rows[-1])
+                    found = [extra, *normal.slots] if count == 3 else normal.slots[:count]
+                    return SimpleNamespace(slots=found, allowed=True, blocked_reason="")
+
+                screen.slots = slots
+                run = KitchenMacros(screen).cook(max_portions=5, wait_for_menu=False,
+                                                slot_names=[screen.names(), screen.names()])
+                self.assertEqual(screen.starts, starts, screen.logs)
+                self.assertEqual(run.stop_reason, "portions_reached" if starts else "unknown_slot")
 
     def test_shared_slots_do_not_count_the_survey_twice(self):
         from maapetit.agent.cuisine_record import read_record, replace_inventory
@@ -2112,6 +2177,89 @@ class PickerStockTaskTest(unittest.TestCase):
         self.assertEqual(self.screen.starts, 4)
         record = read_record("default", root=self.root)
         self.assertEqual(record["inventory"]["items"], {"41002": [10, 4, 7], "30161": [9]})
+
+    def test_selected_stock_is_read_together_once_per_run_even_across_a_rotation(self):
+        from maapetit.agent.cuisine_record import read_record, replace_inventory
+        replace_inventory("default", {"41002": [1, 4, 7], "41019": [0, 0, 0]}, root=self.root)
+        self.screen.stacks[self.grass][3] = 30
+        self.screen.stacks[self.tilapia][3] = 30
+        self.screen.other[:] = [self.grass] * 5
+        self.screen.stacks[(204, 278)] = ["青鱼", 1, 0, 62]
+        self.screen.page_of[(204, 278)] = 2
+        names = ["41002", "41019"]
+        with patch.object(SlotMacros, "_survey", side_effect=AssertionError("duplicate survey")):
+            self.assertTrue(self.task(20, names=names), self.screen.logs)
+            self.assertEqual(self.screen.starts, 4)
+            self.assertEqual(self.screen.logs.count("检查所用食材的库存。"), 1)
+            self.assertEqual(self.screen.logs.count("已按选料盘点更新 2 种食材的库存。"), 1)
+            self.assertTrue(any("共 10 个，沿用 2 个槽位" in line for line in self.screen.logs))
+            self.assertEqual(read_record("default", root=self.root)["inventory"]["items"],
+                             {"41002": [10, 4, 7], "41019": [10, 0, 0]})
+            self.screen.stacks[self.grass][3] += 12
+            self.assertTrue(self.task(5, names=names), self.screen.logs)
+            self.assertEqual(self.screen.logs.count("检查所用食材的库存。"), 2)
+            self.assertEqual(self.screen.stacks[self.grass][3], 12)
+
+    def test_another_dish_uses_the_counts_but_not_the_previous_dish_badge(self):
+        from maapetit.agent.next.l3.cooking_slots import Survey
+        recipes = Recipes.load()
+        entries, _ = parse_plan([{"recipe": "时鱼汤", "portions": 5, "materials": ["41002", "41002"]}], recipes, 0)
+        stove = FakeStove({}, {})
+        stock = Survey(3, ((1, 0, 40),), (1, 0, 10))
+        stove.slots.survey_selected = Mock(return_value={"草鱼": stock})
+        snapshots = []
+
+        def cook(**kwargs):
+            snapshots.append(kwargs["selected"]["草鱼"])
+            return CookRun(stop_reason="ingredient_choice_failed")
+
+        stove.cook = cook
+        run_plan(FakeCatalog(), stove, lambda *_: None, RunPlanTest.SETTINGS, entries * 2, recipes)
+        stove.slots.survey_selected.assert_called_once()
+        self.assertEqual(snapshots, [stock, dataclasses.replace(stock, badge=None)])
+
+    def test_other_slots_covered_stack_is_read_without_scanning_the_list_again(self):
+        from maapetit.agent.cuisine_record import read_record, replace_inventory
+        from maapetit.agent.next.l4.cooking_auto_cook import Account
+        recipes = Recipes.load()
+        names = ["41002", "41019"]
+        entries, _ = parse_plan([{"recipe": "时鱼汤", "portions": 5, "materials": [names, names]}], recipes, 0)
+        for units in (5, 3):
+            with self.subTest(units=units):
+                replace_inventory("default", {"41019": [81, 3, 7]}, root=self.root)
+                spare = (340, 196)
+                screen = FakeKitchen({self.grass: ("草鱼", 1, 0, 33), self.tilapia: ("罗非鱼", 1, 0, 99),
+                                      spare: ("罗非鱼", 1, 0, 76)}, [self.grass] * 5, [self.tilapia] * units)
+                screen.tab_of.update({"草鱼": 3, "罗非鱼": 3})
+                screen.page_of[spare] = 2
+                cells = screen.cells
+
+                def covered(*args, **kwargs):
+                    return [dataclasses.replace(cell, stars=0) if cell.center == self.tilapia else cell
+                            for cell in cells(*args, **kwargs)]
+
+                screen.cells = covered
+                readings = SlotMacros(screen, screen).survey_selected(entries[0].choices, {"草鱼", "罗非鱼"})
+                Account(FakeCatalog()).update_stock(readings, screen.log)
+                inventory = read_record("default", root=self.root)["inventory"]["items"]
+                self.assertEqual(inventory["41019"], [175 if units == 5 else 81, 3, 7])
+                self.assertEqual(screen.other, [self.tilapia] * units)
+                self.assertEqual(screen.turns.count("down"), 2)
+                self.assertEqual(screen.clicks.count(self.tilapia), int(units == 5))
+
+    def test_full_shared_badge_confirms_both_slots_only_for_the_count_and_level_seen(self):
+        for badge, stars, keep in ((10, 1, True), (5, 1, False), (None, 1, False), (10, 2, False)):
+            with self.subTest(badge=badge, stars=stars):
+                self.screen = FakeKitchen({self.grass: ("草鱼", stars, 0, 44),
+                                           self.tilapia: ("罗非鱼", 1, 0, 20)}, [self.grass] * 5, [self.grass] * 5)
+                self.screen.tab_of.update({"草鱼": 3, "罗非鱼": 3})
+                self.screen.badge_count = Mock(return_value=badge)
+                self.assertTrue(self.task(5, names=["41002", "41019"]), self.screen.logs)
+                self.assertEqual(any("沿用 2 个槽位" in line for line in self.screen.logs), keep)
+                if keep:
+                    self.assertEqual(self.screen.opened, 1)
+                    self.assertEqual(self.screen.clicks, [self.screen.SLOT, self.grass])
+                self.assertEqual(self.screen.stacks[self.grass][3], 44 if stars == 2 else 34)
 
     def test_no_inventory_yet_is_seeded_before_a_round_is_deducted(self):
         from maapetit.agent.cuisine_record import read_record
@@ -2452,6 +2600,11 @@ class PickerDetectorsTest(unittest.TestCase):
         SlotMacros(screen, screen)._close_slot()
         screen.back.assert_called_once()
 
+    def test_stack_badge_requires_one_integer(self):
+        frame = Observation(np.zeros((720, 1280, 3), np.uint8))
+        for text, expected in (("１０", 10), ("5", 5), ("5/5", None), ("", None), ("0", None)):
+            self.assertEqual(self.picker(text).badge_count(frame, (150, 360)), expected)
+
     def test_still_open_picker_retries_only_once_then_refuses_to_start(self):
         from maapetit.agent.next.l3.cooking import MacroFailed
         screen = FakeKitchen({}, [])
@@ -2491,6 +2644,17 @@ class PickerDetectorsTest(unittest.TestCase):
                     x, y = view.panel_point(415 + 12 * index, 112)
                     frame[y-3:y+4, x-3:x+4] = color
                     self.assertEqual(picker.detail_stars(view, "苹果", ("苹果",)), index + 1)
+
+    def test_detail_stars_remain_distinct_on_the_cream_card(self):
+        picker = self.picker("草鱼")
+        for paper, star in (((213, 234, 236), (224, 255, 255)), ((166, 192, 196), (174, 210, 212))):
+            with self.subTest(paper=paper):
+                frame = np.full((720, 1280, 3), paper, np.uint8)
+                view = Observation(frame)
+                self.assertIsNone(picker.detail_stars(view, "草鱼", ("草鱼",)))
+                for index, (x, y) in enumerate(((418, 122), (426, 113), (438, 108)), 1):
+                    frame[y-3:y+3, x-3:x+3] = star
+                    self.assertEqual(picker.detail_stars(view, "草鱼", ("草鱼",)), index)
 
     def test_the_slot_list_is_known_by_either_title(self):
         observation = Observation(np.zeros((720, 1280, 3), np.uint8))

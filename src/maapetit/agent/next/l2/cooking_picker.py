@@ -426,6 +426,17 @@ class IngredientPicker:
                           observation.panel_point(px + BADGE_TO_CELL[0], py + BADGE_TO_CELL[1])))
         return found
 
+    def badge_count(self, observation: Observation, minus: tuple[int, int]) -> int | None:
+        """Total units taken from this stack across all slots, left of its orange minus."""
+        x, y = minus
+        sx, sy = observation.scales
+        roi = (x - round(35 * sx), y - round(11 * sy), round(25 * sx), round(22 * sy))
+        hits = self._ops.read(observation.frame, roi, zoom=3.0, min_score=0.75)
+        digits = [unicodedata.normalize("NFKC", hit.text).strip() for hit in hits]
+        if len(digits) == 1 and digits[0].isdecimal() and 1 <= len(digits[0]) <= 2:
+            return int(digits[0]) or None
+        return None
+
     def uncover_badge(self, observation: Observation) -> None:
         """Move the cursor from the last minus button to the list header, without clicking."""
         if self._ops.can_move:
@@ -452,6 +463,10 @@ class IngredientPicker:
         x0, y0, x1, y1 = DETAIL_STARS_AREA
         patch = cv2.resize(corner, (x1 - x0, y1 - y0))
         bright = star_mask(patch, detail=True)
+        # The cream paper also passes the star colour mask. Separate its highlight
+        # level from the brighter stars before measuring connected components.
+        light = np.minimum(patch[..., 1], patch[..., 2])
+        bright[light <= np.percentile(light, 60) + 3] = 0
         stats = cv2.connectedComponentsWithStats(bright)[2]
         marks = sum(3 <= w <= 12 and 3 <= h <= 12 and abs(w - h) <= 4 and 12 <= area <= 95
                     for _, _, w, h, area in stats[1:])
