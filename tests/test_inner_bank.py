@@ -352,6 +352,41 @@ def test_reacquired_bank_can_turn_even_at_the_search_limit():
             assert patrol.missing_ticks == patrol._non_progress_search_ticks == 0
 
 
+def test_inner_bank_recovers_pitch_and_bounds_false_reacquisitions():
+    moves = []
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=lambda _, dx, dy: moves.append((dx, dy)))
+    patrol.inner_bank = InnerBankRoute(inward=1)
+    runtime, adapter = Mock(stopped=False), Mock()
+    frame = _pools()
+    missing = patrol.inner_bank.plan(None)
+    turn = pond.LineContour2DPlan(True, False, bearing_deg=95, reach_px=350)
+    straight = patrol.inner_bank.plan(frame)
+
+    def step(plan):
+        return patrol.step(
+            runtime, adapter, frame, plan, now=len(moves) * 0.2, align_camera=True,
+            loop_at_end=False, has_fish_candidate=False, enable_sprint=False,
+        )[0]
+
+    with patch.object(patrol, "sync_sprint"):
+        for i in range(24):
+            assert step((missing, turn)[i % 2]) == "pivoted"
+            if any(dy > 0 for _, dy in moves):
+                break
+        assert any(dy > 0 for _, dy in moves) and not patrol.walking
+        for _ in range(5):
+            assert step(straight) == "moved"
+        assert patrol.inner_bank.inward == 1
+        moves.clear()
+        # An occasional straight frame among false banks must not allow endless rotation.
+        for i in range(60):
+            if step((missing, turn, straight)[i % 3]) == "line_lost":
+                break
+        else:
+            pytest.fail("inner-bank search did not terminate")
+        assert any(dy > 0 for _, dy in moves) and not patrol.walking
+
+
 @pytest.mark.parametrize("sign", [1, -1])
 def test_recess_uses_the_same_hull_chord_for_walking_and_approach(sign):
     from maapetit.agent.navigation.inner_bank_cast import _bank_lane
