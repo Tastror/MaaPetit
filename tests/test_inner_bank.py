@@ -204,7 +204,8 @@ def test_wrong_turn_is_bounded_and_never_reported_as_success(monkeypatch, mirror
 
 
 @pytest.mark.parametrize("mirror", [False, True])
-def test_shaded_bank_can_resume_only_on_the_same_shore(monkeypatch, mirror):
+@pytest.mark.parametrize("at_start", [False, True])
+def test_shaded_bank_can_resume_only_on_the_same_shore(monkeypatch, mirror, at_start):
     # The tree shadow connects to the pond across the player's feet.
     clear = np.zeros((720, 1280), np.uint8)
     clear[:, :588] = 255
@@ -221,9 +222,11 @@ def test_shaded_bank_can_resume_only_on_the_same_shore(monkeypatch, mirror):
             np.zeros_like(mask), mask, 0, int(np.count_nonzero(mask)),
         )
         result, pulse, detector, _ = _run(
-            monkeypatch, [clear] + [shaded] * 20, {"patrol_strategy": "inner_bank", "max_grid_steps": 1},
+            monkeypatch, [shaded if at_start else clear] + [shaded] * 20,
+            {"patrol_strategy": "inner_bank", "max_grid_steps": 1},
         )
-        assert result.stop_reason == ("max_steps_reached" if can_resume else "bank_lost")
+        failure = "no_start_bank" if at_start else "bank_lost"
+        assert result.stop_reason == ("max_steps_reached" if can_resume else failure)
         assert not pulse.called and not detector.called
 
 
@@ -385,6 +388,41 @@ def test_inner_bank_recovers_pitch_and_bounds_false_reacquisitions():
         else:
             pytest.fail("inner-bank search did not terminate")
         assert any(dy > 0 for _, dy in moves) and not patrol.walking
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_repeated_opposite_pivots_recover_the_original_shore(sign):
+    moves = []
+    patrol = pond._ContinuousLinePatrol(camera_move_fn=lambda _, dx, dy: moves.append(dx))
+    route = patrol.inner_bank = InnerBankRoute(inward=sign)
+    runtime, adapter = Mock(stopped=False), Mock()
+    water = np.zeros((720, 1280), np.uint8)
+    water[:, :432] = 255
+    cv2.ellipse(water, (846, 464), (110, 96), 0, 0, 360, 255, -1)
+    if sign < 0:
+        water = water[:, ::-1].copy()
+    original = water.copy()
+    ticks = count()
+
+    def step(plan):
+        return patrol.step(runtime, adapter, water, plan, now=next(ticks) * 0.3, align_camera=True,
+                           loop_at_end=False, has_fish_candidate=False, enable_sprint=False)[0]
+
+    with patch.object(patrol, "sync_sprint"), patch.object(pond, "pitch_to_top_down"):
+        for angle in (95, -95, 95, -95, 95):
+            assert step(pond.LineContour2DPlan(True, False, bearing_deg=angle * sign)) == "pivoted"
+            assert not patrol.bank_side_locked
+        assert step(pond.LineContour2DPlan(True, False, bearing_deg=-95 * sign)) == "pivoted"
+        assert patrol.bank_side_locked
+        plan = route.plan(water, focus_side=patrol.bank_side_locked)
+        assert plan.found and plan.bearing_deg * sign < 0 and np.array_equal(water, original)
+        assert step(plan) == "pivoted" and moves[-1] * sign < 0
+        assert step(pond.LineContour2DPlan(True, False, bearing_deg=95 * sign)) == "pivoted"
+        assert moves[-1] * sign < 0 and not patrol.walking
+        straight = route.plan(_pools(mirror=sign < 0))
+        assert step(straight) == "moved" and patrol.bank_side_locked
+        assert step(straight) == step(straight) == "moved"
+        assert not patrol.bank_side_locked and route.inward == sign
 
 
 @pytest.mark.parametrize("sign", [1, -1])

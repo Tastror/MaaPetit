@@ -158,7 +158,7 @@ from maapetit.agent.navigation.controller import (
     is_win32_controller_info,
     relative_camera,
 )
-from maapetit.agent.navigation.inner_bank import BankSightings, InnerBankRoute
+from maapetit.agent.navigation.inner_bank import BankSightings, InnerBankRoute, initial_bank_inward
 from maapetit.agent.navigation.inner_bank_cast import bank_targets
 from maapetit.agent.navigation.inner_bank_fishing import (
     confirm_ring_school, eligible_shadows, paired_bank_scan, position_ring_cast, recent_sighting,
@@ -627,7 +627,21 @@ def run_inland_lake_fishing(
     def _plan_white_line(img: Frame, seg_res: InlandSegResult | None = None) -> LineContour2DPlan:
         sr = _segment_frame(img) if seg_res is None else seg_res
         if bank is not None:
-            return bank.plan(sr.water_mask if sr is not None else None)
+            water = sr.water_mask if sr is not None else None
+            plan = bank.plan(water)
+            if (not plan.found and not bank.inward and active_line_model == "v7"
+                    and water is not None and _feet_under_water(water) and not runtime.stopped):
+                # The first frame has no latched direction. Both models must
+                # agree on the water side before we start a lap.
+                inward = initial_bank_inward(water)
+                if inward:
+                    with timed("seg"):
+                        verified = _recheck_inner_bank(img, inward)
+                    if verified is not None:
+                        bank.inward = inward
+                        runtime.log("启动时脚下疑似被识别为水面，已用 v6 复核同侧内岸。", detail=True)
+                        return verified
+            return plan
         wl_m = sr.white_line_mask if (sr is not None and sr.white_line_px >= 600) else None
         pref = patrol_ref[0].preferred_side_sign if patrol_ref else 0
         plan = plan_white_line_contour_2d(
@@ -978,6 +992,10 @@ def _init_water_edge_direction(
         )
     else:
         runtime.log("【水岸方向】启动时水域左右侧别暂不明确，将在首次稳定锁定岸线后确定巡岸方向。", detail=True)
+
+
+def _feet_under_water(water: Frame) -> bool:
+    return water.shape == (720, 1280) and bool(np.mean(water[424:464, 624:656] != 0) >= 0.9)
 
 
 def _recheck_inner_bank(frame: Frame, inward: int) -> LineContour2DPlan | None:
@@ -1381,7 +1399,7 @@ def _run_inland_session(
                 water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
                 # Resolve a side path before choosing a fish. The detector always
                 # receives the original water mask, never the bridged steering mask.
-                bank_plan = bank.plan(water_mask) if bank is not None else None
+                bank_plan = bank.plan(water_mask, focus_side=patrol.bank_side_locked) if bank is not None else None
             if bank is not None and bank.rejoin_dx:
                 if not patrol.rejoin_bank(runtime, adapter, frame, now_t):
                     if runtime.stopped:
@@ -1662,8 +1680,7 @@ def _run_inland_session(
                     bank_rechecks = 0
                 elif (
                     bank.inward and bank_rechecks < MAX_MISSING_LINE_TICKS
-                    and water_mask is not None and water_mask.shape == (720, 1280)
-                    and np.mean(water_mask[424:464, 624:656] != 0) >= 0.9
+                    and water_mask is not None and _feet_under_water(water_mask)
                 ):
                     # Release forward before the first cold inference. Only use
                     # the second opinion for steering, never for choosing fish.
