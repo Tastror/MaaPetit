@@ -203,6 +203,30 @@ def test_wrong_turn_is_bounded_and_never_reported_as_success(monkeypatch, mirror
     assert tracker.finish.call_args.kwargs["status"] == "stopped"
 
 
+@pytest.mark.parametrize("mirror", [False, True])
+def test_shaded_bank_can_resume_only_on_the_same_shore(monkeypatch, mirror):
+    # The tree shadow connects to the pond across the player's feet.
+    clear = np.zeros((720, 1280), np.uint8)
+    clear[:, :588] = 255
+    shaded = clear.copy()
+    shaded[340:540, :920] = 255
+    shaded[452:460, 636:644] = 0
+    if mirror:
+        clear, shaded = clear[:, ::-1].copy(), shaded[:, ::-1].copy()
+    verifier = Mock()
+    monkeypatch.setattr(pond, "get_inland_segmenter", lambda model: verifier)
+    monkeypatch.setattr(pond, "_clear_line_loss_popup", Mock(return_value=False))
+    for mask, can_resume in ((clear, True), (clear[:, ::-1].copy(), False)):
+        verifier.segment.return_value = InlandSegResult(
+            np.zeros_like(mask), mask, 0, int(np.count_nonzero(mask)),
+        )
+        result, pulse, detector, _ = _run(
+            monkeypatch, [clear] + [shaded] * 20, {"patrol_strategy": "inner_bank", "max_grid_steps": 1},
+        )
+        assert result.stop_reason == ("max_steps_reached" if can_resume else "bank_lost")
+        assert not pulse.called and not detector.called
+
+
 def test_missing_segmentation_stops_without_a_blind_walk_or_cast(monkeypatch):
     monkeypatch.setattr(pond, "_clear_line_loss_popup", Mock(return_value=False))
     monkeypatch.setattr(pond._ContinuousLinePatrol, "_pulse_forward", Mock(side_effect=AssertionError))

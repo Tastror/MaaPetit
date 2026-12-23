@@ -980,6 +980,28 @@ def _init_water_edge_direction(
         runtime.log("【水岸方向】启动时水域左右侧别暂不明确，将在首次稳定锁定岸线后确定巡岸方向。", detail=True)
 
 
+def _recheck_inner_bank(frame: Frame, inward: int) -> LineContour2DPlan | None:
+    """Verify the near shore independently when v7 labels shaded snow as water."""
+    try:
+        verifier = get_inland_segmenter("v6")
+        result = verifier.segment(frame, refine_white_line_cv=False) if verifier is not None else None
+    except (OSError, cv2.error, RuntimeError):
+        return None
+    if result is None or result.water_px < 2000 or result.water_mask.shape != (720, 1280):
+        return None
+
+    # Require dry ground on the island side and a nearby path with the same
+    # winding. A probe cannot change our lap or initiate a divider crossing.
+    water = result.water_mask if inward > 0 else result.water_mask[:, ::-1]
+    if np.any(water[424:472, 672:736]):
+        return None
+    probe = InnerBankRoute()
+    plan = probe.plan(result.water_mask)
+    if not plan.found or probe.inward != inward or plan.dist_to_line_px > 96 or plan.reach_px < 138:
+        return None
+    return plan
+
+
 def _track_pond_scans(
     tracker: CoastalAdaptiveTracker,
     detect: FishDetectorFn,
@@ -1063,6 +1085,7 @@ def _run_inland_session(
     align_camera = bool(params.get("align_camera", True))
     enable_sprint = bool(params.get("enable_sprint", True))
     bank = patrol.inner_bank
+    bank_rechecks = 0
     effective_patrol_strategy = (
         "inner_bank"
         if bank is not None
@@ -1634,6 +1657,27 @@ def _run_inland_session(
             if plan is None:
                 with timed("patrol_scan"):
                     plan = bank_plan if bank_plan is not None else plan_frame(frame, seg_res)
+            if bank is not None and active_line_model == "v7":
+                if plan.found:
+                    bank_rechecks = 0
+                elif (
+                    bank.inward and bank_rechecks < MAX_MISSING_LINE_TICKS
+                    and water_mask is not None and water_mask.shape == (720, 1280)
+                    and np.mean(water_mask[424:464, 624:656] != 0) >= 0.9
+                ):
+                    # Release forward before the first cold inference. Only use
+                    # the second opinion for steering, never for choosing fish.
+                    patrol.stop_walk(adapter)
+                    bank_rechecks += 1
+                    with timed("seg"):
+                        verified = _recheck_inner_bank(frame, bank.inward)
+                    if runtime.stopped:
+                        break
+                    if verified is not None:
+                        if bank_rechecks == 1:
+                            runtime.log("脚下疑似被识别为水面，已用 v6 复核同侧内岸，继续巡逻。", detail=True)
+                        plan = verified
+                        approaching_fish = True
             _update_inland_patrol_hud(plan, patrol, counters)
 
             with timed("patrol"):
