@@ -538,7 +538,7 @@ class SlotMacros:
             badges: dict[str, _Badge] = {}
             for attempt in range(2):
                 self._check_stop()
-                self._survey_cells(seen, choice, {choice.name}, badges=badges, counts=False)
+                self._survey_cells(seen, choice, {choice.name}, badges=badges, single_badge_only=True)
                 if badges or attempt or top is None or self._top(seen) in (None, top):
                     break
                 seen = picker.seek(seen, top)
@@ -585,8 +585,10 @@ class SlotMacros:
             return set()
         pool = choice.reserve.pool(stars)
         room = read.room()
-        # Only fall back to the smallest stack if the badge lacked a matching count.
-        owned = badge.owned if badge.owned is not None and badge.owned in counts else min(counts)
+        # Identical star and quality levels can span several stacks. Only reuse a known source.
+        owned = counts[0] if len(counts) == 1 else badge.owned
+        if owned is None or owned not in counts:
+            return set()
         available = min(room.get(pool, 0), owned)
         if available < want * len(plans) or owned < placed + want * (len(plans) - len(full)):
             return set()
@@ -863,10 +865,10 @@ class SlotMacros:
 
     def _survey_cells(self, observation: Observation, choice: SlotChoice, names: set[str], *,
                       badges: dict[str, _Badge] | None = None,
-                      counts: bool = True) -> list[ListCell]:
+                      single_badge_only: bool = False) -> list[ListCell]:
         """Inspect selected stacks in a full slot, or probe one badged target in an empty slot."""
         picker = self._picker
-        cells = [cell for cell in picker.cells(observation, names, choice.candidates, counts=counts)
+        cells = [cell for cell in picker.cells(observation, names, choice.candidates, counts=True)
                  if cell.name in names]
         if not choice.require_stars or not cells or (badges is None and all(cell.stars for cell in cells)):
             return cells
@@ -900,7 +902,7 @@ class SlotMacros:
         if before not in (MAX_BATCH, 0) and not (before is None and picker.slot_empty(observation, center)):
             return cells
         single = len(badged) == 1
-        if badges is not None and (name in badges or (not single and not counts)):
+        if (badges is not None and name in badges) or (single_badge_only and not single):
             return cells
         for index, cell in enumerate(badged):
             if cell.stars and badges is None:
@@ -911,7 +913,7 @@ class SlotMacros:
                 observation = picker.settled(self._stove.observe())
                 if self._units(observation, center) != MAX_BATCH:
                     raise DetectionFailed("查看食材详情后，槽位数量与预期不符")
-                current = picker.cells(observation, {name}, choice.candidates, counts=counts)
+                current = picker.cells(observation, {name}, choice.candidates, counts=True)
                 if cell not in self._badged(observation, current):
                     continue
             self._check_stop()

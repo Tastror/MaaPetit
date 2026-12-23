@@ -945,7 +945,8 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
         except MacroFailed as error:
             stove.log(f"检查所用食材的库存失败：{error}")
             return CookRun(stop_reason="ingredient_picker_failed", notes=[str(error)]), entry.portions, None
-        selected.update(readings)
+        # A hidden stack needs the slot's own survey after clearing the badge.
+        selected.update((name, reading) for name, reading in readings.items() if reading.complete)
         if account is not None:
             account.update_stock(readings, stove.log)
     if not any(choice.others for choice in entry.choices):
@@ -968,7 +969,9 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
             return selected[choice.name].available(choice.reserve, max_rank, settings.max_stars), False
         if account is None:
             return dict[int, int](), False
-        return account.units(choice.name, choice.reserve, max_rank, settings.max_stars)
+        counts, sure = account.units(choice.name, choice.reserve, max_rank, settings.max_stars)
+        # Treat the previous record as an estimate until every hidden stack has been checked.
+        return counts, sure and choice.name not in missing
 
     rotation = Rotation(
         entry.choices, max_rank=max_rank,

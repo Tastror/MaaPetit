@@ -1807,6 +1807,27 @@ class CookWithChoicesTest(unittest.TestCase):
         self.assertEqual(kitchen.slot, [low] * 3)
         self.assertEqual(kitchen.other, [high] * 3 + [low] * 2)
 
+    def test_automatic_refill_charges_the_stack_shown_by_the_new_badge(self):
+        kitchen, choices = self.masked_shared()
+        kitchen.stacks[self.SALMON1][3] = 10
+        kitchen.slot[:] = kitchen.other[:] = [self.SALMON1] * 5
+        large = (340, 265)
+        kitchen.stacks[(408, 265)] = ["鲑鱼", 1, 0, 26]
+        kitchen.stacks[large] = ["鲑鱼", 1, 0, 99]
+        cook = kitchen.cook
+
+        def refill(batch):
+            cook(batch)
+            if kitchen.starts == 1:
+                kitchen.slot[:] = kitchen.other[:] = [large] * 5
+
+        kitchen.cook = refill
+        macros = KitchenMacros(kitchen)
+        selected = macros.slots.survey_selected(choices, {"鲑鱼"})
+        run = macros.cook(max_portions=10, wait_for_menu=False, choices=choices, selected=selected)
+        self.assertEqual(run.portions, 10)
+        self.assertCountEqual(selected["鲑鱼"].stacks, [(1, 0, 26), (1, 0, 89)])
+
     def test_two_slots_draw_from_separate_stacks_until_the_shared_reserve(self):
         for second, portions in ((41, 37), (43, 38)):
             with self.subTest(second=second):
@@ -2254,6 +2275,23 @@ class PickerStockTaskTest(unittest.TestCase):
                 inventory = read_record("default", root=self.root)["inventory"]["items"]
                 self.assertEqual(inventory["41019"], [175 if units == 5 else 81, 3, 7])
                 self.assertEqual(screen.other, [self.tilapia] * units)
+
+    def test_partial_slot_cannot_hide_stock_from_cooking_or_inventory(self):
+        from maapetit.agent.cuisine_record import read_record
+
+        screen = self.screen
+        screen.slot[:] = [self.grass] * 3
+        screen.stacks[(340, 196)] = ["草鱼", 1, 0, 12]
+        cells = screen.cells
+
+        def covered(*args, **kwargs):
+            return [dataclasses.replace(cell, stars=0) if cell.center == self.grass and self.grass in screen.slot
+                    else cell for cell in cells(*args, **kwargs)]
+
+        screen.cells = covered
+        screen.check_ingredient = lambda seen, name, stars, candidates: screen.stacks[screen.popup_at][:2] == [name, stars]
+        self.assertTrue(self.task(5), screen.logs)
+        self.assertEqual(read_record("default", root=self.root)["inventory"]["items"]["41002"], [46, 0, 0])
 
     def test_no_inventory_yet_is_seeded_before_a_round_is_deducted(self):
         from maapetit.agent.cuisine_record import read_record
