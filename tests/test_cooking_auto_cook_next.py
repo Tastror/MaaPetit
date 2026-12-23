@@ -2334,6 +2334,7 @@ class PickerStockTaskTest(unittest.TestCase):
         screen = self.screen
         screen.slot[:] = [self.grass] * 3
         screen.stacks[(340, 196)] = ["草鱼", 1, 0, 12]
+        screen.page_of[self.grass] = 4  # the visible stack alone must not end the next survey
         cells = screen.cells
 
         def covered(*args, **kwargs):

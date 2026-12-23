@@ -792,7 +792,7 @@ class SlotMacros:
                 if not show(tab):
                     return "食材列表没能切换分类", 0
                 tab = shown[0] or 0
-                self._first_pages.pop((choice.name, tab), None)
+                self._forget_stack_pages(choice.name, tab)
                 scanned = self._survey(choice, tab)
                 if scanned and all(stars for stars, _, _ in scanned):
                     plan.survey = Survey(tab, tuple(scanned))
@@ -1005,6 +1005,9 @@ class SlotMacros:
                         self._first_pages.setdefault((cell.name, tab), ring.thumb[0])
                 if covered:
                     self._resolve_covered(choices, tab, found, covered, badges)
+                    # Known pages from a partial survey could end the next walk before a hidden stack.
+                    for item in covered:
+                        self._forget_stack_pages(item, tab)
                 readings.update({item: Survey(tab, tuple(stacks), badges.get(item), item not in covered)
                                  for item, stacks in found.items()})
         return readings
@@ -1036,6 +1039,13 @@ class SlotMacros:
             if (name, tab) in self._badge_pages:
                 self._stack_pages[name, tab, badge.stars, rank] = self._badge_pages[name, tab]
             del covered[name]
+
+    def _forget_stack_pages(self, name: str, tab: int) -> None:
+        """Discard inventory hints for one ingredient. Keep badge locations for taking it out."""
+        self._first_pages.pop((name, tab), None)
+        for key in list(self._stack_pages):
+            if key[:2] == (name, tab):
+                del self._stack_pages[key]
 
     def _remember_badges(self, observation: Observation, choice: SlotChoice, tab: int) -> None:
         top = self._top(observation)
@@ -1144,12 +1154,7 @@ class SlotMacros:
         for ring in rings:
             if ring.thumb is not None:
                 pages.setdefault((ring.cell.stars, ring.cell.rank), ring.thumb[0])
-        # Drop stale hints for this ingredient and tab only, even after restart()
-        # has discarded the set of expected levels.
-        for key in list(self._stack_pages):
-            if key[:2] == (choice.name, tab) and key[2:] not in pages:
-                del self._stack_pages[key]
-        self._first_pages.pop((choice.name, tab), None)
+        self._forget_stack_pages(choice.name, tab)
         for (stars, rank), top in pages.items():
             self._stack_pages[(choice.name, tab, stars, rank)] = top
         if pages:
