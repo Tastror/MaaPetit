@@ -986,14 +986,15 @@ def _cook_entry(stove: StoveMacros, settings: Settings, entry: PlanEntry, recipe
             stove.log(f"「{entry.recipe}」{why}（已完成 {total.rounds} 轮）。")
             break
         if left and turn.available is not None and turn.available < left:
+            limit = f"按库存记录最多制作 {total.portions + turn.available} 份"
+            if not turn.available and not total.rounds:
+                return total, entry.portions, limit
+            stove.log(f"「{entry.recipe}」{limit}。")
             if not turn.available:
-                if not total.rounds:
-                    return total, entry.portions, "按可用库存最多制作 0 份"
                 total.stop_reason = "ingredients_exhausted"
                 break
             left = turn.available
             target = total.portions + left
-            stove.log(f"「{entry.recipe}」按可用库存最多制作 {target} 份。")
         choices, portions, refused = guard_slots(stove, replace(entry, choices=turn.choices, portions=left), recipes,
                                                  keep, account)
         if refused is None and rotation.hold(choices):

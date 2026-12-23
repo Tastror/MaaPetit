@@ -602,7 +602,6 @@ function ReserveRow({
   const group = id === ALL_FISH;
   const name = group ? t('cookingWorkbench.autoCookAllFish') : itemName(id);
   const levels = reserveLevels(id);
-  const starred = levels[0] !== NO_STAR_LEVEL;
   const legacy = isLegacyReserve(value) ? value : null;
   const own = !isLegacyReserve(value) && Boolean(value.stars?.length);
   const stock = reserveStock(inventory, id, value, limits);
@@ -658,18 +657,14 @@ function ReserveRow({
                   disabled={disabled}
                   onChange={(count) => onChange(level, count)}
                   label={t('cookingWorkbench.autoCookReserveLevelCount', { name, level: levelLabel(level) })}
-                  tooltip={
-                    starred
-                      ? t(
-                          !unused
-                            ? 'cookingWorkbench.autoCookReserveLevelHint'
-                            : own
-                              ? 'cookingWorkbench.autoCookReserveAllKept'
-                              : 'cookingWorkbench.autoCookReserveByDefault',
-                          { name, level: levelLabel(level) },
-                        )
-                      : undefined
-                  }
+                  tooltip={t(
+                    !unused
+                      ? 'cookingWorkbench.autoCookReserveLevelHint'
+                      : own
+                        ? 'cookingWorkbench.autoCookReserveAllKept'
+                        : 'cookingWorkbench.autoCookReserveByDefault',
+                    { name, level: levelLabel(level) },
+                  )}
                 />
                 {entry && (
                   <span className={clsx('whitespace-nowrap text-caption tabular-nums', over ? 'font-semibold text-error' : 'text-text-muted')}>

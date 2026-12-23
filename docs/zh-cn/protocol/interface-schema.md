@@ -235,14 +235,22 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `AutoCook_MaxRounds` | 制作上限 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`5`, `10`, `20`, `50`，写入 `max_rounds`；`custom`（激活 `AutoCook_CustomRounds`）、`portions`（激活 `AutoCook_SelectedPortions`）；只在 `AutoCook_Scope` 选 `selected` 时出现 |
 | `AutoCook_Scope` | 做菜范围 | `select` | `"selected"` | `selected`（当前选中的菜，`plan` 置空，激活 `AutoCook_MaxRounds`）、`plan`（按菜谱清单，激活 `AutoCook_Plan`、`AutoCook_MaxStars`、`AutoCook_Reserve`） |
 | `AutoCook_SelectedPortions` | 做菜份数 | `input` | `"5"` | 字段 `portions`（`pipeline_type: "int"`，`^[1-9][0-9]{0,2}$`），写入 `max_portions`：当前选中的菜一共做几份；只在 `AutoCook_MaxRounds` 选 `portions` 时出现 |
-| `AutoCook_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id、材料 id 数组或 null], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`materials` 的一格写数组时表示这几种都可以用（一种用完换下一种），材料 id 的位置也可以写食材组 `"group:<组>"`，`target` 只在「自动探索」页签发起时出现（只探索，0 份，同时传 `explore: true`）；任务选项里的自动做菜只做学会了的菜，不写 `target`，旧版留下的 `target: "unlock"` 条目智能体不当探索：0 份的去掉并在日志里列出，有份数的照常做 |
+| `AutoCook_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`），保存为 JSON 数组文本。每项包含菜谱 ID `recipe`、份数 `portions`，可带逐格选择 `materials` 和跟随位置 `followPrevious`。份数和库存上限见表后说明。 |
 | `AutoCook_MaxStars` | 默认可用星级 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材；`AutoCook_Reserve` 里设了 `stars` 的食材按它自己的 |
-| `AutoCook_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`）：界面上用列表编辑，保存为 JSON 文本 `{"材料 id": {"stars": [1], "keep": {"1": 4, "2": 0, "3": 6}}}`，和页签交给智能体的 `reserve` 形状相同：`stars` 是这种食材只用的星级（1～3，不给时按 `max_stars`），`keep` 是每个星级至少留几个（0～999，缺的按 0），没有星级的食材只用 `"0"` 并且不设 `stars`；旧格式 `{"材料 id": 0～999}`（所有星级合计）仍能读；只在清单里指定了这种食材的槽位遵守 |
+| `AutoCook_Reserve` | 单独保留 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`），保存为 JSON 对象文本。以食材 ID 或 `all_fish` 为键，`keep` 按星级指定保留数量，单种食材可另设 `stars`。 |
 | `AutoCook_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
 | `ShopBuy_Items` | 购买食材种类 | `checkbox` | `["meat", "egg", "milk"]` | `meat`（肉）、`egg`（蛋）、`milk`（奶） |
 | `ShopBuy_Loops` | 每种食材循环购买次数 | `select` | `"10"` | `5`, `10`, `20`, `30`, `50`, `custom`（激活 `ShopBuy_CustomLoops`） |
 | `ShopBuy_CustomLoops` | 自定义循环次数（1~999） | `input` | `"15"` | 字段 `custom_loops`（`pipeline_type: "int"`，正则 `^[1-9][0-9]{0,2}$`） |
 | `Inspect_Tag` | 采样标签 | `input` | `"fishing"` | 字段 `tag` |
+
+**自动做菜的清单与保留数量**
+
+- 新增菜品默认做 5 份。`portions` 为 1～999 时指定目标份数。界面填 0 跳过该菜，保存为字符串 `"skip"`。填 `-1`、`inf` 或在 0 时按下箭头显示 ∞，保存为数字 `-1`，做到可用食材用完。旧清单中的数字 `0` 仍按 ∞ 读取。
+- `materials` 每格可填一个食材 ID、多个候选 ID 的数组或 `null`（游戏自动放）。食材 ID 也可替换为 `"group:<组>"`。`followPrevious` 保存从 0 开始的跟随格下标。跟随格会沿用前面最近一个可选食材集合相同的槽位。示例 `{"recipe":"时鱼汤","portions":5,"materials":["41002","41002"],"followPrevious":[1]}` 中，第二格跟随第一格。编辑器同步写入 `materials`，智能体按实际选择执行。
+- `reserve` 示例为 `{"all_fish":{"keep":{"1":10,"2":-1}},"41002":{"stars":[1,2],"keep":{"1":15}}}`。`keep` 按星级 `"1"`～`"3"` 保留 0～999 个，缺省为 0，`-1` 表示 ∞（全部保留）。`all_fish` 只设 `keep`，与单种鱼逐星取保留数量较多的值。`stars` 指定单种食材可用的星级，省略时用 `max_stars`。无星级食材只用 `"0"`，省略 `stars`。旧格式 `{"食材 ID":4}` 仍按所有星级合计保留。
+- 目标份数可以超过可用库存。多选食材的库存记录完整时，按品质、可用星级和保留数量计算最多可做的份数，各格共享的库存只算一次。运行时以此为上限，保留清单原值。记录不全时交给选料流程核对。
+- 「自动探索」页签单独发送 `target: "unlock"`、`portions: 0` 和任务参数 `explore: true`，表示只探索。自动做菜任务只做学会的菜，旧清单中的 `unlock` 条目为 0 份时跳过并记录，指定正数份数时照常做菜。
 
 #### 4. 常驻辅助、自动拾取过滤与节奏挑战识别（20 项）
 
