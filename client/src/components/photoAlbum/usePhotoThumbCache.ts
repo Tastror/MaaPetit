@@ -7,14 +7,14 @@ import {
 import {
   loadPhotoPreviewUrl,
   type DecodedPreviewBlob,
-  type PhotoAlbumAccount,
+  type PhotoAlbumFolder,
 } from '@/services/photoAlbumService';
 
 interface ThumbQueueJob {
   gen: number;
   cacheKey: string;
-  uid: string;
-  uidDir: string;
+  uid: string | null;
+  directory: string;
   fileName: string;
 }
 
@@ -26,11 +26,11 @@ const MAX_THUMB_CONCURRENCY = 5;
  */
 export function usePhotoThumbCache(options: {
   open: boolean;
-  activeAccount: PhotoAlbumAccount | null;
+  activeFolder: PhotoAlbumFolder | null;
   previewEntry: PhotoAlbumEntry | null;
   previewQuality: 'preview' | 'original';
 }) {
-  const { open, activeAccount, previewEntry, previewQuality } = options;
+  const { open, activeFolder, previewEntry, previewQuality } = options;
 
   const [thumbMap, setThumbMap] = useState<Record<string, string>>({});
   const [thumbFailedMap, setThumbFailedMap] = useState<Record<string, boolean>>({});
@@ -65,11 +65,12 @@ export function usePhotoThumbCache(options: {
   }, []);
 
   useEffect(() => {
+    if (!open) return;
     return () => {
       revokeAllThumbs();
       revokePreviewUrl();
     };
-  }, [revokeAllThumbs, revokePreviewUrl]);
+  }, [open, revokeAllThumbs, revokePreviewUrl]);
 
   const pumpThumbQueue = useCallback(() => {
     while (
@@ -78,11 +79,10 @@ export function usePhotoThumbCache(options: {
     ) {
       const job = thumbQueueRef.current.shift()!;
       if (job.gen !== thumbGenRef.current) {
-        thumbQueuedKeysRef.current.delete(job.cacheKey);
         continue;
       }
       thumbActiveCountRef.current += 1;
-      void loadPhotoPreviewUrl(job.uidDir, job.fileName, job.uid)
+      void loadPhotoPreviewUrl(job.directory, job.fileName, job.uid, true)
         .then((decoded) => {
           if (job.gen !== thumbGenRef.current) {
             if (decoded) URL.revokeObjectURL(decoded.url);
@@ -101,7 +101,7 @@ export function usePhotoThumbCache(options: {
           }
         })
         .finally(() => {
-          thumbQueuedKeysRef.current.delete(job.cacheKey);
+          if (job.gen === thumbGenRef.current) thumbQueuedKeysRef.current.delete(job.cacheKey);
           thumbActiveCountRef.current -= 1;
           pumpThumbQueue();
         });
@@ -110,8 +110,8 @@ export function usePhotoThumbCache(options: {
 
   const ensureThumb = useCallback(
     (entry: PhotoAlbumEntry) => {
-      if (!activeAccount) return;
-      const cacheKey = `${activeAccount.uid}:${entry.id}`;
+      if (!open || !activeFolder) return;
+      const cacheKey = `${activeFolder.directory}:${entry.id}`;
       if (thumbUrlsRef.current.has(cacheKey) || thumbQueuedKeysRef.current.has(cacheKey)) return;
       const fileName = pickThumbSourceFile(entry);
       if (!fileName) {
@@ -122,18 +122,18 @@ export function usePhotoThumbCache(options: {
       thumbQueueRef.current.push({
         gen: thumbGenRef.current,
         cacheKey,
-        uid: activeAccount.uid,
-        uidDir: activeAccount.uidDir,
+        uid: activeFolder.uid,
+        directory: activeFolder.directory,
         fileName,
       });
       pumpThumbQueue();
     },
-    [activeAccount, pumpThumbQueue],
+    [open, activeFolder, pumpThumbQueue],
   );
 
   // Decode lightbox preview on demand and release immediately when closed or navigated away.
   useEffect(() => {
-    if (!open || !previewEntry || !activeAccount) {
+    if (!open || !previewEntry || !activeFolder) {
       revokePreviewUrl();
       setPreviewLoading(false);
       return;
@@ -149,7 +149,7 @@ export function usePhotoThumbCache(options: {
     }
     let cancelled = false;
     setPreviewLoading(true);
-    void loadPhotoPreviewUrl(activeAccount.uidDir, fileName, activeAccount.uid)
+    void loadPhotoPreviewUrl(activeFolder.directory, fileName, activeFolder.uid)
       .then((decoded) => {
         if (cancelled) {
           if (decoded) URL.revokeObjectURL(decoded.url);
@@ -171,7 +171,7 @@ export function usePhotoThumbCache(options: {
     return () => {
       cancelled = true;
     };
-  }, [open, previewEntry, previewQuality, activeAccount, revokePreviewUrl]);
+  }, [open, previewEntry, previewQuality, activeFolder, revokePreviewUrl]);
 
   return {
     thumbMap,

@@ -623,7 +623,7 @@ Section "$(Core)" SEC_CORE
       Goto upgrade_rollback_abort
     ${EndIf}
   ${EndIf}
-  ; Generated from a clean stage; never installs config/cache/logs/debug/debug_exports/assets/exports.
+  ; Generated from a clean stage; never installs config/cache/logs/debug/debug_exports/assets/exports/screenshots.
   ; SetOverwrite try avoids NSIS's interactive Abort/Retry/Ignore dialog so file-open errors flow into rollback.
   StrCpy $UpgradeInstallPhase 1
   ClearErrors

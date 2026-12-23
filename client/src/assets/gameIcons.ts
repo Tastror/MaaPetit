@@ -6,12 +6,14 @@ import navPlan from './icons/nav-plan.webp';
 import navTileArt from './icons/nav-tile-art.webp';
 import navCards from './icons/nav-cards.webp';
 import navGift from './icons/nav-gift.webp';
+import navMinigames from './icons/nav-minigames.webp';
 import navStats from './icons/nav-stats.webp';
 import navTicket from './icons/nav-ticket.webp';
 import navNpc from './icons/nav-npc.webp';
 import navShell from './icons/nav-shell.webp';
 import navFurniture from './icons/nav-furniture.webp';
 import navClothing from './icons/nav-clothing.webp';
+import navAlbum from './icons/nav-album.webp';
 import footprintIcon from './icons/footprint.png';
 import fishIcon from './icons/fish-2.webp';
 import homeWorld from './icons/home-world.webp';
@@ -29,11 +31,13 @@ export const GAME_ICONS = {
   shell: navShell,
   furniture: navFurniture,
   clothing: navClothing,
+  album: navAlbum,
   starsea: navStarsea,
   plan: navPlan,
   tileArt: navTileArt,
   cards: navCards,
   gift: navGift,
+  minigames: navMinigames,
   trophy: navStats,
   ticket: navTicket,
   fish: fishIcon,

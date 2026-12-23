@@ -2,6 +2,8 @@
 #[path = "paint.rs"]
 mod paint;
 
+pub use paint::decode_icon_bytes;
+
 use crate::Capsule;
 use windows::{
     core::Result,

@@ -1,14 +1,9 @@
 import { Fragment } from 'react';
-import { Store } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
-  CRAFT_WAY,
-  GLENN_WAY,
   livingGiftReactions,
   livingItemName,
   livingLabel,
-  livingMaterialName,
-  livingWays,
   type LivingCatalog,
   type LivingItem,
 } from '@/utils/livingCatalog';
@@ -16,7 +11,7 @@ import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
 import { GIFT_REACTIONS } from '@/utils/neighborGifts';
 import { HandbookHero, HandbookLink, HandbookSection } from '../handbook/HandbookUI';
-import { livingWayLabel } from './livingCardInfo';
+import { LivingWays } from './LivingWays';
 
 /** 一件家具或服饰的详情：基本信息、怎么获得、同套组的物品、友邻的反应 */
 export function LivingDetail({ catalog, item, owned, onToggle, onOpen, onSearchAggregator, onJumpToNeighbor }: {
@@ -61,39 +56,7 @@ export function LivingDetail({ catalog, item, owned, onToggle, onOpen, onSearchA
       </HandbookHero>
 
       <HandbookSection title={t('handbook.living.howToGet')}>
-        <ul className="space-y-2">
-          {livingWays(item).map((way) => (
-            <li key={way} className="flex flex-wrap items-center gap-2 text-sm" data-living-way={way}>
-              <span className="font-semibold text-text-primary">{livingWayLabel(way, language, t)}</span>
-              {way === CRAFT_WAY && Object.entries(item.craft ?? {}).map(([material, count]) => {
-                const name = catalog.materialName(material);
-                return (
-                  <HandbookLink key={material} icon={name}>
-                    {livingMaterialName(name, language)} ×{count}
-                  </HandbookLink>
-                );
-              })}
-              {way === GLENN_WAY && (
-                <>
-                  <span className="tabular-nums text-text-secondary">{t('handbook.coinsAmount', { price: item.glenn })}</span>
-                  {onSearchAggregator && (
-                    <button
-                      type="button"
-                      className="mp-btn mp-btn-sm"
-                      onClick={() => onSearchAggregator(item.name)}
-                    >
-                      <Store size={14} />
-                      <span>{t('handbook.living.findSeller')}</span>
-                    </button>
-                  )}
-                </>
-              )}
-              {way !== GLENN_WAY && way !== CRAFT_WAY && item.price !== undefined && item.currency && (
-                <span className="tabular-nums text-text-secondary">{item.price} {text(item.currency)}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <LivingWays catalog={catalog} item={item} onSearchAggregator={onSearchAggregator} />
       </HandbookSection>
 
       <HandbookSection title={t('handbook.living.facts')}>

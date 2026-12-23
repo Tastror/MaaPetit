@@ -31,6 +31,13 @@ export function getIsletTiers(islet: Islet): readonly number[] {
   return islet.levels ? [55, 35, 10] : [];
 }
 
+/**
+ * 有丰饶宝箱的星屿。友邻偶遇的星屿和三星岛「雪栈之屿」没有宝箱（按玩家整理的说法，issue #1471）。
+ */
+export const chestIsletIds: ReadonlySet<string> = new Set(
+  islets.filter((islet) => islet.region && islet.id !== 'boardwalk-maze-luca').map((islet) => islet.id),
+);
+
 export const isletById = new Map(islets.map((islet) => [islet.id, islet]));
 export const regions = data.regions;
 export const galaxies = data.galaxies;

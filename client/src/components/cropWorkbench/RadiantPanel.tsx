@@ -307,17 +307,11 @@ export function RadiantPanel({
                       </span>
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-caption tabular-nums">
-                        <span className="text-text-secondary">
-                          {t('cropWorkbench.radiantShareLabel')}
-                        </span>
+                    <div className="space-y-1 text-caption tabular-nums">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-text-secondary">{t('cropWorkbench.radiantShareLabel')}</span>
                         <span className="font-mono font-bold text-text-primary">
                           {(entry.shareWhenRadiant * 100).toFixed(1)}%
-                          <span className="ml-1.5 font-normal text-text-secondary">
-                            ({t('cropWorkbench.overallShort')}{' '}
-                            {(entry.overallProb * 100).toFixed(1)}%)
-                          </span>
                         </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-bg-tertiary">
@@ -328,6 +322,12 @@ export function RadiantPanel({
                           )}
                           style={{ width: `${Math.min(100, entry.shareWhenRadiant * 100)}%` }}
                         />
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-text-secondary">{t('cropWorkbench.variantGivenKing')}</span>
+                        <span className="font-mono font-bold text-text-primary">
+                          {(entry.overallProb * 100).toFixed(1)}%
+                        </span>
                       </div>
                     </div>
                   </div>

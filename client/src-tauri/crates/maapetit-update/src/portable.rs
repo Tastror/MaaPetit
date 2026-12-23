@@ -162,7 +162,14 @@ pub async fn install(state: &AppConfigState, version: &str) -> Result<(), String
                 return Err("Incomplete portable package".into());
             }
         }
-        for reserved in ["config", "debug", "cache", "assets", "recordings"] {
+        for reserved in [
+            "config",
+            "debug",
+            "cache",
+            "assets",
+            "recordings",
+            "screenshots",
+        ] {
             if extracted.join(reserved).exists() {
                 return Err("Package contains user data".into());
             }

@@ -1,26 +1,31 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import math
-import numpy as np
 from collections.abc import Callable
-from maapetit.agent.img_types import Frame
-from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+import numpy as np
+
+from maapetit.agent.coastal_vision import (
+    CoastalAdaptiveTracker,
+    detect_ocean_side,
+    extend_ocean_with_surf,
+    segment_coastal_scene,
+)
 from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.fishing_shared import _never_expired, pitch_to_top_down
 from maapetit.agent.game_view import horizontal_scale_of
-from maapetit.agent.fishing_shared import _never_expired
+from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
+from maapetit.agent.navigation.map_return import return_to_coast_via_map
+
+from .host import CoastalPatrolHost
 from .steering import _hs_kwargs, _tracker_px_per_deg_kwargs, _ocean_scan_ratio, _rewind_scan_steps
 from .state import _COASTAL_MODE_CONFIG
 
-if TYPE_CHECKING:
-    from ..coastal_fishing import CoastalFishingAction
-
 
 def _scan_360_in_place(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     *,
@@ -33,8 +38,6 @@ def _scan_360_in_place(
     """原地 360° 视觉找海（支持俯视弱海边锁定与多级递增抬头远望扫海，适配不同鼠标 DPI 并过滤顶部天空）。"""
     # 18 × 280 = 5040 px 水平总行程：即使在较低鼠标 DPI（~14 px/deg）下也能完整扫满 360°，
     # 避免低 DPI 电脑只转 2/3 圈留下盲区；高 DPI 电脑见海即早停，未早停时按精确像素步数原路回退。
-    from .. import coastal_fishing as action
-
     total_steps = 18
     step_dx = 280
     immediate_min = 0.08 if raised else 0.05
@@ -50,15 +53,15 @@ def _scan_360_in_place(
     def _seg(frame: Frame) -> tuple[Frame, Frame | None]:
         if segment_fn is not None:
             return segment_fn(frame)
-        return action.segment_coastal_scene(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+        return segment_coastal_scene(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
 
     def _eff_ocean(frame: Frame, oc: Frame, pr: Frame | None) -> Frame:
         if frame.ndim == 3 and oc.shape == frame.shape[:2]:
-            return action.extend_ocean_with_surf(frame, oc, pier_mask=pr, **_hs_kwargs(horizontal_scale_of(runtime)))
+            return extend_ocean_with_surf(frame, oc, pier_mask=pr, **_hs_kwargs(horizontal_scale_of(runtime)))
         return oc
 
     def _align_side_on_ocean(frame: Frame, ocean_mask: Frame) -> tuple[str, Frame]:
-        side = action.detect_ocean_side(frame, ocean_mask=ocean_mask)
+        side = detect_ocean_side(frame, ocean_mask=ocean_mask)
         if side is not None:
             return (side, frame)
         # Ocean is centered directly ahead/behind: turn ~90 deg so deep water sits cleanly along our flank.
@@ -70,14 +73,14 @@ def _scan_360_in_place(
         chk_f = runtime.capture()
         chk_oc, chk_pr = _seg(chk_f)
         chk_eff = _eff_ocean(chk_f, chk_oc, chk_pr)
-        return (action.detect_ocean_side(chk_f, ocean_mask=chk_eff) or fallback_side, chk_f)
+        return (detect_ocean_side(chk_f, ocean_mask=chk_eff) or fallback_side, chk_f)
 
     def _restore_top_down_pitch() -> None:
         nonlocal restored_pitch
         if total_up_dy <= 0 or restored_pitch or runtime.stopped:
             return
         restore_steps = max(8, int(math.ceil((total_up_dy + 600) / 200.0)))
-        action.pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=restore_steps, dy_step=200)
+        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=restore_steps, dy_step=200)
         restored_pitch = True
 
     try:
@@ -212,7 +215,7 @@ def _scan_360_in_place(
 
 
 def _reacquire_lost_coast(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     last_ocean_side: str,
@@ -231,13 +234,11 @@ def _reacquire_lost_coast(
            Without pier recovery, probes up to 4 bounded outward headings with motion-guarded walking and boulder
            sidestepping; returns `(None, False)` if all probes fail so patrol stops safely.
         """
-    from .. import coastal_fishing as action
-
     adapter.release()
     scan_sign = -1 if last_ocean_side == "left" else 1
 
     def _align_side_on_ocean(frame, ocean_mask) -> str:
-        side = action.detect_ocean_side(frame, ocean_mask=ocean_mask)
+        side = detect_ocean_side(frame, ocean_mask=ocean_mask)
         if side is not None:
             return side
         # Ocean is centered directly ahead/behind: turn ~90 deg away from last_ocean_side
@@ -248,8 +249,8 @@ def _reacquire_lost_coast(
             _nav_ctrl.relative_camera(runtime.controller, -scan_sign * 240, 0)
             runtime.sleep(0.08)
         chk_f = runtime.capture()
-        chk_oc, _ = action.segment_coastal_scene(chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
-        return action.detect_ocean_side(chk_f, ocean_mask=chk_oc) or last_ocean_side
+        chk_oc, _ = segment_coastal_scene(chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+        return detect_ocean_side(chk_f, ocean_mask=chk_oc) or last_ocean_side
 
     # 1. Clean in-place 360-degree top-down camera scan first (with peak-sliver + surf lock).
     found_side, ok, _ = self._scan_360_in_place(
@@ -282,11 +283,11 @@ def _reacquire_lost_coast(
 
     # 1.5. 仅在巡逻中途确认过海岸（allow_map_return=True）且原地扫海无果时，复用大地图定位并追踪返海。
     if allow_map_return:
-        map_side, map_ok, updated_name = action.return_to_coast_via_map(
+        map_side, map_ok, updated_name = return_to_coast_via_map(
             runtime,
             adapter,
             player_name=self._cached_player_name,
-            segment_fn=lambda f: action.segment_coastal_scene(
+            segment_fn=lambda f: segment_coastal_scene(
                 f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )[0],
             label="海岸巡逻自动钓鱼",
@@ -313,11 +314,11 @@ def _reacquire_lost_coast(
             _nav_ctrl.relative_camera(runtime.controller, scan_sign * 240, 0)
             runtime.sleep(0.08)
             f_turn = runtime.capture()
-            oc_turn, _ = action.segment_coastal_scene(
+            oc_turn, _ = segment_coastal_scene(
                 f_turn, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
             if float(np.mean(oc_turn > 0)) >= 0.05:
-                action.pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
+                pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
                 return (_align_side_on_ocean(f_turn, oc_turn), True)
 
         walk_res = self._walk_guarded(
@@ -333,10 +334,10 @@ def _reacquire_lost_coast(
             return (None, False)
         if walk_res == "ocean":
             f_hit = runtime.capture()
-            oc_hit, _ = action.segment_coastal_scene(
+            oc_hit, _ = segment_coastal_scene(
                 f_hit, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
-            action.pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
+            pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
             return (_align_side_on_ocean(f_hit, oc_hit), True)
         if walk_res == "stalled":
             # Blocked by a boulder/tree/fence: immediately back off and sidestep around it.
@@ -364,10 +365,10 @@ def _reacquire_lost_coast(
                 return (None, False)
             if strafe_res == "ocean":
                 f_hit = runtime.capture()
-                oc_hit, _ = action.segment_coastal_scene(
+                oc_hit, _ = segment_coastal_scene(
                     f_hit, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
-                action.pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
+                pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
                 return (_align_side_on_ocean(f_hit, oc_hit), True)
 
     return (None, False)

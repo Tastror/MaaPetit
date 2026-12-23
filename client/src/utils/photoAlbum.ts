@@ -19,9 +19,10 @@ export interface DecodedPhotoResult extends DecodedImageFormat {
 }
 
 export interface PhotoAlbumEntry {
-  /** Filename stem without extension (typically a 13-digit ms Unix timestamp). */
+  /** Plain images use their full filename as the id, including the extension. */
+  imageFile?: string;
   id: string;
-  /** Parsed capture time in ms since Unix epoch, or null when stem is non-timestamp. */
+  /** Local capture time or file modification time in epoch milliseconds, if available. */
   timestampMs: number | null;
   /** Original lossless `.cache` filename if present. */
   cacheFile: string | null;
@@ -47,6 +48,7 @@ export interface ForbiddenExportGuardPaths {
   phDataDir?: string | null;
   uidDir?: string | null;
   sourceDir?: string | null;
+  screenshotDirs?: readonly string[];
 }
 
 const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -219,7 +221,10 @@ export function groupPhDataEntries(
     else if (ext === '.tn') entry.tnFile = name;
   }
 
-  const list = Array.from(byStem.values());
+  return sortPhotoEntries(Array.from(byStem.values()), sortOrder);
+}
+
+export function sortPhotoEntries(list: PhotoAlbumEntry[], sortOrder: 'newest' | 'oldest') {
   const dir = sortOrder === 'newest' ? -1 : 1;
   list.sort((a, b) => {
     const ta = a.timestampMs;
@@ -239,6 +244,7 @@ export function pickExportSourceFile(
   entry: PhotoAlbumEntry,
   quality: PhotoExportQuality,
 ): string | null {
+  if (entry.imageFile) return entry.imageFile;
   if (quality === 'compressed') {
     return entry.upFile ?? entry.cacheFile ?? entry.tnFile;
   }
@@ -247,12 +253,12 @@ export function pickExportSourceFile(
 
 /** Pick the fastest thumbnail file for the gallery grid. */
 export function pickThumbSourceFile(entry: PhotoAlbumEntry): string | null {
-  return entry.tnFile ?? entry.upFile ?? entry.cacheFile;
+  return entry.imageFile ?? entry.tnFile ?? entry.upFile ?? entry.cacheFile;
 }
 
 /** Pick the crispest preview file for the lightbox modal (prefers `.up` ~300KB for fast open). */
 export function pickPreviewSourceFile(entry: PhotoAlbumEntry): string | null {
-  return entry.upFile ?? entry.cacheFile ?? entry.tnFile;
+  return entry.imageFile ?? entry.upFile ?? entry.cacheFile ?? entry.tnFile;
 }
 
 function pad2(n: number): string {
@@ -281,6 +287,7 @@ export function formatPhotoDateOnly(timestampMs: number | null): string {
 
 /** Build a clean, sortable export filename (e.g. `20261204_120449_579.png`). */
 export function buildExportFileName(entry: PhotoAlbumEntry, ext: string): string {
+  if (entry.imageFile) return entry.imageFile;
   const safeExt = ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
   if (entry.timestampMs !== null) {
     const d = new Date(entry.timestampMs);
@@ -332,6 +339,7 @@ export function formatByteSize(bytes: number): string {
 
 /** Normalize a directory path for cross-platform string operations. */
 export function cleanDirPath(input: string): string {
+  if (/^(?:[a-z]:)?[\\/]$/i.test(input.trim())) return input.trim();
   return input.trim().replace(/^["']+|["']+$/g, '').replace(/[\\/]+$/, '');
 }
 
@@ -347,7 +355,7 @@ export function directoryDisplayName(input: string): string {
  */
 export function normalizePathForCompare(input: string): string {
   const cleaned = cleanDirPath(input).replace(/\\/g, '/');
-  if (!cleaned) return '';
+  if (!cleaned || cleaned === '/') return cleaned;
 
   const isUnc = cleaned.startsWith('//');
   const driveMatch = cleaned.match(/^([a-zA-Z]:)(?:\/(.*))?$/);
@@ -425,6 +433,7 @@ export function deriveProtectedGameRoots(guards: ForbiddenExportGuardPaths): str
       add(guards.sourceDir);
     }
   }
+  guards.screenshotDirs?.forEach(add);
   return roots;
 }
 
@@ -438,6 +447,8 @@ export function isForbiddenExportTarget(
 ): boolean {
   const cleanTarget = cleanDirPath(targetDir);
   if (!cleanTarget) return false;
+  // Screenshot browsing may start before the first game album scan.
+  if (/(?:^|\/)(?:petitplanet game|petitplanet_data|phdata)(?:\/|$)/i.test(normalizePathForCompare(cleanTarget))) return true;
   const protectedRoots = deriveProtectedGameRoots(guards);
   return protectedRoots.some((root) => isSameOrSubPath(cleanTarget, root));
 }

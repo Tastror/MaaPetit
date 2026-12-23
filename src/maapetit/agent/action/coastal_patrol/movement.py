@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import numpy as np
-from maapetit.agent.coastal_ai import PierDetected
-from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+from maapetit.agent.coastal_ai import PierDetected, analyze_pier_obstacle
+from maapetit.agent.coastal_vision import (
+    CoastalAdaptiveTracker,
+    analyze_coastline,
+    coastal_scene_motion,
+    extend_ocean_with_surf,
+    segment_coastal_scene,
+    segment_open_ocean,
+)
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
+from maapetit.agent.task_control import task_time
+
 from .steering import _hs_kwargs, _ahead_corridor_water_ratio
 
 
@@ -62,8 +72,6 @@ def _walk_guarded(
 
         Returns `"stopped" | "ocean" | "ocean_lost" | "stalled" | "done"`.
         """
-    from .. import coastal_fishing as action
-
     bindings = [adapter.bindings.get(name) for name in key_names]
     if not bindings:
         return "done"
@@ -71,7 +79,7 @@ def _walk_guarded(
     prev_f = runtime.capture()
     stall_ticks = 0
     pressed = []
-    t0 = action.task_time.monotonic()
+    t0 = task_time.monotonic()
     try:
         for b in bindings:
             adapter._down(b)
@@ -85,13 +93,13 @@ def _walk_guarded(
             cur_f = runtime.capture()
             oc = None
             if stop_on_ocean or stop_on_front_ocean or stop_on_shore_lane or stop_on_pier:
-                oc, pier_m = action.segment_coastal_scene(
+                oc, pier_m = segment_coastal_scene(
                     cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
                 oh, ow = oc.shape[:2]
                 front_corridor = oc[: int(oh * 0.58), int(ow * 0.25) : int(ow * 0.75)]
                 if stop_on_pier and pier_m is not None:
-                    p_guard = action.analyze_pier_obstacle(pier_m)
+                    p_guard = analyze_pier_obstacle(pier_m)
                     if isinstance(p_guard, PierDetected) and (
                         p_guard.near_feet_px >= 2500 or p_guard.blocking_center
                     ):
@@ -99,10 +107,10 @@ def _walk_guarded(
                 if stop_on_front_ocean and _ahead_corridor_water_ratio(oc) >= 0.22:
                     return "ocean"
                 if stop_on_shore_lane and ocean_side in ("left", "right"):
-                    steer_oc = action.extend_ocean_with_surf(
+                    steer_oc = extend_ocean_with_surf(
                         cur_f, oc, pier_mask=pier_m, **_hs_kwargs(horizontal_scale_of(runtime)),
                     )
-                    coast_g = action.analyze_coastline(
+                    coast_g = analyze_coastline(
                         cur_f,
                         ocean_side,
                         desired_offset_px=desired_offset_px,
@@ -129,10 +137,10 @@ def _walk_guarded(
                         return "ocean"
             if stop_if_ocean_lost:
                 if oc is None:
-                    oc = action.segment_open_ocean(cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+                    oc = segment_open_ocean(cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
                 if float(np.mean(oc > 0)) < min_ocean_ratio:
                     return "ocean_lost"
-            mot = action.coastal_scene_motion(
+            mot = coastal_scene_motion(
                 prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc,
                 **_hs_kwargs(horizontal_scale_of(runtime)),
             )
@@ -145,7 +153,7 @@ def _walk_guarded(
                     return "stalled"
             else:
                 stall_ticks = 0
-            if (action.task_time.monotonic() - t0) >= max_duration_s:
+            if (task_time.monotonic() - t0) >= max_duration_s:
                 break
     finally:
         for b in reversed(pressed):

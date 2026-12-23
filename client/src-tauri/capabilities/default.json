@@ -71,7 +71,15 @@
       "identifier": "fs:allow-rename",
       "allow": [{ "path": "**/*" }]
     },
-    "fs:allow-stat",
+    {
+      "identifier": "fs:allow-stat",
+      "allow": [
+        { "path": "**/*.[pP][nN][gG]" },
+        { "path": "**/*.[jJ][pP][gG]" },
+        { "path": "**/*.[jJ][pP][eE][gG]" },
+        { "path": "**/*.[wW][eE][bB][pP]" }
+      ]
+    },
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
     "dialog:default",

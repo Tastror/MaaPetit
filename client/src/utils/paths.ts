@@ -89,8 +89,8 @@ export async function getDataPath(): Promise<string> {
     cachedDataPath = await invoke<string>('get_data_dir');
     return cachedDataPath;
   } catch {
-    cachedDataPath = '.';
-    return cachedDataPath;
+    // A transient desktop lookup failure must be retryable on the next scan.
+    return '.';
   }
 }
 

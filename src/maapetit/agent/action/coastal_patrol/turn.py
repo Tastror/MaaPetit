@@ -1,14 +1,24 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import numpy as np
-from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+from maapetit.agent.coastal_vision import (
+    CoastalAdaptiveTracker,
+    analyze_coastline,
+    detect_ocean_side,
+    extend_ocean_with_surf,
+    segment_coastal_scene,
+    segment_open_ocean,
+)
 from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.fishing_shared import pitch_to_top_down
 from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
+from maapetit.agent.task_control import task_time
+
+from .host import CoastalPatrolHost
 from .steering import (
     _hs_kwargs,
     _SMOOTH_TURN_BACKOFF_S,
@@ -19,12 +29,9 @@ from .steering import (
 )
 from .state import _COASTAL_MODE_CONFIG
 
-if TYPE_CHECKING:
-    from ..coastal_fishing import CoastalFishingAction
-
 
 def _backoff_before_smooth_turn(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -52,7 +59,7 @@ def _backoff_before_smooth_turn(
 
 
 def _smooth_turn_around(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     old_ocean_side: str,
@@ -73,14 +80,12 @@ def _smooth_turn_around(
           回正已转出的累计水平视角（`_unwind_yaw` 内部自动取负 `rem = -int(yaw_dx)`），
           避免回退 `_do_turnaround` 时带着歪角继续倒退和再转 180°。
         """
-    from .. import coastal_fishing as action
-
     self._last_smooth_turn_net_yaw_dx = 0
     if old_ocean_side not in ("left", "right") or runtime.stopped:
         return (old_ocean_side, False)
     cfg = config
     servo = SmoothTurnServo(old_ocean_side, config=cfg, close_to_rock=bool(close_to_rock))
-    t0 = action.task_time.monotonic()
+    t0 = task_time.monotonic()
     final_reason = ""
     locked = False
     final_side: str | None = None
@@ -103,7 +108,7 @@ def _smooth_turn_around(
             if runtime.stopped:
                 return (old_ocean_side, False)
             if servo.stage == "backoff":
-                b_step = servo.step(now=action.task_time.monotonic())
+                b_step = servo.step(now=task_time.monotonic())
                 if b_step.backoff_s > 0.0:
                     back_res = self._backoff_before_smooth_turn(
                         runtime,
@@ -117,7 +122,7 @@ def _smooth_turn_around(
                 continue
 
             if servo.stage == "rollback":
-                rb = servo.step(now=action.task_time.monotonic())
+                rb = servo.step(now=task_time.monotonic())
                 final_reason = rb.reason
                 if rb.action == "rollback" and rb.yaw_dx != 0:
                     _send_yaw(int(rb.yaw_dx))
@@ -140,31 +145,31 @@ def _smooth_turn_around(
             if servo.progress_yaw_dx >= min(cfg.converge_start_dx, cfg.min_turn_dx):
                 cur_f = runtime.capture()
                 if cur_f.ndim == 3 and cur_f.size > 0:
-                    raw_oc, pier_m = action.segment_coastal_scene(
+                    raw_oc, pier_m = segment_coastal_scene(
                         cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
                     )
-                    oc = action.extend_ocean_with_surf(
+                    oc = extend_ocean_with_surf(
                         cur_f, raw_oc, pier_mask=pier_m, **_hs_kwargs(horizontal_scale_of(runtime)),
                     )
                     oc_px = int(np.count_nonzero(oc))
                     ahead_w = _ahead_corridor_water_ratio(oc)
                     if oc_px >= cfg.min_ocean_px:
-                        obs_side = action.detect_ocean_side(cur_f, ocean_mask=oc)
-                    c_tgt = action.analyze_coastline(
+                        obs_side = detect_ocean_side(cur_f, ocean_mask=oc)
+                    c_tgt = analyze_coastline(
                         cur_f, servo.new_side, desired_offset_px=desired_offset_px, ocean_mask=oc
                     )
                     has_ahead = bool(c_tgt.has_ahead_coast)
                     err_x = c_tgt.steer_err_x
                     inland_r = float(c_tgt.inland_ocean_ratio)
                     if obs_side in ("left", "right") and obs_side != servo.new_side:
-                        c_any = action.analyze_coastline(
+                        c_any = analyze_coastline(
                             cur_f, obs_side, desired_offset_px=desired_offset_px, ocean_mask=oc
                         )
                         any_ahead = bool(c_any.has_ahead_coast)
                         any_err = c_any.steer_err_x
 
             st = servo.step(
-                now=action.task_time.monotonic(),
+                now=task_time.monotonic(),
                 obs_side=obs_side,
                 oc_px=oc_px,
                 has_ahead_coast=has_ahead,
@@ -195,7 +200,7 @@ def _smooth_turn_around(
             return (old_ocean_side, False)
 
         # 压回最俯视后严格复核海面像素/占比、前向岸线与前向走廊水比，防止面向深海或 90° 湾口误报成功。
-        action.pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=2, dy_step=150)
+        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=2, dy_step=150)
         if runtime.stopped:
             return (old_ocean_side, False)
         post_side: str | None = None
@@ -210,10 +215,10 @@ def _smooth_turn_around(
             chk_f = runtime.capture()
             if chk_f.ndim != 3 or chk_f.size == 0:
                 break
-            chk_raw, chk_pier = action.segment_coastal_scene(
+            chk_raw, chk_pier = segment_coastal_scene(
                 chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
-            chk_oc = action.extend_ocean_with_surf(
+            chk_oc = extend_ocean_with_surf(
                 chk_f, chk_raw, pier_mask=chk_pier, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
             post_ocean_px = int(np.count_nonzero(chk_oc))
@@ -223,9 +228,9 @@ def _smooth_turn_around(
                 post_ocean_px >= cfg.min_ocean_px
                 and post_ocean_ratio >= float(cfg.min_verify_ocean_ratio)
             ):
-                obs_chk = action.detect_ocean_side(chk_f, ocean_mask=chk_oc)
+                obs_chk = detect_ocean_side(chk_f, ocean_mask=chk_oc)
                 if obs_chk == servo.new_side:
-                    c_post = action.analyze_coastline(
+                    c_post = analyze_coastline(
                         chk_f,
                         servo.new_side,
                         desired_offset_px=desired_offset_px,
@@ -292,7 +297,7 @@ def _smooth_turn_around(
             self._unwind_yaw(runtime, sent_yaw_dx)
         adapter.release()
 
-    elapsed_s = max(0.0, action.task_time.monotonic() - t0)
+    elapsed_s = max(0.0, task_time.monotonic() - t0)
     side_cn = "右侧" if final_side == "right" else "左侧"
     mode_cn = "平滑回拉" if final_reason.startswith("rollback") else "闭环锁定"
     runtime.log(
@@ -303,7 +308,7 @@ def _smooth_turn_around(
 
 
 def _try_smooth_turn_with_streak(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -358,7 +363,7 @@ def _try_smooth_turn_with_streak(
 
 
 def _turn_around(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     old_ocean_side: str,
@@ -379,8 +384,6 @@ def _turn_around(
         3. Best-heading rewind fallback if a full sweep finishes without strict lock so the
            camera never spins 360 deg back into the same dead end.
         """
-    from .. import coastal_fishing as action
-
     adapter.release()
     new_side = "right" if old_ocean_side == "left" else "left"
     inland_key = "right" if old_ocean_side == "left" else "left"
@@ -504,9 +507,9 @@ def _turn_around(
         runtime.sleep(0.085)
         if step >= min_steps:
             frame = runtime.capture()
-            ocean = action.segment_open_ocean(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
-            steer_ocean = action.extend_ocean_with_surf(frame, ocean, **_hs_kwargs(horizontal_scale_of(runtime)))
-            coast = action.analyze_coastline(
+            ocean = segment_open_ocean(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+            steer_ocean = extend_ocean_with_surf(frame, ocean, **_hs_kwargs(horizontal_scale_of(runtime)))
+            coast = analyze_coastline(
                 frame,
                 new_side,
                 desired_offset_px=desired_offset_px,
@@ -531,9 +534,9 @@ def _turn_around(
                     if runtime.stopped:
                         return new_side
                     frame2 = runtime.capture()
-                    ocean2 = action.segment_open_ocean(frame2, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
-                    steer_ocean2 = action.extend_ocean_with_surf(frame2, ocean2, **_hs_kwargs(horizontal_scale_of(runtime)))
-                    coast2 = action.analyze_coastline(
+                    ocean2 = segment_open_ocean(frame2, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+                    steer_ocean2 = extend_ocean_with_surf(frame2, ocean2, **_hs_kwargs(horizontal_scale_of(runtime)))
+                    coast2 = analyze_coastline(
                         frame2,
                         new_side,
                         desired_offset_px=desired_offset_px,
@@ -557,7 +560,7 @@ def _turn_around(
             runtime.sleep(0.06)
 
     self._last_turnaround_found_coast = bool(locked or best_step is not None)
-    action.pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
+    pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
     side_cn = "右侧" if new_side == "right" else "左侧"
     if not self._last_turnaround_found_coast:
         runtime.log("掉头环顾暂未看到深海，准备启动绕障寻海恢复。", detail=True)

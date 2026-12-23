@@ -10,6 +10,7 @@ from unittest import mock
 from urllib.parse import unquote
 
 from maapetit import mcp as mcp_server
+from maapetit.mcp import config_store, shared
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -412,7 +413,7 @@ class McpReadManualTests(unittest.TestCase):
                 "支持三种模式。\n",
                 encoding="utf-8",
             )
-            with mock.patch.object(mcp_server, "ROOT", fake_root):
+            with mock.patch.object(shared, "ROOT", fake_root):
                 listing = mcp_server.read_manual({})
                 self.assertEqual(listing, {"sections": ["快速开始", "自动钓鱼"]})
 
@@ -433,7 +434,7 @@ class McpReadManualTests(unittest.TestCase):
                 "# 自动钓鱼\n\n## 海岸巡逻\n沿深水线巡航。\n",
                 encoding="utf-8",
             )
-            with mock.patch.object(mcp_server, "ROOT", fake_root):
+            with mock.patch.object(shared, "ROOT", fake_root):
                 listing = mcp_server.read_manual({})
                 slugs = [page["slug"] for page in listing["pages"]]
                 self.assertEqual(slugs, ["manual", "manual/features/fishing"])
@@ -488,8 +489,10 @@ class McpRequestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "mxu-MaaPetit.json"
             backups = Path(tmp) / "ai-backups"
-            with mock.patch.multiple(mcp_server, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True,
-                                     running=lambda: False):
+            with (
+                mock.patch.multiple(shared, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
+            ):
                 for invalid in (
                     None, [], {"settings": None}, {"instances": None}, {"instances": ["private"]},
                     {"instances": [{"tasks": None}]}, {"instances": [{"tasks": [None]}]},
@@ -557,8 +560,8 @@ class McpRequestTests(unittest.TestCase):
                 self.assertFalse(result["isError"], result)
 
     def test_invalid_task_name_is_rejected_before_a_write_tool_runs(self):
-        with mock.patch.object(mcp_server, "ALLOW_WRITE", True), \
-             mock.patch.object(mcp_server, "writable_config") as writable:
+        with mock.patch.object(shared, "ALLOW_WRITE", True), \
+             mock.patch.object(config_store, "writable_config") as writable:
             result = mcp_server.handle({
                 "method": "tools/call",
                 "params": {"name": "add_task", "arguments": {"page": "默认", "task": {}}},
@@ -581,8 +584,10 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             request = {"method": "tools/call", "params": {
                 "name": "set_task_enabled", "arguments": {"page": "A", "task": "claim_mail", "enabled": False},
             }}
-            with mock.patch.multiple(mcp_server, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True,
-                                     running=mock.Mock(return_value=False)):
+            with (
+                mock.patch.multiple(shared, CONFIG=config, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
+            ):
                 lock = config.with_name("host.lock")
                 self.assertTrue(mcp_server.get_setup_status({})["can_write"])
                 self.assertFalse(lock.exists())
@@ -667,10 +672,10 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             with mock.patch.object(Path, "read_text", deny_pid_text), \
                  mock.patch.object(Path, "read_bytes", deny_pid_bytes):
                 self.assertTrue(mcp_server._linux_running(proc))
-                with mock.patch.object(mcp_server.os, "name", "posix"), \
-                     mock.patch.object(mcp_server.sys, "platform", "linux"), \
-                     mock.patch.object(mcp_server, "ALLOW_WRITE", True), \
-                     mock.patch.object(mcp_server, "_linux_running", lambda _orig=mcp_server._linux_running: _orig(proc)):
+                with mock.patch.object(config_store.os, "name", "posix"), \
+                     mock.patch.object(config_store.sys, "platform", "linux"), \
+                     mock.patch.object(shared, "ALLOW_WRITE", True), \
+                     mock.patch.object(config_store, "_linux_running", lambda _orig=config_store._linux_running: _orig(proc)):
                     with self.assertRaisesRegex(mcp_server.ToolError, "正在运行"):
                         mcp_server.set_task_enabled({"page": "A", "task": "claim_mail", "enabled": False})
 
@@ -680,9 +685,9 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
     def test_windows_running_handles_localized_tasklist_output_as_bytes(self):
         no_match = "信息: 没有运行的任务匹配指定标准。\r\n".encode("gbk")
         with (
-            mock.patch.object(mcp_server.os, "name", "nt"),
-            mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True),
-            mock.patch.object(mcp_server.subprocess, "run") as run,
+            mock.patch.object(config_store.os, "name", "nt"),
+            mock.patch.object(config_store.subprocess, "CREATE_NO_WINDOW", 0, create=True),
+            mock.patch.object(config_store.subprocess, "run") as run,
         ):
             run.return_value = mock.Mock(returncode=0, stdout=no_match)
             self.assertFalse(mcp_server.running())
@@ -696,9 +701,9 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
 
     def test_windows_running_fails_closed_on_nonzero_exit(self):
         fake_res = mock.Mock(returncode=1, stdout=b"Access denied")
-        with mock.patch.object(mcp_server.os, "name", "nt"), \
-             mock.patch.object(mcp_server.subprocess, "run", return_value=fake_res), \
-             mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True):
+        with mock.patch.object(config_store.os, "name", "nt"), \
+             mock.patch.object(config_store.subprocess, "run", return_value=fake_res), \
+             mock.patch.object(config_store.subprocess, "CREATE_NO_WINDOW", 0, create=True):
             self.assertTrue(mcp_server.running())
 
     def test_backup_rotation_keeps_the_current_snapshot_and_newest_history(self):
@@ -714,13 +719,13 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             # Same-second names sort backwards. Simulate a clock rollback as well.
             future = path.stat().st_mtime + 3600
             history = []
-            for i in range(mcp_server.MAX_BACKUPS):
+            for i in range(shared.MAX_BACKUPS):
                 item = backups / f"mxu-MaaPetit-20260101-120000-{255 - i:06x}.json"
                 item.write_text(json.dumps({"revision": i}), encoding="utf-8")
                 stamp = future + i * 2
                 os.utime(item, (stamp, stamp))
                 history.append(item)
-            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=path, BACKUPS=backups), \
+            with mock.patch.multiple(shared, ROOT=root, CONFIG=path, BACKUPS=backups), \
                  mock.patch("maapetit.mcp.config_store.datetime") as clock, \
                  mock.patch("maapetit.mcp.config_store.uuid4") as uid:
                 clock.now.return_value = datetime(2026, 1, 1, 12)
@@ -740,7 +745,7 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             backups.mkdir()
             old = backups / "mxu-MaaPetit-20260101-120000-abcdef.json"
             old.write_bytes(b'{"revision": 0}')
-            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=backups, MAX_BACKUPS=1):
+            with mock.patch.multiple(shared, ROOT=root, CONFIG=config, BACKUPS=backups, MAX_BACKUPS=1):
                 for operation in ("tempfile.mkstemp", "json.dump", "os.replace"):
                     with self.subTest(operation=operation):
                         with mock.patch(operation, side_effect=PermissionError("busy")):
@@ -768,7 +773,7 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             root = Path(tmp)
             config = root / "mxu-MaaPetit.json"
             config.write_bytes(b'{"revision": 0}')
-            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"), \
+            with mock.patch.multiple(shared, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"), \
                  mock.patch("maapetit.mcp.config_store.datetime") as clock, \
                  mock.patch("maapetit.mcp.config_store.uuid4") as uid:
                 clock.now.return_value = datetime(2026, 1, 1, 12)
@@ -792,7 +797,7 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
                 "instances": [{"encryptedValues": {"pass": "unsafe"}, "args": "unsafe"}],
             }
             config.write_text(json.dumps(original), encoding="utf-8")
-            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"):
+            with mock.patch.multiple(shared, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"):
                 with self.assertRaisesRegex(mcp_server.ToolError, "桌面端"):
                     mcp_server.save_config(original)
                 self.assertEqual(mcp_server.read_json(config), original)
@@ -818,7 +823,7 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
                 },
             }}
             path.write_text(json.dumps(config), encoding="utf-8")
-            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=path, BACKUPS=root / "ai-backups"):
+            with mock.patch.multiple(shared, ROOT=root, CONFIG=path, BACKUPS=root / "ai-backups"):
                 backup = root / mcp_server.save_config(config)
             for source in (path, backup):
                 self.assertEqual(mcp_server.read_json(source)["settings"], {
@@ -851,10 +856,10 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
 
             running_mock = mock.Mock(return_value=False)
-            with mock.patch.object(mcp_server, "CONFIG", cfg_path), \
-                 mock.patch.object(mcp_server, "BACKUPS", Path(tmp) / "backups"), \
-                 mock.patch.object(mcp_server, "ALLOW_WRITE", True), \
-                 mock.patch.object(mcp_server, "running", running_mock):
+            with mock.patch.object(shared, "CONFIG", cfg_path), \
+                 mock.patch.object(shared, "BACKUPS", Path(tmp) / "backups"), \
+                 mock.patch.object(shared, "ALLOW_WRITE", True), \
+                 mock.patch.object(config_store, "running", running_mock):
                 status = mcp_server.get_setup_status({})
                 self.assertEqual(running_mock.call_count, 1)
                 self.assertTrue(status["can_write"])
@@ -863,7 +868,7 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
                 self.assertNotIn("daily_routine", page_tasks)
 
                 original_bytes = cfg_path.read_bytes()
-                with mock.patch.object(mcp_server, "save_config") as save_mock:
+                with mock.patch.object(config_store, "save_config") as save_mock:
                     with self.assertRaises(mcp_server.ToolError):
                         mcp_server.set_task_enabled({"page": "默认配置", "task": "daily_routine", "enabled": True})
                     with self.assertRaises(mcp_server.ToolError):
@@ -911,8 +916,8 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
                 }],
             }
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
-            with mock.patch.object(mcp_server, "CONFIG", cfg_path), \
-                 mock.patch.object(mcp_server, "running", return_value=False):
+            with mock.patch.object(shared, "CONFIG", cfg_path), \
+                 mock.patch.object(config_store, "running", return_value=False):
                 status = mcp_server.get_setup_status({})
                 self.assertEqual(
                     status["pages"][0]["tasks"],

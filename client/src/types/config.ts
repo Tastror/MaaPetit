@@ -41,6 +41,7 @@ export interface SchedulePolicy {
   enabled: boolean; // 是否启用
   weekdays: number[]; // 重复日期 (0-6, 0=周日)
   times: string[]; // 开始时间点 ("HH:mm"，已排序去重)
+  endTimes?: Record<string, string>; // 开始时间 → 结束时间，较早的结束时间指次日
 }
 
 // 保存的任务配置
@@ -135,7 +136,7 @@ export interface RecentlyClosedInstance {
 // MirrorChyan 更新频道
 export type UpdateChannel = 'stable' | 'beta';
 
-// The game clock is independent of the Community Market data source.
+// The game clock can guide the market. Market choices never change the clock.
 export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
 export type GameServer = typeof GAME_SERVERS[number];
 
@@ -154,12 +155,40 @@ export const AGGREGATOR_SOURCES: readonly AggregatorSource[] = [
   'gameta_cht',
 ];
 
-export const defaultAggregatorSource: AggregatorSource = 'cn';
+export type AggregatorSourcePreference = 'auto' | AggregatorSource;
 
-export function normalizeAggregatorSource(value: unknown): AggregatorSource {
-  return typeof value === 'string' && AGGREGATOR_SOURCES.includes(value as AggregatorSource)
-    ? (value as AggregatorSource)
-    : defaultAggregatorSource;
+const recommendationReasons = ['timezone', 'region', 'language', 'fallback'] as const;
+
+export interface AggregatorRecommendation {
+  source: AggregatorSource;
+  reason: typeof recommendationReasons[number];
+}
+
+export const fallbackRecommendation: AggregatorRecommendation = { source: 'cn', reason: 'fallback' };
+
+export function normalizeAggregatorPreference(value: unknown): AggregatorSourcePreference {
+  return AGGREGATOR_SOURCES.find((source) => source === value) ?? 'auto';
+}
+
+export function marketSourceForServer(server: GameServer): AggregatorSource {
+  return server === 'cn' ? 'cn' : `gameta_${server}`;
+}
+
+export function resolveMarketSettings(
+  preference: unknown,
+  gameServer: GameServer | undefined,
+  hint: AggregatorRecommendation | undefined,
+) {
+  const recommendation = hint && AGGREGATOR_SOURCES.includes(hint.source) && recommendationReasons.includes(hint.reason)
+    ? hint : fallbackRecommendation;
+  const aggregatorSourcePreference = normalizeAggregatorPreference(preference);
+  const automaticSource = gameServer ? marketSourceForServer(gameServer) : recommendation.source;
+  return {
+    gameServer,
+    aggregatorRecommendation: recommendation,
+    aggregatorSourcePreference,
+    aggregatorSource: aggregatorSourcePreference === 'auto' ? automaticSource : aggregatorSourcePreference,
+  };
 }
 
 // 截图帧率类型
@@ -613,8 +642,8 @@ export interface AppSettings {
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
-  /** 社区市场（聚合站）数据源，默认 cn（中国服） */
-  aggregatorSource?: AggregatorSource;
+  /** 持久化选区偏好，自动模式下由主机和游戏区服决定实际数据源。 */
+  aggregatorSource?: AggregatorSourcePreference;
   gameServer?: GameServer;
 }
 
@@ -705,7 +734,7 @@ export const defaultConfig: MxuConfig = {
     lastCacheCleanupAt: 0,
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
-    aggregatorSource: defaultAggregatorSource,
+    aggregatorSource: 'auto',
     helpImproveSoftware: false,
     helpImproveUsageTelemetry: false,
     helpImproveCoastalSamples: false,

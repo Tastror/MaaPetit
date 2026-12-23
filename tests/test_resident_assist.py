@@ -211,7 +211,7 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
                 del frame, exact
                 if roi == FOOTPRINTS_HEADER_ROI and keywords == FOOTPRINTS_HEADER_KEYWORDS:
                     return SimpleNamespace(text="足迹手册", box=(40, 20, 120, 40))
-                if roi == FOOTPRINTS_CARDS_ROI and keywords == "领取" and remaining_cards[0] > 0:
+                if roi == FOOTPRINTS_CARDS_ROI and "领取" in ((keywords,) if isinstance(keywords, str) else keywords) and remaining_cards[0] > 0:
                     return SimpleNamespace(text="领取", box=(900, 240, 80, 36))
                 return None
 

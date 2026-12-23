@@ -343,6 +343,11 @@ pub fn autostart_is_enabled(suffix: Option<String>) -> bool {
 }
 
 #[tauri::command]
+pub fn get_aggregator_recommendation() -> maapetit_app::market_region::Recommendation {
+    maapetit_app::market_region::recommendation()
+}
+
+#[tauri::command]
 pub fn get_arch() -> String {
     runtime::get_arch()
 }

@@ -29,6 +29,11 @@ from .task_control import TaskStopped
 from .runtime_paths import data_directory
 
 PRICES = {150, 200, 300, 400, 450, 600, 750, 800, 1000}
+# Seconds after the hour. Reserve 15 s to scan and restore before the
+# 53 s agent deadline; the desktop grant expires at 60 s.
+CHECK_FROM_S = 4
+CHECK_UNTIL_S = 38
+RESULT_UNTIL_S = 53
 
 
 def _data_root() -> Path:
@@ -160,9 +165,24 @@ def requested(owner: str, hour: int) -> bool:
         path = _mailbox()
         return ((path / "patrol").read_text(encoding="ascii") == owner
                 and (path / owner).read_text(encoding="ascii") == str(hour)
-                and 0 <= time.time() - hour * 3600 < 53)
+                and 0 <= time.time() - hour * 3600 < RESULT_UNTIL_S)
     except (OSError, ValueError):
         return False
+
+
+def precedes_footprints() -> bool:
+    """Reserve the patrol's idle slot, without consuming pending()'s retry timer."""
+    session = ACTIVE.get()
+    if session is None:
+        return False
+    now = time.time()
+    hour = int(now // 3600)
+    elapsed = now % 3600
+    if session.done == hour or elapsed >= CHECK_UNTIL_S:
+        return False
+    # The desktop and the agent wake independently. Allow one second for
+    # dispatch, then yield only to a request for this exact patrol and hour.
+    return elapsed < 1 or requested(session.owner, hour)
 
 
 def pending() -> bool:
@@ -172,7 +192,7 @@ def pending() -> bool:
         return False
     now = time.time()
     hour = int(now // 3600)
-    if session.done == hour or now < session.retry or not 4 <= now % 3600 < 38:
+    if session.done == hour or now < session.retry or not CHECK_FROM_S <= now % 3600 < CHECK_UNTIL_S:
         return False
     session.retry = now + 1
     if not requested(session.owner, hour):
@@ -648,7 +668,7 @@ def _inspect(rt, idle: Callable[[Frame], bool], account: str | None) -> bool:
     owner = session.owner
     hour=int(time.time()//3600)
     if (rt.stopped or session.done == hour
-            or not 4 <= time.time() % 3600 < 38 or not requested(owner, hour)):
+            or not CHECK_FROM_S <= time.time() % 3600 < CHECK_UNTIL_S or not requested(owner, hour)):
         return False
     day = (server_day_key(), account)
     if session.exhausted == day or _quota_empty(account, day[0]):
@@ -710,7 +730,7 @@ def _inspect(rt, idle: Callable[[Frame], bool], account: str | None) -> bool:
             except Exception as exc:
                 rt.log(f"星订单返回失败：{type(exc).__name__}")
             if restored:
-                if time.time() - hour * 3600 >= 53:
+                if time.time() - hour * 3600 >= RESULT_UNTIL_S:
                     rt.log("星订单：查单结果已超出本轮 53 秒时限，跳过提醒。", detail=True)
                 else:
                     publish_result(report)

@@ -221,6 +221,70 @@ class TestClaimAssistInfrastructure(unittest.TestCase):
         self.assertFalse(driver.stopped())
 
 
+class TestJapaneseClaims(unittest.TestCase):
+    def test_mail_tabs_and_claim_all_use_recognized_positions(self) -> None:
+        def ocr(screen, kws, roi, exact):
+            if screen == "hud":
+                return _FakeHit("バッグ", (1190, 40, 60, 20)) if "バッグ" in kws else None
+            for text, box in (
+                ("パフポスト", (40, 20, 100, 20)),
+                ("日常", (100, 70, 40, 20)),
+                ("システム", (280, 70, 80, 20)),
+                ("一括受取", (260, 640, 80, 20)),
+            ):
+                if text in kws:
+                    return _FakeHit(text, box)
+            return None
+
+        rt = _FakeClaimRuntime(screen="mail", ocr_handler=ocr, on_key=lambda _, key: "hud" if key == 27 else None)
+        self.assertTrue(claim_tasks.ClaimMailAction()._run_with_runtime(rt))
+        self.assertEqual(rt.clicks, [(120, 80), (300, 650), (320, 80), (300, 650)])
+
+    def test_event_claims_require_exact_japanese_labels(self) -> None:
+        unsafe = [_FakeHit(label, (350, 120, 100, 20)) for label in (
+            "購入して受け取る", "交換して一括受取", "受取済み", "報酬受取条件", "购买领取",
+        )]
+        for label in ("受け取る", "一括受取", "報酬を受け取る", "领取全部"):
+            with self.subTest(label=label):
+                rt = mock.Mock(stopped=False)
+                rt.ocr.side_effect = [[*unsafe, _FakeHit(label, (800, 530, 120, 30))], unsafe]
+                with mock.patch.object(claim_tasks, "dismiss_reward_popup"):
+                    self.assertEqual(claim_tasks.ClaimEventsAction()._claim_safe_buttons(rt), 1)
+                rt.click_box.assert_called_once_with((800, 530, 120, 30), post_delay=0.8)
+
+    def test_footprints_permanent_tab_identifies_open_page(self) -> None:
+        def ocr(screen, kws, roi, exact):
+            if roi == FOOTPRINTS_HEADER_ROI and "常設" in kws:
+                return _FakeHit("常設", (116, 25, 41, 21))
+            return None
+
+        rt = _FakeClaimRuntime(ocr_handler=ocr)
+        with mock.patch.object(claim_tasks, "claim_footprints_current_page", return_value=(0, 0)) as claim, \
+                mock.patch.object(claim_tasks, "_finish_phone_subpage"):
+            self.assertTrue(claim_tasks.ClaimFootprintsAction()._run_with_runtime(rt))
+        claim.assert_called_once()
+        self.assertEqual(rt.keys, [])
+        self.assertEqual(rt.clicks, [])
+
+    def test_encyclopedia_value_page_is_not_the_main_desk(self) -> None:
+        def ocr(screen, kws, roi, exact):
+            if roi == ENCYCLOPEDIA_HEADER_ROI and any(word in screen for word in kws):
+                return _FakeHit(screen, (50, 20, 150, 25))
+            return None
+
+        for title, main, value in (
+            ("万象フォリオ", True, False),
+            ("万象フォリオ値", False, True),
+            ("万象フォリオ 収集値", False, True),
+            ("収集値", False, False),
+        ):
+            with self.subTest(title=title):
+                rt = _FakeClaimRuntime(screen=title, ocr_handler=ocr)
+                frame = rt.capture()
+                self.assertEqual(claim_tasks.is_encyclopedia_main_header(rt, frame), main)
+                self.assertEqual(claim_tasks.is_encyclopedia_value_header(rt, frame), value)
+
+
 class TestClaimTasksUnifiedActions(unittest.TestCase):
     def test_claim_footprints_action_delegates_permanent_and_daily_orbit_to_shared_engine(self) -> None:
         badge_tpl = load_resource_bgr("ui/gift_badge.png")

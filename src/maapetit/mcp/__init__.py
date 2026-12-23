@@ -1,10 +1,4 @@
-"""MaaPetit MCP server: lets a user's own AI tool help with first-time setup.
-
-Speaks MCP over stdio with the standard library only, so the bundled Python runs it.
-Reading is always available. Writing needs --allow-write and the app to be closed,
-because the app keeps its config in memory and would overwrite the change on save.
-Nothing here starts tasks, controls the game or contacts the network.
-"""
+# Keep the original package-level imports available to existing callers.
 from datetime import datetime
 import argparse
 import errno
@@ -18,33 +12,22 @@ import sys
 import tempfile
 from uuid import uuid4
 
-from maapetit.agent.runtime_paths import data_directory
-from maapetit.paths import app_root
-
-ROOT = app_root()
-DATA_DIR = data_directory(ROOT)
-CONFIG = DATA_DIR / "config" / "mxu-MaaPetit.json"
-BACKUPS = DATA_DIR / "config" / "ai-backups"
-MANUAL = ROOT / "docs" / "manual.md"
-_DEFAULT_MANUAL = MANUAL
-PROTOCOL_VERSION = "2025-06-18"
-MAX_BACKUPS = 20
-ALLOW_WRITE = False
-
-
-class ToolError(Exception):
-    """A problem the AI can explain to the user or correct."""
-
-
-class InvalidParamsError(Exception):
-    """The request parameters cannot be passed to an MCP method."""
-
-
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-# Keep paths, write permission and overridable operations shared by all tools.
-# Import the tool registry last, after all handlers are available.
+import maapetit.mcp.shared as shared
+from .shared import (
+    app_root,
+    data_directory,
+    ROOT,
+    DATA_DIR,
+    CONFIG,
+    BACKUPS,
+    MANUAL,
+    _DEFAULT_MANUAL,
+    PROTOCOL_VERSION,
+    MAX_BACKUPS,
+    ToolError,
+    InvalidParamsError,
+    read_json,
+)
 from .task_schema import (
     HIDDEN_GROUPS,
     ROUTE_TEST_ENTRY,
@@ -111,3 +94,15 @@ from .mutations import (
     set_game_keys,
 )
 from .server import PAGE, TASK, READ_TOOLS, WRITE_TOOLS, tools, schema, handle, text_result, main
+from .server import __doc__ as __doc__
+
+
+def __getattr__(name):
+    # The command line can change this flag after the package is imported.
+    if name == "ALLOW_WRITE":
+        return shared.ALLOW_WRITE
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | {"ALLOW_WRITE"})

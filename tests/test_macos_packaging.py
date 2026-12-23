@@ -34,20 +34,20 @@ class TestMacPackaging(unittest.TestCase):
             self.assertEqual(data_directory(source), Path("/tmp/maapetit-data"))
 
     def test_mcp_macos_running_detection(self):
-        from maapetit import mcp as mcp_server
+        from maapetit.mcp import config_store
 
         with mock.patch.object(
-            mcp_server.subprocess, "run",
+            config_store.subprocess, "run",
             return_value=mock.Mock(returncode=0, stdout="/Applications/MaaPetit.app/Contents/MacOS/MaaPetit\n/usr/sbin/syslogd\n"),
         ):
-            self.assertTrue(mcp_server._macos_running())
+            self.assertTrue(config_store._macos_running())
         with mock.patch.object(
-            mcp_server.subprocess, "run",
+            config_store.subprocess, "run",
             return_value=mock.Mock(returncode=0, stdout="/usr/sbin/syslogd\n/bin/zsh\n"),
         ):
-            self.assertFalse(mcp_server._macos_running())
-        with mock.patch.object(mcp_server.subprocess, "run", side_effect=OSError("blocked")):
-            self.assertTrue(mcp_server._macos_running())
+            self.assertFalse(config_store._macos_running())
+        with mock.patch.object(config_store.subprocess, "run", side_effect=OSError("blocked")):
+            self.assertTrue(config_store._macos_running())
 
     def test_notarization_rejects_invalid_status_even_when_command_succeeds(self):
         with mock.patch.object(release_macos.subprocess, "run", return_value=mock.Mock(stdout='{"status": "Invalid"}')):

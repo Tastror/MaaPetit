@@ -3085,7 +3085,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         dir_opt = fishing_cfg["option"]["InlandLakeFishing_RadiantScreenshotDir"]
         self.assertEqual(dir_opt["type"], "input")
         self.assertEqual(dir_opt["inputs"][0]["input_type"], "directory")
-        self.assertEqual(dir_opt["inputs"][0]["placeholder"], "config/fishing_screenshots")
+        self.assertEqual(dir_opt["inputs"][0]["placeholder"], "screenshots/fishing")
         self.assertEqual(
             dir_opt["pipeline_override"]["MaaPetit_InlandLakeFishing"]["custom_action_param"]["radiant_screenshot_dir"],
             "{directory}",

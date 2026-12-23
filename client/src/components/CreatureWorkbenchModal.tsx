@@ -173,6 +173,10 @@ export function CreatureWorkbenchModal({
     'maapetit-creature-owned-v1',
     IDS,
     open,
+    (creatureId) => {
+      const creature = creatureById.get(creatureId);
+      return creature ? handbookName(creature.names, language) : undefined;
+    },
   );
 
   const [filters, setFilters] = useState<CreatureFilters>(() => {
@@ -393,7 +397,7 @@ export function CreatureWorkbenchModal({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => toggle(creature.id)}
+            onClick={() => toggle(creature.id, handbookName(creature.names, language))}
             aria-pressed={owned.has(creature.id)}
             className="mp-btn mp-btn-sm"
           >
@@ -573,7 +577,10 @@ export function CreatureWorkbenchModal({
               pinnedPlans={pinnedPlans}
               onToggleTarget={toggleTarget}
               onClearTargets={() => setTargetIds([])}
-              onToggleOwned={toggle}
+              onToggleOwned={(creatureId) => {
+                const target = creatureById.get(creatureId);
+                toggle(creatureId, target ? handbookName(target.names, language) : undefined);
+              }}
               onOpenCreature={(creatureId) => setId(creatureId)}
               onTogglePinPlan={togglePinPlan}
               onClearPinnedPlans={() => setPinnedPlans([])}
@@ -845,7 +852,16 @@ export function CreatureWorkbenchModal({
 
               {visible.length ? (
                 inAlbum ? (
-                  <CreatureAlbum detailed={albumMode === 'detailed'} visible={visible} owned={owned} onOpen={setId} onToggle={toggle} />
+                  <CreatureAlbum
+                    detailed={albumMode === 'detailed'}
+                    visible={visible}
+                    owned={owned}
+                    onOpen={setId}
+                    onToggle={(creatureId) => {
+                      const target = creatureById.get(creatureId);
+                      toggle(creatureId, target ? handbookName(target.names, language) : undefined);
+                    }}
+                  />
                 ) : layout === 'list' ? (
                   <div className="@container w-full" data-creature-list-stage="true">
                     <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_150px_minmax(0,1fr)_96px] @[1120px]:grid-cols-[292px_172px_minmax(0,1fr)_110px] @[1400px]:grid-cols-[332px_196px_minmax(0,1fr)_124px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
@@ -872,7 +888,7 @@ export function CreatureWorkbenchModal({
                               <CollectIcon
                                 checked={isOwned}
                                 label={`${t('handbook.markOwned')} · ${displayName}`}
-                                onToggle={() => toggle(item.id)}
+                                onToggle={() => toggle(item.id, displayName)}
                                 className={clsx(
                                   'w-[72px] h-[72px] rounded-panel p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-md @[940px]:p-[3px] shrink-0 border inline-flex items-center justify-center overflow-hidden',
                                   creatureThumbClass(item.rank),
@@ -959,7 +975,13 @@ export function CreatureWorkbenchModal({
                 ) : (
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2 items-stretch" data-creature-grid="true">
                     {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => (
-                      <CreatureCard key={item.id} item={item} checked={owned.has(item.id)} onOpen={setId} onToggle={toggle} />
+                      <CreatureCard
+                        key={item.id}
+                        item={item}
+                        checked={owned.has(item.id)}
+                        onOpen={setId}
+                        onToggle={(creatureId) => toggle(creatureId, handbookName(item.names, language))}
+                      />
                     ))}
                   </div>
                 )

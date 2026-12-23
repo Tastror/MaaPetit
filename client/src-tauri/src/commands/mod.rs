@@ -5,6 +5,7 @@
 
 mod core_bridge;
 mod mac_update;
+mod photo_album;
 mod recording_files;
 pub(crate) mod task_video;
 pub(crate) mod minimap;
@@ -36,6 +37,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         task_video::task_video_settings,
         task_video::task_recordings,
         task_video::task_recording_directory,
+        core_bridge::get_fertilizer_timer,
+        core_bridge::clear_fertilizer_timer,
         core_bridge::get_fishing_stats,
         core_bridge::resolve_bot_stats_account,
         core_bridge::get_fishing_stats_readonly,
@@ -52,6 +55,16 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         overlay::fishing::window::fishing_overlay_finish_drag,
         overlay::fishing::window::fishing_overlay_focus_game,
         overlay::star_order::sync_star_order_reminder,
+        #[cfg(windows)]
+        overlay::story_auction::story_auction_copy,
+        #[cfg(windows)]
+        overlay::story_auction::story_auction_preview,
+        #[cfg(windows)]
+        overlay::story_auction::story_auction_close,
+        #[cfg(windows)]
+        overlay::story_auction::automation::story_auction_auto_run,
+        #[cfg(windows)]
+        overlay::story_auction::automation::story_auction_auto_stop,
         overlay::debug::sync_debug_overlay,
         overlay::debug::set_debug_overlay_size,
         overlay::debug::debug_overlay_drag_start,
@@ -111,6 +124,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::maa_begin_manual,
         core_bridge::maa_prepare_saved,
         // 文件操作命令
+        photo_album::check_album_destination,
+        photo_album::publish_album_photo,
         core_bridge::read_local_file,
         core_bridge::read_local_file_base64,
         core_bridge::preflight,
@@ -200,6 +215,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         system::autostart_enable,
         system::autostart_disable,
         system::autostart_is_enabled,
+        system::get_aggregator_recommendation,
         system::get_arch,
         system::get_os,
         system::get_system_info,

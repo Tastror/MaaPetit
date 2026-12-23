@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Images,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -46,8 +47,10 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
     );
   }
 
-  const toolbar = album.activeAccount && (
+  const toolbar = album.activeFolder && (!album.isScreenshot || album.sortedEntries.length > 0) && (
     <PhotoAlbumToolbar
+      isScreenshot={album.isScreenshot}
+      onOpenExportDir={album.handleOpenExportDir}
       visibleCount={album.visibleEntries.length}
       selectedCount={album.selectedEntries.length}
       totalCount={album.sortedEntries.length}
@@ -85,16 +88,21 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
       data-testid="photo-album-page"
     >
       <PhotoAlbumHeader
+        source={album.source}
+        onSourceChange={album.changeSource}
+        folders={album.folders}
+        folderKey={album.currentFolder?.key}
+        onSelectFolder={album.selectFolder}
+        totalCount={album.sortedEntries.length}
         accounts={album.accounts}
         activeAccount={album.activeAccount}
         revealUid={album.revealUid}
         onToggleRevealUid={() => album.setRevealUid((prev) => !prev)}
         onSelectAccount={album.handleSelectAccount}
         scanning={album.scanning}
-        hasGameDir={Boolean(album.gameDir)}
-        displayGameDir={album.displayGameDir}
-        onRescan={() => void album.runScan(album.gameDir, album.sortOrder)}
-        onPickGameDir={() => void album.handlePickGameDir()}
+        displayDir={album.displayDir}
+        onRescan={() => void album.runScan()}
+        onPickSourceDir={() => void album.pickSourceDir()}
         exporting={album.exporting}
         selectedCount={album.selectedEntries.length}
         visibleCount={album.visibleEntries.length}
@@ -111,7 +119,28 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
               {album.detecting ? t('photoAlbum.detectingGameDir') : t('photoAlbum.scanningAlbum')}
             </span>
           </div>
-        ) : !album.activeAccount ? (
+        ) : album.isScreenshot && !album.sortedEntries.length ? (
+          <div className="mx-auto my-12 max-w-lg rounded-xl border border-border bg-bg-elevated p-6 text-center shadow-[var(--mp-card-shadow)] space-y-3">
+            <div className="mp-medallion mp-medallion-lg mx-auto text-accent">
+              <ImageIcon className="size-5" />
+            </div>
+            <h2 className="text-heading font-semibold text-text-primary" role="status">
+              {album.scanError ?? t('photoAlbum.folderEmpty')}
+            </h2>
+            <p className="text-body text-text-secondary break-all">{album.displayDir}</p>
+            <p className="text-reading text-text-secondary">{album.source === 'feast' ? t('photoAlbum.feastHint') : t('photoAlbum.fishingHint')}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button type="button" className="mp-btn mp-btn-primary" disabled={album.exporting} onClick={() => void album.pickSourceDir()}>
+                <FolderSearch className="size-4" />
+                {t('photoAlbum.pickFolder')}
+              </button>
+              <button type="button" className="mp-btn" disabled={album.exporting} onClick={() => void album.runScan()}>
+                <RefreshCw className="size-4" />
+                {t('photoAlbum.rescan')}
+              </button>
+            </div>
+          </div>
+        ) : !album.activeFolder ? (
           <div className="mx-auto my-8 max-w-lg rounded-xl border border-border bg-bg-elevated p-6 md:p-8 shadow-[var(--mp-card-shadow)] space-y-5">
             <div className="flex items-start gap-3.5">
               <div className="mp-medallion mp-medallion-lg text-accent shrink-0">
@@ -149,7 +178,8 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
               <button
                 type="button"
                 className="mp-btn mp-btn-primary"
-                onClick={() => void album.handlePickGameDir()}
+                disabled={album.exporting}
+                onClick={() => void album.pickSourceDir()}
               >
                 <FolderSearch className="h-4 w-4" />
                 <span>{t('photoAlbum.selectGameDir')}</span>
@@ -157,7 +187,8 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
               <button
                 type="button"
                 className="mp-btn"
-                onClick={() => void album.handleAutoDetectGameDir()}
+                disabled={album.exporting}
+                onClick={() => void album.runScan({ detect: true })}
               >
                 <Sparkles className="h-4 w-4 text-accent" />
                 <span>{t('photoAlbum.autoDetectGameDir')}</span>
@@ -177,8 +208,8 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-body text-text-muted">
-              <span className="truncate" data-mp-tooltip={album.displayGameDir}>
-                {t('photoAlbum.sourcePathHint', { path: album.displayGameDir })}
+              <span className="truncate" data-mp-tooltip={album.displayDir}>
+                {t('photoAlbum.sourcePathHint', { path: album.displayDir })}
               </span>
               <span className="shrink-0">{t('photoAlbum.selectionGestureHint')}</span>
             </div>
@@ -190,7 +221,7 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
               className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
             >
               {album.visibleEntries.map((entry) => {
-                const cacheKey = `${album.activeAccount!.uid}:${entry.id}`;
+                const cacheKey = `${album.activeFolder!.directory}:${entry.id}`;
                 return (
                   <PhotoThumbCard
                     key={cacheKey}

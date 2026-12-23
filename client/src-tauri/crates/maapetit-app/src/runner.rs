@@ -231,6 +231,7 @@ impl Runner {
         id: Box<str>,
         trigger: Trigger,
         policy: Option<Box<str>>,
+        deadline: Option<chrono::NaiveDateTime>,
     ) -> tokio::task::JoinHandle<()> {
         use maa::AdmissionError;
         let runner = Arc::clone(self);
@@ -238,31 +239,41 @@ impl Runner {
         let admission = maa::Reservation::acquire(&self.maa, &id, run.active(policy), &self.events);
         self.maa.runs.spawn(async move {
             let fishing = maapetit_account::track_fishing_run(run.id());
-            let result = match admission {
-                Ok(permit) => {
-                    let stop = permit.signal().clone();
-                    runner
-                        .launch(&id, permit)
-                        .await
-                        .map_err(|e| start_error(&id, &stop, e))
-                }
-                Err(
-                    reason @ (AdmissionError::Busy
-                    | AdmissionError::Updating
-                    | AdmissionError::Closing),
-                ) => {
-                    log::info!("Skipping {trigger:?} for {id}: {reason}");
-                    run.finish(Err(Outcome::Skipped))
-                        .save(runner.config.data())
-                        .await;
-                    return;
-                }
-                Err(error) => {
-                    log::error!("Failed to admit {id}: {error}");
-                    Err(Outcome::Rejected)
-                }
+            let cutoff = deadline
+                .filter(|_| admission.is_ok())
+                .map(|at| (at, run.id().to_owned()));
+            let work = async {
+                let result = match admission {
+                    Ok(permit) => {
+                        let stop = permit.signal().clone();
+                        runner
+                            .launch(&id, permit)
+                            .await
+                            .map_err(|e| start_error(&id, &stop, e))
+                    }
+                    Err(
+                        reason @ (AdmissionError::Busy
+                        | AdmissionError::Updating
+                        | AdmissionError::Closing),
+                    ) => {
+                        log::info!("Skipping {trigger:?} for {id}: {reason}");
+                        run.finish(Err(Outcome::Skipped))
+                            .save(runner.config.data())
+                            .await;
+                        return;
+                    }
+                    Err(error) => {
+                        log::error!("Failed to admit {id}: {error}");
+                        Err(Outcome::Rejected)
+                    }
+                };
+                runner.report(&id, run, result, fishing).await;
             };
-            runner.report(&id, run, result, fishing).await;
+            if let Some((at, run_id)) = cutoff {
+                schedule::deadline::watch(&runner.maa, &id, &run_id, at, work).await;
+            } else {
+                work.await;
+            }
         })
     }
 
@@ -616,14 +627,20 @@ pub async fn unattended(
         maa,
         events,
     };
+    let fertilizer = super::fertilizer::run(config.clone(), runner.events.clone());
     let mut catches = runner.events.agent_events();
     let notifications = super::delivery::radiant(&config, &mut catches);
     let runner = Arc::new(runner);
-    let startup = startup.map(|id| runner.dispatch(id, Trigger::Startup, None));
+    let startup = startup.map(|id| runner.dispatch(id, Trigger::Startup, None, None));
     // Admission is synchronous. Every claimed slot gets a tracked worker, even
     // when another run owns the controller and the outcome is Skipped.
     let clock = schedule::run(Arc::clone(&config), move |trigger| {
-        let work = runner.dispatch(trigger.instance, Trigger::Schedule, Some(trigger.policy));
+        let work = runner.dispatch(
+            trigger.instance,
+            Trigger::Schedule,
+            Some(trigger.policy),
+            trigger.deadline,
+        );
         tokio::spawn(async move {
             if let Err(err) = work.await {
                 log::error!("Scheduled execution failed: {err}");
@@ -635,6 +652,7 @@ pub async fn unattended(
             biased;
             () = clock => (),
             () = notifications => (),
+            () = fertilizer => (),
         }
     };
     tokio::pin!(clock);
@@ -1194,6 +1212,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn overdue_schedule_stops_during_preparation_and_skips_a_busy_successor() {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = Arc::new(Runner {
+            maa: Arc::default(),
+            events: Arc::new(EventBus::new(8)),
+            config: Arc::new(AppConfigState::open(dir.path(), dir.path())),
+        });
+        let past = chrono::Local::now().naive_local() - chrono::TimeDelta::minutes(1);
+        let dispatch = || {
+            runner.dispatch(
+                "a".into(),
+                Trigger::Schedule,
+                Some("night".into()),
+                Some(past),
+            )
+        };
+        dispatch().await.unwrap();
+        assert_eq!(
+            crate::history::records(dir.path()).unwrap()[0].outcome,
+            Outcome::Stopped
+        );
+
+        let manual = Run::new("a", Trigger::Manual).active(None);
+        let permit = maa::Reservation::acquire(&runner.maa, "a", manual, &runner.events).unwrap();
+        dispatch().await.unwrap();
+        assert!(!permit.signal().requested());
+        assert_eq!(
+            crate::history::records(dir.path()).unwrap()[0].outcome,
+            Outcome::Skipped
+        );
+    }
+
+    #[tokio::test]
     async fn scheduled_work_skips_manual_runs_and_updates_but_reports_plan_errors() {
         let dir = std::env::temp_dir().join(format!("maapetit-admission-{}", uuid::Uuid::new_v4()));
         let runner = Arc::new(Runner {
@@ -1212,19 +1263,19 @@ mod tests {
             maa::Reservation::acquire(&runner.maa, "manual", active, &runner.events).unwrap();
         for id in ["manual", "other"] {
             runner
-                .dispatch(id.into(), Trigger::Schedule, None)
+                .dispatch(id.into(), Trigger::Schedule, None, None)
                 .await
                 .unwrap();
         }
         drop(permit);
         assert!(maa::try_begin_update_install(&runner.maa).unwrap());
         runner
-            .dispatch("other".into(), Trigger::Startup, None)
+            .dispatch("other".into(), Trigger::Startup, None, None)
             .await
             .unwrap();
         maa::end_update_install(&runner.maa).unwrap();
         runner
-            .dispatch("missing".into(), Trigger::Schedule, None)
+            .dispatch("missing".into(), Trigger::Schedule, None, None)
             .await
             .unwrap();
         let outcomes: Vec<_> = crate::history::records(&dir)

@@ -5,6 +5,7 @@
 /debug_exports/
 /logs/
 /recordings/
+/screenshots/
 /python/
 /maafw/
 /*.exe

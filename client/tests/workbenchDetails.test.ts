@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
 import { CropWorkbenchModal, type CropWorkbenchTab } from '@/components/CropWorkbenchModal';
+import * as hostClient from '@/services/hostClient';
 import { FlowerWorkbenchModal } from '@/components/FlowerWorkbenchModal';
 import { CreatureWorkbenchModal } from '@/components/CreatureWorkbenchModal';
 import { NeighborWorkbenchModal } from '@/components/NeighborWorkbenchModal';
@@ -217,9 +218,9 @@ describe('workbench detail navigation', () => {
     expect(card.elements('button').some((entry) => entry.getAttribute('data-flower-stock') !== null)).toBe(false);
     // The search button sits right of the 「格连商店」 caption on the card itself; flowers not sold there have none.
     const mauve = dom.document.body.elements('article').find((entry) => entry.getAttribute('data-flower-card') === 'mauve')!;
-    expect(mauve.elements('button').some((entry) => entry.getAttribute('data-flower-shop-search') !== null)).toBe(false);
-    const search = card.elements('button').find((entry) => entry.getAttribute('data-flower-shop-search') !== null)!;
-    expect(search.getAttribute('data-flower-shop-search')).toBe('粉月季种子');
+    expect(mauve.elements('button').some((entry) => entry.getAttribute('data-shop-search') !== null)).toBe(false);
+    const search = card.elements('button').find((entry) => entry.getAttribute('data-shop-search') !== null)!;
+    expect(search.getAttribute('data-shop-search')).toBe('粉月季种子');
     await click(search);
     expect(onSearchAggregator).toHaveBeenCalledWith('粉月季种子');
     // The button replaces the 「格连商店」 caption on the card.
@@ -328,6 +329,29 @@ describe('crop workbench navigation', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('uses host time and waits for host completion before offering one-click clearing', async () => {
+    const hostNow = Date.now() - 120_000;
+    const batch = {
+      id: 'batch', bags: 50, minutes: 800, hostNow, handled: false,
+      startedAt: hostNow - 47_940_000, dueAt: hostNow + 60_000,
+    };
+    const query = vi.spyOn(hostClient, 'query')
+      .mockResolvedValueOnce(batch)
+      .mockResolvedValueOnce({ ...batch, hostNow: batch.dueAt })
+      .mockResolvedValueOnce({ ...batch, hostNow: batch.dueAt, handled: true });
+    try {
+      await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'fertilizer' }));
+      expect(dom.document.body.textContent).toContain('00:01:00');
+      await React.act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(dom.document.body.textContent).toContain('00:00:00');
+      expect(button('取消计时')).toBeDefined();
+      await React.act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(button('清除记录')).toBeDefined();
+    } finally {
+      query.mockRestore();
+    }
+  });
+
   it('retains the expanded codex section and shares the selected level with fertilizer', async () => {
     const { openMenu, options } = setupCropDropdowns();
     const page = (open: boolean) => React.createElement(CropWorkbenchModal, {
@@ -420,6 +444,26 @@ describe('crop workbench navigation', () => {
     expect(onClose).not.toHaveBeenCalled();
     await render(page(true));
     expect(syncDialog()).toBeUndefined();
+  });
+
+  it('distinguishes the Radiant pool share from the chance given a King as pity changes', async () => {
+    await render(React.createElement(CropWorkbenchModal, { open: true, onClose, initialTab: 'radiant' }));
+    await click(button(/^小麦单日/));
+    await click(buttons().filter(b => text(b) === i18n.t('cropWorkbench.simulateInduce'))[1]);
+    expect(button('芝粉果王小麦').getAttribute('aria-pressed')).toBe('true');
+    const expectRow = (label: string, value: string) => {
+      const secondVariant = dom.document.body.elements('span').filter(span => text(span) === label)[1];
+      expect(secondVariant, label).toBeDefined();
+      expect((secondVariant.parentNode as WorkbenchElement).elements('span').map(text)).toEqual([label, value]);
+    };
+    const share = i18n.t('cropWorkbench.radiantShareLabel');
+    const givenKing = i18n.t('cropWorkbench.variantGivenKing');
+    expectRow(share, '50.0%');
+    expectRow(givenKing, '5.0%');
+    const streak = i18n.t('cropWorkbench.pityStreak', { count: 2 });
+    await click(buttons().find(b => b.getAttribute('aria-label')?.startsWith(streak))!);
+    expectRow(share, '50.0%');
+    expectRow(givenKing, '25.0%');
   });
 
   it('keeps the selected variant, formation and simulated colors when remounting the radiant tab', async () => {
@@ -959,6 +1003,54 @@ describe('starsea creature progress', () => {
     const byId = (id: string) => caughtProgress(getIsletCreatureIds(islets.find((islet) => islet.id === id)!), all);
     expect(byId('bluehole-cliffs')).toEqual({ caught: 10, count: 10 });
     expect(byId('duskshore')).toEqual({ caught: 0, count: 0 });
+  });
+});
+
+describe('starsea bountiful chests', () => {
+  const KEY = 'maapetit-starsea-chest-v1';
+  let values: Map<string, string>;
+  beforeEach(() => {
+    values = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+  });
+  const chestRow = () => dom.document.body.elements('div').find((entry) => entry.getAttribute('data-islet-chest'));
+  const filter = () => buttons().find((entry) => entry.getAttribute('data-islet-chest-filter') !== null);
+  const cards = () => dom.document.body.elements('article').map((entry) => entry.getAttribute('data-starsea-card')).filter(Boolean);
+  const page = (props = {}) => React.createElement(StarseaWorkbenchModal, { open: true, onClose, variant: 'page', ...props });
+
+  it('are kept apart from visits', async () => {
+    await render(page({ initialIsletId: 'heartsea' }));
+    expect(chestRow()!.getAttribute('data-islet-chest')).toBe('unopened');
+    await click(chestRow()!.elements('button')[0]);
+    expect(chestRow()!.getAttribute('data-islet-chest')).toBe('opened');
+    expect(JSON.parse(values.get(KEY)!)).toEqual(['heartsea']);
+    expect(JSON.parse(values.get('maapetit-starsea-visited-v1') ?? '[]')).toEqual([]);
+  });
+
+  it('are not offered on islets without one', async () => {
+    const { chestIsletIds } = await import('@/utils/handbookStarsea');
+    expect(chestIsletIds.size).toBe(35);
+    for (const id of ['boardwalk-maze-luca', 'insect-chorus']) {
+      await render(page({ key: id, initialIsletId: id }));
+      expect(chestRow(), id).toBeUndefined();
+    }
+    expect(filter()).toBeUndefined();
+  });
+
+  it('filter the islets to those not opened yet', async () => {
+    const { filterIslets } = await import('@/utils/handbookStarsea');
+    values.set(KEY, JSON.stringify(['lakeheart']));
+    await render(page({ initialIsletId: 'lakeheart' }));
+    await click(buttons().find((entry) => text(entry) === '网格' || entry.getAttribute('aria-label') === '网格')!);
+    expect(cards()).toHaveLength(filterIslets('hexia-h84', '').length);
+    await click(filter()!);
+    expect(cards()).toHaveLength(filterIslets('hexia-h84', '').length - 2);
+    expect(cards()).not.toContain('lakeheart');
+    expect(cards()).not.toContain('boardwalk-maze-luca');
   });
 });
 

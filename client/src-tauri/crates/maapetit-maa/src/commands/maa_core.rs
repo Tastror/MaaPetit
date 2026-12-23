@@ -63,7 +63,7 @@ use ControllerConfig::{Adb, Gamepad, Linux, MacOS, PlayCover, Win32, WlRoots};
 use ReleaseControllerOutcome::{Busy, NotConnected, Released};
 use StopOutcome::{AlreadyStopping, NoLongerActive, Requested};
 use StopReason::{Exit, User};
-use StopSource::{Client, Native};
+use StopSource::{Client, Native, Scheduled};
 
 /// MaaFramework 最小支持版本
 const MIN_MAAFW_VERSION: &str = "5.12.1";
@@ -1175,6 +1175,15 @@ pub fn stop_task(state: &MaaState, instance_id: &str, run: &str) -> Result<StopO
     request_stop(state, instance_id, run, User)
 }
 
+/// A final task callback can precede agent cleanup and release of the run reservation.
+pub fn stop_scheduled_task(
+    state: &MaaState,
+    instance_id: &str,
+    run: &str,
+) -> Result<StopOutcome, String> {
+    stop_matching(state, instance_id, Scheduled(run))
+}
+
 pub fn request_stop(
     state: &MaaState,
     instance_id: &str,
@@ -1186,6 +1195,7 @@ pub fn request_stop(
 
 enum StopSource<'a> {
     Client(&'a str, StopReason),
+    Scheduled(&'a str),
     Native { task: i64, exit: bool },
 }
 
@@ -1206,6 +1216,11 @@ fn stop_matching(
         i.active_run.as_ref().is_some_and(|r| match source {
             // Submission takes the sender under this same lock. Cleanup can only win once.
             Client(id, User) => r.id == id,
+            Scheduled(id) => {
+                r.id == id
+                    && matches!(r.trigger, crate::RunTrigger::Schedule)
+                    && matches!(i.task_run_state.overall_status.as_deref(), None | Some("Running"))
+            }
             Client(id, StopReason::ExplorationRestart) => {
                 // A late settings change must not turn an already reported failure into a silent stop.
                 instance_id == crate::EXPLORATION_INSTANCE_ID
@@ -1225,7 +1240,7 @@ fn stop_matching(
     instance.stop.set(match source {
         Client(_, reason) => reason,
         Native { exit: true, .. } => Exit,
-        Native { exit: false, .. } => User,
+        Scheduled(_) | Native { exit: false, .. } => User,
     });
     instance.pending = None;
     instance.connection = None;

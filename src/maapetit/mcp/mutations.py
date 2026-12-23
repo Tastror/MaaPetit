@@ -1,8 +1,9 @@
 from collections.abc import Callable
 from functools import wraps
 
-from maapetit import mcp
-from . import ToolError
+import maapetit.mcp.config_store as config_store
+import maapetit.mcp.task_schema as task_schema
+from .shared import ToolError
 from .task_schema import (
     visible,
     canonical_task_name,
@@ -30,7 +31,7 @@ def _write_tool[A, R](operation: Callable[[A, dict[str, object]], R]) -> Callabl
     """Hold the writer lock from loading the snapshot through saving and backup."""
     @wraps(operation)
     def invoke(args: A) -> R:
-        with mcp.writable_config() as config:
+        with config_store.writable_config() as config:
             return operation(args, config)
     return invoke
 
@@ -38,7 +39,7 @@ def _write_tool[A, R](operation: Callable[[A, dict[str, object]], R]) -> Callabl
 @_write_tool
 def set_task_enabled(args, config):
     page = page_of(config, args["page"])
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     task_name = canonical_task_name(args["task"])
     definitions = task_definitions(interface)
     definition = definitions.get(task_name)
@@ -52,13 +53,13 @@ def set_task_enabled(args, config):
     overrides = task.get("enabledByController")
     if isinstance(overrides, dict) and controller in overrides:
         overrides[controller] = args["enabled"]
-    return {"task": task_name, "enabled": args["enabled"], "backup": mcp.save_config(config)}
+    return {"task": task_name, "enabled": args["enabled"], "backup": config_store.save_config(config)}
 
 
 @_write_tool
 def add_task(args, config):
     page = page_of(config, args["page"])
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     task_name = canonical_task_name(args["task"])
     definition = task_definitions(interface).get(task_name)
     if not definition or not visible(definition):
@@ -72,13 +73,13 @@ def add_task(args, config):
     }
     page.setdefault("tasks", []).append({"id": _new_task_id(used_ids), "taskName": task_name, "enabled": True,
                                          "optionValues": {}, "expanded": False})
-    return {"task": task_name, "backup": mcp.save_config(config)}
+    return {"task": task_name, "backup": config_store.save_config(config)}
 
 
 @_write_tool
 def remove_task(args, config):
     page = page_of(config, args["page"])
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     definitions = task_definitions(interface)
 
     raw_task = args.get("task")
@@ -109,14 +110,14 @@ def remove_task(args, config):
             "enabled": _task_enabled(removed, controller),
         },
         "tasks": _summarize_page_tasks(page, definitions, controller),
-        "backup": mcp.save_config(config),
+        "backup": config_store.save_config(config),
     }
 
 
 @_write_tool
 def reorder_tasks(args, config):
     page = page_of(config, args["page"])
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     definitions = task_definitions(interface)
 
     raw_order = args.get("order")
@@ -226,7 +227,7 @@ def reorder_tasks(args, config):
     return {
         "page": page.get("name"),
         "tasks": _summarize_page_tasks(page, definitions, _page_controller(page, interface)),
-        "backup": mcp.save_config(config),
+        "backup": config_store.save_config(config),
     }
 
 
@@ -242,7 +243,7 @@ def apply_preset(args, config):
     if mode not in ("replace", "append"):
         raise ToolError("mode 只能是 'replace' 或 'append'。")
 
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     definitions = task_definitions(interface)
     options_defs = interface.get("options", {})
     presets = _visible_presets(interface, definitions)
@@ -311,14 +312,14 @@ def apply_preset(args, config):
         "added": added_names,
         "skipped": skipped_names,
         "tasks": _summarize_page_tasks(page, definitions, _page_controller(page, interface)),
-        "backup": mcp.save_config(config),
+        "backup": config_store.save_config(config),
     }
 
 
 @_write_tool
 def set_task_option(args, config):
     page = page_of(config, args["page"])
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     task_name = canonical_task_name(args["task"])
     definitions = task_definitions(interface)
     definition = definitions.get(task_name)
@@ -339,13 +340,13 @@ def set_task_option(args, config):
     return {
         "option": args["option"],
         "stored": _redact_option_value(option_def, value),
-        "backup": mcp.save_config(config),
+        "backup": config_store.save_config(config),
     }
 
 
 @_write_tool
 def set_game_keys(args, config):
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     allowed_keys = [key for key in interface["global_options"] if key.startswith("GameKey")]
     if args["option"] not in allowed_keys:
         raise ToolError(f"按键选项只能是 {allowed_keys}。")
@@ -363,5 +364,5 @@ def set_game_keys(args, config):
     return {
         "option": args["option"],
         "stored": _redact_option_value(option_def, value),
-        "backup": mcp.save_config(config),
+        "backup": config_store.save_config(config),
     }

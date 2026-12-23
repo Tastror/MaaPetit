@@ -1,22 +1,27 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import numpy as np
-from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+from maapetit.agent.coastal_vision import (
+    CoastalAdaptiveTracker,
+    analyze_coastline,
+    coastal_scene_motion,
+    extend_ocean_with_surf,
+    segment_coastal_scene,
+)
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.game_keys import Binding
+from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
-from .steering import _hs_kwargs, _INLAND_NUDGE_MIN_OCEAN_RATIO, _pier_return_shoreline_reacquired
+from maapetit.agent.task_control import task_time
 
-if TYPE_CHECKING:
-    from ..coastal_fishing import CoastalFishingAction
+from .host import CoastalPatrolHost
+from .steering import _hs_kwargs, _INLAND_NUDGE_MIN_OCEAN_RATIO, _pier_return_shoreline_reacquired
 
 
 def _return_seaward_after_bypass(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -33,8 +38,6 @@ def _return_seaward_after_bypass(
         the coast instead of aborting inland. If the seaward diagonal grazes the upper lip and
         stalls, releases seaward and glides pure forward briefly to finish clearing it.
         """
-    from .. import coastal_fishing as action
-
     fwd_b = adapter.bindings.get("forward")
     seaward_key = "left" if ocean_side == "left" else "right"
     seaward_b = adapter.bindings.get(seaward_key)
@@ -52,7 +55,7 @@ def _return_seaward_after_bypass(
     prev_f = runtime.capture()
     stall_ticks = 0
     grazed_lip = False
-    t0 = action.task_time.monotonic()
+    t0 = task_time.monotonic()
     try:
         _set_keys({fwd_b, seaward_b})
         while not runtime.stopped:
@@ -60,17 +63,17 @@ def _return_seaward_after_bypass(
             if runtime.stopped:
                 return
             cur_f = runtime.capture()
-            oc_c, pr_c = action.segment_coastal_scene(cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
-            steer_oc = action.extend_ocean_with_surf(
+            oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+            steer_oc = extend_ocean_with_surf(
                 cur_f, oc_c, pier_mask=pr_c, **_hs_kwargs(horizontal_scale_of(runtime))
             )
-            coast_c = action.analyze_coastline(
+            coast_c = analyze_coastline(
                 cur_f,
                 ocean_side,
                 desired_offset_px=desired_offset_px,
                 ocean_mask=steer_oc,
             )
-            mot = action.coastal_scene_motion(
+            mot = coastal_scene_motion(
                 prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c, **_hs_kwargs(horizontal_scale_of(runtime))
             )
             prev_f = cur_f
@@ -86,7 +89,7 @@ def _return_seaward_after_bypass(
 
             _set_keys({seaward_b} if coast_c.ocean_ratio < 0.05 else {fwd_b, seaward_b})
 
-            elapsed = action.task_time.monotonic() - t0
+            elapsed = task_time.monotonic() - t0
             if elapsed >= 0.25 and mot < 1.25:
                 stall_ticks += 1
                 if stall_ticks >= 3:
@@ -119,7 +122,7 @@ def _return_seaward_after_bypass(
 
 
 def _try_inland_edge_nudge(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -146,8 +149,6 @@ def _try_inland_edge_nudge(
         Returns the cleared stage number (`1`, `2`, or `3` — truthy) on success, or `0` (falsy)
         if blocked so the caller falls back cleanly to `_turn_around`.
         """
-    from .. import coastal_fishing as action
-
     adapter.release()
     inland_key = "right" if ocean_side == "left" else "left"
     seaward_key = "left" if ocean_side == "left" else "right"
@@ -182,7 +183,7 @@ def _try_inland_edge_nudge(
         return 0
 
     # Initial unhook from the collider before testing inland clearance.
-    t_init0 = action.task_time.monotonic()
+    t_init0 = task_time.monotonic()
     res = self._walk_guarded(
         runtime,
         adapter,
@@ -198,7 +199,7 @@ def _try_inland_edge_nudge(
     if runtime.stopped:
         return 0
     if res == "ocean_lost":
-        inland_walked_s += min(0.30, max(0.15, action.task_time.monotonic() - t_init0))
+        inland_walked_s += min(0.30, max(0.15, task_time.monotonic() - t_init0))
         return _abort_and_recover("ocean_lost")
     if res != "done":
         return 0
@@ -211,7 +212,7 @@ def _try_inland_edge_nudge(
     )[: max(1, int(max_stages))]
     for stage_idx, (inland_dur, fwd_dur) in enumerate(stage_specs):
         if stage_idx > 0:
-            t_back0 = action.task_time.monotonic()
+            t_back0 = task_time.monotonic()
             res_back = self._walk_guarded(
                 runtime,
                 adapter,
@@ -227,13 +228,13 @@ def _try_inland_edge_nudge(
             if res_back == "done":
                 inland_walked_s += 0.25
             elif res_back == "ocean_lost":
-                inland_walked_s += min(0.25, max(0.10, action.task_time.monotonic() - t_back0))
+                inland_walked_s += min(0.25, max(0.10, task_time.monotonic() - t_back0))
             elif res_back == "stalled":
-                inland_walked_s += min(0.25, max(0.0, action.task_time.monotonic() - t_back0))
+                inland_walked_s += min(0.25, max(0.0, task_time.monotonic() - t_back0))
             if runtime.stopped or res_back == "ocean_lost":
                 return _abort_and_recover("ocean_lost")
 
-        t_in0 = action.task_time.monotonic()
+        t_in0 = task_time.monotonic()
         res_in = self._walk_guarded(
             runtime,
             adapter,
@@ -247,12 +248,12 @@ def _try_inland_edge_nudge(
             stall_confirm_ticks=3,
         )
         if res_in == "ocean_lost":
-            inland_walked_s += min(inland_dur, max(0.35 * inland_dur, action.task_time.monotonic() - t_in0))
+            inland_walked_s += min(inland_dur, max(0.35 * inland_dur, task_time.monotonic() - t_in0))
         if runtime.stopped or res_in == "ocean_lost":
             return _abort_and_recover("ocean_lost")
         inland_blocked_deep = False
         if res_in != "done":
-            inland_walked_s += min(inland_dur, max(0.0, action.task_time.monotonic() - t_in0))
+            inland_walked_s += min(inland_dur, max(0.0, task_time.monotonic() - t_in0))
             if stage_idx == 0:
                 # Blocked on inland side after initial peel-off -> abort fast and step back seaward.
                 return _abort_and_recover("stalled")
@@ -296,13 +297,13 @@ def _try_inland_edge_nudge(
             if not need_seaward_return:
                 chk_f = runtime.capture()
                 if chk_f.ndim == 3 and chk_f.size > 0:
-                    oc_chk, pr_chk = action.segment_coastal_scene(
+                    oc_chk, pr_chk = segment_coastal_scene(
                         chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime))
                     )
-                    steer_chk = action.extend_ocean_with_surf(
+                    steer_chk = extend_ocean_with_surf(
                         chk_f, oc_chk, pier_mask=pr_chk, **_hs_kwargs(horizontal_scale_of(runtime))
                     )
-                    coast_chk = action.analyze_coastline(
+                    coast_chk = analyze_coastline(
                         chk_f,
                         ocean_side,
                         desired_offset_px=desired_offset_px,
@@ -344,7 +345,7 @@ def _try_inland_edge_nudge(
 
 
 def _try_inland_edge_nudge_v0117(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,

@@ -6,7 +6,7 @@ Registration-free module safe to import from all fishing actions (`coastal_fishi
 
 Design highlights (aligned with MaaNikki's adventure report architecture):
 - Game-day partitioned at 06:00 local server time (`daily.clock.server_day_key`).
-- Cross-process OS file locking (`msvcrt.locking` on Windows / `fcntl.flock` on POSIX)
+- Cross-process OS file locking through file_io.process_file_lock (`msvcrt.locking` on Windows / `fcntl.flock` on POSIX)
   plus atomic JSON writes (`file_io.write_json`) so the Tauri desktop backend can
   safely read live progress while fishing is running.
 - Session-scoped incremental upsert (`session_id`): long coastal/bazaar sessions

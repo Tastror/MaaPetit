@@ -76,7 +76,7 @@ QUANTITY_PLUS_CURSOR_PARK_DX = 84
 QUANTITY_SLIDER_DRAG_DURATION_MS = 180
 QUANTITY_SLIDER_DRAG_END_HOLD_MS = 80
 QUANTITY_SLIDER_MIN_DRAG_PX = 12
-DEFAULT_MIRACLE_FEAST_SCREENSHOT_DIR = Path("config/cooking_screenshots/miracle_feast")
+DEFAULT_MIRACLE_FEAST_SCREENSHOT_DIR = Path("screenshots/cooking/miracle_feast")
 
 _QUALITY_SHORT_LABEL: dict[str, str] = {
     "white": "仅白色（普通）",

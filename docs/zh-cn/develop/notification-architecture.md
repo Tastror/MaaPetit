@@ -27,7 +27,10 @@ Bot 指令 → 回复发起私聊的会话
 | 连续无渔获提醒 | 三种钓鱼任务分别读取 `SharedFishing_NoCatchNotify`，默认关闭。连续 5 分钟没有渔获时检查，暂停时间不计，自动恢复期间暂缓 | `fishingNoCatch` |
 | 购物和菜价 | 运行中的桌面客户端检查订阅，向宿主提交本次提醒 | `shopping`、`vegetablePrice` |
 | 星订单 | Windows 桌面端开启常驻辅助和 `AssistStarOrder` 后按整点检查。外发还要求自动通知开启且存在可用目标 | `starOrder` |
+| 配肥完成 | 常驻辅助确认鼠标点击及关页后上报 `fertilizer.started`。宿主按截止时间检查 `AssistFertilizerReminder` 和自动通知授权 | `fertilizerReady` |
 | 渠道测试 | 用户指定一个可用目标。自动开关关闭时也可以测试，使用固定样例 | `test` |
+
+配肥计时由 `maapetit-app/src/fertilizer.rs` 在 `unattended` 中维护。宿主只接收常驻实例的开工事件，按点击时间替换旧记录，原子保存到 `config/fertilizer-timer.json`。桌面和 Web 订阅 `fertilizer-timer-changed` 后重新查询，按宿主时间和处理状态显示进度。到期先持久化已处理状态，再按授权投递。客户端在切换配肥提醒或自动通知时立即请求保存。宿主将两者同时启用的时间与开关原子写入配置，重启后也会跳过关闭期间到期的提醒。取消或替换会使待发送的旧提醒失效。
 
 > [!NOTE]
 > `EXPLORATION_INSTANCE_ID` 对应的常驻辅助保留运行历史，跳过常规整轮报告、任务进度和渔获提醒。星订单由独立的桌面时钟触发，静音只影响本地提示音。

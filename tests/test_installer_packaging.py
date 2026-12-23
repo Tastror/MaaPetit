@@ -25,7 +25,7 @@ class InstallerPackagingTests(unittest.TestCase):
         for name, content in {"MaaPetit.exe": b"MZ-runtime", "interface.json": b'{"version":"0.2.2"}',
                               "python/python.exe": b"runtime", "python/module.py": b"pass", "python/__pycache__/bad.pyc": b"bad",
                               "debug/old.log": b"bad", "cache/image.png": b"bad", "config/user.json": b"bad",
-                              "logs/old.log": b"bad", "debug_exports/bundle.zip": b"bad",
+                              "logs/old.log": b"bad", "debug_exports/bundle.zip": b"bad", "screenshots/shot.png": b"bad",
                               "assets/user.png": b"bad", "exports/report.zip": b"bad", "client.pdb": b"bad"}.items():
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,6 +43,7 @@ class InstallerPackagingTests(unittest.TestCase):
                          'IfSilent keep_data', 'MB_DEFBUTTON2', '"${UNINSTALL_FILES}"'):
             self.assertIn(expected, text)
         self.assertNotIn('RMDir /r "$INSTDIR"', text)
+        self.assertNotIn('RMDir /r "$INSTDIR\\screenshots"', text)
         self.assertNotIn('RequestExecutionLevel admin', text)
         self.assertIn('SectionIn RO', text)
         safe_directory = text.split('!macro SafeDirectory PREFIX', 1)[1].split('!macroend', 1)[0]

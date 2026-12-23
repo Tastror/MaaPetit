@@ -50,13 +50,12 @@ from maapetit.agent.claim_assist import (
     warn_if_invalid_scheduled_footprints_time,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.client_events import CatchTiming, emit_radiant_catch
+from maapetit.agent.client_events import CatchTiming
 from maapetit.agent.coastal_ai import PierAbsent, PierDetected, PierObstacle, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     CoastalPierLocalizer,
     PierPose,
     PierVoAnchor,
-    get_coastal_pier_localizer,
     is_pose_on_pier_deck,
     pier_world_delta_to_keys,
     pier_yaw_align_dx,
@@ -126,7 +125,6 @@ from maapetit.agent.fishing_shared import (
     check_network_guard,
     ensure_stamina,
     fishing_summary_ending,
-    finish_cast_and_reel,
     pitch_to_top_down,
     try_fallback_eat,
 )
@@ -147,7 +145,6 @@ from maapetit.agent.fishing_vision import (
     format_harvest_summary,
     is_cast_line_active,
     is_idle_hud,
-    is_map_overlay_frame,
     radiant_screenshot_dir,
     recover_unknown_fishing_overlay,
     retract_cast_and_wait,
@@ -1209,6 +1206,21 @@ class CoastalFishingAction(CustomAction):
                                     frame = runtime.capture()
                         continue
 
+                if (not patrol_only and not contour_pier_active and not pier_seen_ticks
+                        and star_orders.pending() and is_idle_hud(fishing_vision, frame)):
+                    _sync_sprint(frame, now, want=False)
+                    _stop_walking()
+                    adapter.release()
+                    if star_orders.check(runtime, lambda img: is_idle_hud(fishing_vision, img), _footprints_account_key()):
+                        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
+                        prev_motion_frame = None
+                        place_history.clear()
+                        place_warned = False
+                        last_loop_at = task_time.monotonic()
+                        last_pitch_keep_at = last_loop_at
+                        stall_grace_until = last_loop_at + 2.5
+                    continue
+
                 # 4.5 Scheduled daily Footprints batch claim at a safe patrol idle boundary
                 #     (never interrupts active casting/reeling or pier bypass).
                 if (
@@ -1235,6 +1247,9 @@ class CoastalFishingAction(CustomAction):
                     )
                     if runtime.stopped:
                         return False
+                    if fp_res.reason == "order_pending" and not pier_seen_ticks and is_idle_hud(fishing_vision, frame):
+                        runtime.sleep(0.2)
+                        continue
                     if fp_res.triggered:
                         pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
                         prev_motion_frame = None
@@ -1244,21 +1259,6 @@ class CoastalFishingAction(CustomAction):
                         last_pitch_keep_at = last_loop_at
                         stall_grace_until = last_loop_at + 2.5
                         continue
-
-                if (not patrol_only and not contour_pier_active and not pier_seen_ticks
-                        and star_orders.pending() and is_idle_hud(fishing_vision, frame)):
-                    _sync_sprint(frame, now, want=False)
-                    _stop_walking()
-                    adapter.release()
-                    if star_orders.check(runtime, lambda img: is_idle_hud(fishing_vision, img), _footprints_account_key()):
-                        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
-                        prev_motion_frame = None
-                        place_history.clear()
-                        place_warned = False
-                        last_loop_at = task_time.monotonic()
-                        last_pitch_keep_at = last_loop_at
-                        stall_grace_until = last_loop_at + 2.5
-                    continue
 
                 # 5. Non-blocking periodic downward pitch keep-down (never stops walking or loops on bright surf foam).
                 if now - last_pitch_keep_at >= 6.0:

@@ -803,16 +803,18 @@ fn species_panel_filter_pills_hittest_filter_and_render_for_fish_and_beachcombin
     };
     let base = business::frame(&o).unwrap();
     let frame = business::compose_for_test(&mut host, &o, base, &fish_proj).unwrap();
-    assert_eq!(frame.height, 520);
+    assert_eq!(frame.height, 542);
     let sp = frame.drawer.as_ref().unwrap().species.as_ref().unwrap();
     assert_eq!(sp.items.len(), 4);
     assert_eq!(sp.counts, [1, 2, 4, 5]);
+    assert_eq!(sp.gold_total, 3);
+    assert_eq!(sp.purple_total, 4);
     // Pill row is drawer.top (115) + 198..216 -> y = 320
     assert_eq!(hit(&frame, 245, 320), Action::SpeciesFilter(0));
     assert_eq!(hit(&frame, 300, 320), Action::SpeciesFilter(1));
     assert_eq!(hit(&frame, 365, 320), Action::SpeciesFilter(2));
     assert_eq!(hit(&frame, 425, 320), Action::SpeciesFilter(3));
-    assert_eq!(hit(&frame, 440, 502), Action::More);
+    assert_eq!(hit(&frame, 440, 524), Action::More);
     assert!(native::render(&frame).is_ok());
 
     // Selecting filter 1 (radiant) keeps only radiant 黄金锦鲤; filter 2 (gold) keeps regular gold 黄金锦鲤; filter 3 keeps purple 红鲷鱼

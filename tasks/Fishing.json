@@ -388,7 +388,7 @@
         {
           "name": "directory",
           "default": "",
-          "placeholder": "config/fishing_screenshots",
+          "placeholder": "screenshots/fishing",
           "input_type": "directory",
           "pipeline_type": "string"
         }
@@ -1572,7 +1572,7 @@
         {
           "name": "directory",
           "default": "",
-          "placeholder": "config/fishing_screenshots",
+          "placeholder": "screenshots/fishing",
           "input_type": "directory",
           "pipeline_type": "string"
         }

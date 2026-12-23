@@ -103,7 +103,7 @@ from .cooking_rotation import Rotation, listed
 from .cooking_unlock import FREE_ONLY, LISTED, QUALITY_RANK, UnlockData, Unlocker
 
 STOPPED = "任务已停止"
-DEFAULT_SCREENSHOT_DIR = Path("config/cooking_screenshots/miracle_feast")
+DEFAULT_SCREENSHOT_DIR = Path("screenshots/cooking/miracle_feast")
 MAX_PLAN = 30
 MAX_PORTIONS = 999
 QUALITY_BLOCK_LIMIT = 3  # dishes in a row stopped by the quality cap end the plan

@@ -38,6 +38,18 @@ function listSourceFiles(dir: string): string[] {
 
 const LOCALE_FILES = ['zh-CN', 'en-US', 'zh-TW', 'ja-JP', 'ko-KR'] as const;
 
+describe('Galactic Bazaar navigation', () => {
+  it('places the local minigames icon immediately below assist and opens its own page', () => {
+    const pages = [...sidebar.matchAll(/page: '([^']+)'/g)].map(match => match[1]);
+    const index = pages.indexOf('assist');
+    expect(pages.slice(index, index + 3)).toEqual(['assist', 'minigames', 'album']);
+    expect(sidebar).toContain('iconSrc: GAME_ICONS.minigames');
+    expect(appShell).toContain('<MiniGamesPage />');
+    expect(readFileSync(join(SRC_DIR, 'components/ResidentAssistModal.tsx'), 'utf8')).not.toContain('StoryAuctionPanel');
+    expect(readFileSync(join(SRC_DIR, 'components/MiniGamesPage.tsx'), 'utf8')).toContain('<StoryAuctionPanel />');
+  });
+});
+
 describe('desktop navigation collapse', () => {
   it('defines the collapsed width and keeps no seam handle outside the rail', () => {
     expect(css).toMatch(/--mp-sidebar-collapsed-width:\s*56px;/);
@@ -206,6 +218,9 @@ describe('desktop navigation collapse', () => {
     // The pinned 自动流 entry keeps its taller expanded row and interpolates down to 32px.
     expect(sidebar).toContain('mp-nav-row mp-nav-row-primary');
     expect(css).toMatch(/\.mp-nav-row-primary\s*\{[^}]*height:\s*2\.25rem;/s);
+    // 入口与右侧页头同高居中，底色不压过页头的分隔线。
+    expect(sidebar).toContain('className="mp-nav-primary"');
+    expect(css).toMatch(/\.mp-nav-primary\s*\{[^}]*align-items:\s*center;[^}]*height:\s*var\(--mp-header-height, 56px\);/s);
     expect(css).toMatch(
       /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-row-primary\s*\{[^}]*height:\s*2rem;/s,
     );

@@ -3102,8 +3102,10 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "iana-time-zone",
  "log",
  "maapetit-account",
+ "maapetit-aggregator",
  "maapetit-config",
  "maapetit-core",
  "maapetit-maa",
@@ -3117,6 +3119,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+ "windows 0.61.3",
 ]
 
 [[package]]

@@ -31,6 +31,7 @@ import {
   hasActiveShopFilters,
   type AggregatorShopFilters,
 } from './aggregatorShopFilters';
+import { isUncollected, type ShopCollection } from './shopCollection';
 import { marketItemName, matchesLocalizedText } from './aggregatorLocale';
 
 /** Price listings store their crop names separately from other aggregator items. */
@@ -198,16 +199,6 @@ export function detectWindowRollover(
   };
 }
 
-export function getResetEndpointsForChannel(channel: AggregatorChannel): AggregatorEndpoint[] {
-  if (channel === 'vegetable_price') {
-    return ['vegetable_prices', 'vegetable_preset', 'vegetable_export'];
-  }
-  if (channel === 'shop') {
-    return ['shop_items'];
-  }
-  return [];
-}
-
 /** Extract safe (id, ownerToken) pairs from any creation mutation response shape. */
 export function extractOwnerEntriesFromMutationResponse(
   response: AggregatorMutateResponse<unknown>,
@@ -300,11 +291,6 @@ export function getItemAuthorName(item: AggregatorItem): string {
   const raw = item.author_name ?? item.authorName;
   return typeof raw === 'string' ? raw.trim() : '';
 }
-
-export const LOCAL_SEARCH_CHANNELS: readonly AggregatorChannel[] = [
-  'vegetable_price',
-  'featured_flower',
-] as const;
 
 export function isLocalSearchChannel(channel: AggregatorChannel): boolean {
   return channel === 'vegetable_price' || channel === 'featured_flower';
@@ -423,6 +409,8 @@ export function buildAggregatorPageView(
   options: {
     search?: string;
     shopFilters?: AggregatorShopFilters;
+    /** 有值时只留图鉴里还没收集的 */
+    shopCollection?: ShopCollection | null;
     hiddenConsignmentIds?: ReadonlySet<string>;
     localOrder: LocalItemOrder;
     page: number;
@@ -443,9 +431,13 @@ export function buildAggregatorPageView(
     now: options.now,
     language: options.language,
   });
-  const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
+  const taggedItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
     ? filterAggregatorShopItems(baseItems, options.shopFilters)
     : baseItems;
+  const { shopCollection } = options;
+  const filteredItems = channel === 'shop' && shopCollection
+    ? taggedItems.filter((item) => isUncollected(item, shopCollection))
+    : taggedItems;
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
     : sortClientItems(filteredItems, options.localOrder);

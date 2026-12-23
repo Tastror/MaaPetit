@@ -993,6 +993,7 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
 
     def test_coastal_fishing_walk_forwards_ultrawide_scale_to_vision(self) -> None:
         from maapetit.agent.action import coastal_fishing as cf_mod
+        from maapetit.agent.action.coastal_patrol import movement as movement_mod
         from maapetit.agent.game_keys import Binding
 
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1022,9 +1023,9 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
                     return _fn
 
                 with (
-                    unittest.mock.patch.object(cf_mod, "segment_coastal_scene", side_effect=_record("seg", (mask, None))),
-                    unittest.mock.patch.object(cf_mod, "extend_ocean_with_surf", side_effect=_record("ext", mask)),
-                    unittest.mock.patch.object(cf_mod, "coastal_scene_motion", side_effect=_record("mot", 12.0)),
+                    unittest.mock.patch.object(movement_mod, "segment_coastal_scene", side_effect=_record("seg", (mask, None))),
+                    unittest.mock.patch.object(movement_mod, "extend_ocean_with_surf", side_effect=_record("ext", mask)),
+                    unittest.mock.patch.object(movement_mod, "coastal_scene_motion", side_effect=_record("mot", 12.0)),
                 ):
                     result = cf_mod.CoastalFishingAction._walk_guarded(
                         runtime,
@@ -1049,6 +1050,7 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
     def test_coastal_fishing_reads_ultrawide_scale_only_after_first_capture(self) -> None:
         """Runtime starts with no viewport; the first 21:9 capture must flip the scale for vision."""
         from maapetit.agent.action import coastal_fishing as cf_mod
+        from maapetit.agent.action.coastal_patrol import movement as movement_mod
         from maapetit.agent.game_keys import Binding
 
         hs = self.H_SCALE
@@ -1084,7 +1086,7 @@ class TestCoastalPatrolUltrawide(unittest.TestCase):
             recorded.append(kwargs)
             return (mask, None)
 
-        with unittest.mock.patch.object(cf_mod, "segment_coastal_scene", side_effect=_record):
+        with unittest.mock.patch.object(movement_mod, "segment_coastal_scene", side_effect=_record):
             result = cf_mod.CoastalFishingAction._walk_guarded(
                 runtime,
                 adapter,

@@ -1,0 +1,1 @@
+- 焕彩鱼获和奇迹盛宴的默认截图目录从 `config/` 移至 `screenshots/fishing` 和 `screenshots/cooking/miracle_feast`，自定义路径保持不变，已有截图保留在原处。 @Kimor4h

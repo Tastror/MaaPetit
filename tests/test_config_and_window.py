@@ -249,6 +249,10 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid runtime file path"):
             incremental.checked_path("debug_exports/a.zip")
 
+    def test_incremental_checked_path_rejects_screenshots(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Invalid runtime file path"):
+            incremental.checked_path("screenshots/fishing/a.png")
+
 
 if __name__ == "__main__":
     unittest.main()

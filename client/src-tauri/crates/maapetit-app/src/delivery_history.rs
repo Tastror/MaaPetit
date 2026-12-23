@@ -33,6 +33,7 @@ pub(super) enum Source {
     Shopping,
     VegetablePrice,
     StarOrder,
+    FertilizerReady,
     Test,
 }
 

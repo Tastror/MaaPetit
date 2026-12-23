@@ -67,6 +67,14 @@ class FishingCatchWatch:
         _write_event_line("__MAAPETIT_FISHING_NO_CATCH_V2__" + json.dumps(data))
 
 
+def emit_fertilizer_start(started_at: int, bags: int, minutes: int) -> None:
+    data = {
+        "kind": "fertilizer.started", "id": uuid4().hex, "startedAt": started_at,
+        "bags": bags, "minutes": minutes,
+    }
+    _write_event_line("__MAAPETIT_FERTILIZER_V1__" + json.dumps(data))
+
+
 def emit_client_event(kind: str, data: dict[str, Any]) -> None:
     envelope = {
         "v": 1,

@@ -1034,7 +1034,12 @@ class StoveMacros:
             if name is None:
                 if seen.index not in untracked:
                     untracked.add(seen.index)
-                    self._stove.log(f"第 {seen.index + 1} 格的食材认不准，这一格用掉的没有记进库存记录。")
+                    # The cook goes on, so this picture is the only trace of what did not read.
+                    self._stove.diagnostic("槽位里的食材认不准", ready.observation, {
+                        "phase": "记录用掉的食材", "rounds": run.rounds, "slot": seen.index + 1,
+                        "slots": [other.record() for other in shown],
+                    })
+                    self._stove.log(f"第 {seen.index + 1} 格的食材认不准，这一格用掉的没有记进库存记录（已尝试保存这一轮开火前的画面）。")
                 continue
             plan = chosen.get(seen.index)
             stars = plan.stack[0] if plan is not None and plan.stack is not None and plan.choice.name == name else None

@@ -8,6 +8,8 @@ import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 /** What useDeferredValue still gives, when set. */
 const lag = vi.hoisted(() => ({ shown: undefined as string | undefined }));
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { dismiss: vi.fn() }));
+vi.mock('sonner', () => ({ toast: toastMock }));
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
   useDeferredValue: (value: unknown) => lag.shown ?? value,
@@ -63,7 +65,7 @@ describe('the detail of an item', () => {
     expect(text).toContain('handbook.living.craft陨星矿石 ×10');
     expect(text).toContain('完成相关备忘事项');
     expect(text).toContain(`handbook.collectedCount(count=1,total=${furnitureCatalog.sets.get('灿烂星')!.length})`);
-    expect(button('handbook.living.findSeller')).toBeUndefined(); // no shop sells it
+    expect(button('aggregator.tabTitle')).toBeUndefined(); // no shop sells it
     await click(button('灿烂星双人椅'));
     expect(calls.onOpen).toHaveBeenCalledWith(String(byName(furnitureCatalog, '灿烂星双人椅').id));
     await click(button('handbook.labels.owned'));
@@ -73,7 +75,7 @@ describe('the detail of an item', () => {
   it('searches the aggregator for what the shop sells, by its Chinese name', async () => {
     const calls = await detail(furnitureCatalog, '布艺小方凳');
     expect(dom.document.body.textContent).toContain('handbook.coinsAmount(price=220)');
-    await click(button('handbook.living.findSeller'));
+    await click(button('aggregator.tabTitle'));
     expect(calls.onSearchAggregator).toHaveBeenCalledWith('布艺小方凳');
   });
 

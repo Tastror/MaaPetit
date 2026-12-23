@@ -153,6 +153,32 @@ def locked_rows(frame, scales=(1., 1.)):
     return sorted(py for _, py in _locked_padlocks(frame, scales))
 
 
+def same_top_recipes(before, after, scales=(1., 1.), *, stretched=False) -> bool:
+    """Compare the first row by its icons, allowing for a pull against the upper end stop."""
+    sx, sy = scales
+    expected = round(156 * sy)  # card top at 92, centre 64 below it
+
+    def first_row(frame, extra=0):
+        return [(x, y) for x, y, _ in catalog_cards(frame, scales) if -4 <= y - expected <= 4 + extra]
+
+    first = first_row(before)
+    last = first_row(after, round(32 * sy) if stretched else 0)
+    if not first or not last:
+        return False
+
+    # The row moves as a unit. A border can be obscured, so sample the same columns
+    # at each row's own height. Smooth subpixel shifts introduced by the animation.
+    def icon(frame, x, y):
+        crop = frame[y - 44:y + 44, x - 44:x + 44]
+        small = cv2.resize(crop, (54, 54), interpolation=cv2.INTER_AREA)
+        return cv2.GaussianBlur(small, (0, 0), 3)
+
+    y, v = first[0][1], last[0][1]
+    centres = (round(col * sx) for col in CATALOG_COLUMNS)
+    columns = [x for x in centres if any(abs(cx - x) <= 6 for cx, _ in first + last)]
+    return bool(columns) and all(same_card(icon(before, x, y), icon(after, x, v)) for x in columns)
+
+
 def catalog_moved(before, after, down, scales=(1., 1.)):
     first, last = catalog_thumb(before, scales), catalog_thumb(after, scales)
     if first and last and abs((first[1] - first[0]) - (last[1] - last[0])) <= 12:

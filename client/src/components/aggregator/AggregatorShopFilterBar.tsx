@@ -1,6 +1,7 @@
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { Loader2, SlidersHorizontal, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { LivingCatalogId } from '@/utils/livingCatalog';
 import { catalogAttributeLabel } from './aggregatorLocale';
 import {
   countActiveShopAttributeFilters,
@@ -21,6 +22,10 @@ interface AggregatorShopFilterBarProps {
   scannedCount: number;
   upstreamTotal: number;
   matchedCount: number;
+  uncollectedOnly: boolean;
+  /** 一件都没标过收集的图鉴，要提醒里面的物品会全部算成没收集 */
+  unmarkedCatalogs?: readonly LivingCatalogId[];
+  onToggleUncollected: () => void;
   onToggleExpanded: () => void;
   onToggleTag: (group: ShopFilterGroupKey, value: string) => void;
   onClearGroup: (group: ShopFilterGroupKey) => void;
@@ -30,6 +35,7 @@ interface AggregatorShopFilterBarProps {
 
 const pillBase = 'inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer';
 const pillActive = 'mp-btn-selected';
+const activeChip = 'inline-flex items-center gap-1 h-6 pl-2 pr-1.5 rounded-full border border-transparent bg-[var(--mp-selected-bg)] text-text-primary text-caption font-medium hover:bg-bg-hover transition-all cursor-pointer';
 const pillIdle = 'border-border bg-bg-canvas text-text-secondary hover:text-text-primary hover:border-border-strong';
 
 function ColorDot({ color }: { color: string }) {
@@ -55,6 +61,9 @@ export function AggregatorShopFilterBar({
   scannedCount,
   upstreamTotal,
   matchedCount,
+  uncollectedOnly,
+  unmarkedCatalogs = [],
+  onToggleUncollected,
   onToggleExpanded,
   onToggleTag,
   onClearGroup,
@@ -64,6 +73,7 @@ export function AggregatorShopFilterBar({
   const { t } = useTranslation();
   const activeChips = listActiveShopFilterChips(filters);
   const attributeCount = countActiveShopAttributeFilters(filters);
+  const hasActive = activeChips.length > 0 || uncollectedOnly;
 
   const detailRows: { group: ShopFilterGroupKey; options: string[] }[] = [];
   if (facets.showSubcategories && facets.subcategories.length > 0) {
@@ -85,7 +95,7 @@ export function AggregatorShopFilterBar({
     detailRows.push({ group: 'qualities', options: facets.qualities });
   }
 
-  const hasAnyContent = facets.categories.length > 0 || detailRows.length > 0 || activeChips.length > 0 || expanded;
+  const hasAnyContent = facets.categories.length > 0 || detailRows.length > 0 || hasActive || expanded;
   if (!hasAnyContent) return null;
 
   const isTruncatedScope = aggregated && upstreamTotal > scannedCount && scannedCount > 0;
@@ -97,11 +107,11 @@ export function AggregatorShopFilterBar({
       className="shrink-0 rounded-panel border border-border bg-bg-elevated px-3 py-2 md:px-3.5 md:py-2.5 shadow-[var(--mp-card-shadow)] flex flex-col gap-2 min-w-0"
     >
       {/* Row 1: Primary category tabs + attribute drawer toggle */}
-      <div className="flex items-center justify-between gap-2 min-w-0">
+      <div className={`flex items-center justify-between gap-2 min-w-0 ${isMobile ? 'flex-wrap' : ''}`}>
         <div
           data-tab-wheel-scroll={isMobile ? 'true' : undefined}
           aria-label={t('aggregator.itemFilter.groups.categories')}
-          className={`flex items-center gap-1.5 min-w-0 flex-1 ${isMobile ? 'overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'flex-wrap'}`}
+          className={`flex items-center gap-1.5 min-w-0 flex-1 ${isMobile ? 'basis-full overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'flex-wrap'}`}
         >
           <span className="inline-flex items-center gap-1 text-caption font-semibold text-text-muted whitespace-nowrap shrink-0 mr-0.5">
             <SlidersHorizontal className="w-3.5 h-3.5 text-text-muted shrink-0" />
@@ -134,6 +144,16 @@ export function AggregatorShopFilterBar({
             );
           })}
         </div>
+        <button
+          type="button"
+          data-testid="shop-filter-uncollected"
+          aria-pressed={uncollectedOnly}
+          data-mp-tooltip={t('aggregator.itemFilter.uncollectedHint')}
+          className={`${pillBase} ${uncollectedOnly ? pillActive : pillIdle}`}
+          onClick={onToggleUncollected}
+        >
+          {t('aggregator.itemFilter.uncollected')}
+        </button>
         <button
           type="button"
           data-testid="shop-filter-expand-btn"
@@ -219,13 +239,13 @@ export function AggregatorShopFilterBar({
       )}
 
       {/* Row 3: Active filter chips + scope / match count summary */}
-      {(activeChips.length > 0 || (expanded && (loading || isTruncatedScope))) && (
+      {(hasActive || (expanded && (loading || isTruncatedScope))) && (
         <div
           data-testid="shop-filter-active-bar"
           className="pt-2 flex flex-wrap items-center justify-between gap-2 min-w-0"
         >
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            {activeChips.length > 0 && (
+            {hasActive && (
               <>
                 <span className="text-caption font-medium text-text-muted shrink-0">
                   {t('aggregator.itemFilter.activeSummary')}
@@ -240,7 +260,7 @@ export function AggregatorShopFilterBar({
                       type="button"
                       data-shop-active-chip={`${group}:${value}`}
                       aria-label={t('aggregator.itemFilter.removeFilter', { label: chipLabel })}
-                      className="inline-flex items-center gap-1 h-6 pl-2 pr-1.5 rounded-full border border-transparent bg-[var(--mp-selected-bg)] text-text-primary text-caption font-medium hover:bg-bg-hover transition-all cursor-pointer"
+                      className={activeChip}
                       onClick={() => onRemoveChip(group, value)}
                     >
                       {group === 'colors' && <ColorDot color={value} />}
@@ -250,6 +270,18 @@ export function AggregatorShopFilterBar({
                     </button>
                   );
                 })}
+                {uncollectedOnly && (
+                  <button
+                    type="button"
+                    data-shop-active-chip="uncollected"
+                    aria-label={t('aggregator.itemFilter.removeFilter', { label: t('aggregator.itemFilter.uncollected') })}
+                    className={activeChip}
+                    onClick={onToggleUncollected}
+                  >
+                    <span>{t('aggregator.itemFilter.uncollected')}</span>
+                    <X className="w-3 h-3 shrink-0 opacity-75" />
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="shop-filter-clear-all"
@@ -270,12 +302,17 @@ export function AggregatorShopFilterBar({
               </span>
             ) : isTruncatedScope ? (
               <span>{t('aggregator.itemFilter.scopeHint', { scanned: scannedCount, total: upstreamTotal })}</span>
-            ) : activeChips.length > 0 ? (
+            ) : hasActive ? (
               <span>{t('aggregator.itemFilter.scopeExact', { matched: matchedCount })}</span>
             ) : null}
           </div>
         </div>
       )}
+      {uncollectedOnly && unmarkedCatalogs.map((catalog) => (
+        <p key={catalog} role="note" data-shop-unmarked={catalog} className="text-caption text-text-secondary">
+          {t(`aggregator.itemFilter.unmarked.${catalog}`)}
+        </p>
+      ))}
     </section>
   );
 }

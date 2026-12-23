@@ -310,6 +310,7 @@ export default {
       radiantCatch: "輝く魚",
       shopping: "買い物リマインダー",
       vegetablePrice: "野菜価格通知",
+      fertilizerReady: "肥料の完成",
       starOrder: "スターオーダーの毎時通知",
       test: "チャネルのテスト",
     },

@@ -12,6 +12,8 @@ import type {
   WindowPosition,
   UpdateChannel,
   AggregatorSource,
+  AggregatorSourcePreference,
+  AggregatorRecommendation,
   GameServer,
   MirrorChyanSettings,
   ProxySettings,
@@ -81,6 +83,7 @@ export const PAGE_VIEWS = [
   'clothing',
   'starsea',
   'assist',
+  'minigames',
   'album',
 ] as const;
 
@@ -93,6 +96,7 @@ export interface ScheduleExecutionInfo {
 }
 
 export interface ImportConfigOptions {
+  aggregatorRecommendation?: AggregatorRecommendation;
   /** 外部配置同步（如收到其他客户端触发的 config-changed）时保留本端当前选中的 Tab 与瞬态面板状态 */
   preserveLocalState?: boolean;
 }
@@ -213,7 +217,9 @@ export interface AppState {
   setInterfaceMotionEnabled: (enabled: boolean) => void;
   /** 社区市场（聚合站）数据源 */
   aggregatorSource: AggregatorSource;
-  setAggregatorSource: (source: AggregatorSource) => void;
+  aggregatorSourcePreference: AggregatorSourcePreference;
+  aggregatorRecommendation: AggregatorRecommendation;
+  setAggregatorSource: (source: AggregatorSourcePreference) => void;
   gameServer: GameServer | undefined;
   setGameServer: (server: GameServer) => void;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */

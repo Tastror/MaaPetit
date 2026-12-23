@@ -44,7 +44,7 @@ const OFFICIAL_PUBLIC_KEY: [u8; 32] = [
 ];
 
 // Inside watched directories, only runtime bytecode caches are ignored at arbitrary depth.
-// Top-level runtime-mutable directories (config, cache, logs, debug, debug_exports, assets, exports)
+// Top-level runtime-mutable directories (config, cache, logs, debug, debug_exports, assets, exports, screenshots)
 // are pruned only at the release root during manifest generation so nested dirs like `maapetit/config/`
 // cannot be abused to hide injected patches.
 const IGNORED_DIRS: &[&str] = &["__pycache__"];
@@ -495,10 +495,6 @@ pub fn current_platform_arch() -> &'static str {
     {
         "unknown"
     }
-}
-
-pub fn verify_directory(root: &Path, mode: IntegrityMode) -> IntegrityReport {
-    verify_directory_with_pinned(root, mode, &HashSet::new()).0
 }
 
 fn verify_directory_with_pinned(

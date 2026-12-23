@@ -126,6 +126,9 @@ export function createConfigPersistence(getState: AppStore['getState']) {
   let _activeConfigSave: Promise<boolean> | null = null;
   /** 是否有立即刷盘请求等待在途保存结束后接续落盘最新快照 */
   let _queuedImmediateFlush = false;
+  // A fast off/on during another write must still revoke the host's previous grant.
+  // Retain only revocations, never replay an outdated enable or recipient list.
+  let queuedMute: { fertilizer: boolean; automatic: boolean } | null = null;
   /** 持久化基线世代号：重置或重新导入配置时递增，避免旧异步保存回写基线 */
   let _configPersistenceGeneration = 0;
 
@@ -204,6 +207,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         try {
           set(nextStoreState);
           _configPersistenceGeneration++;
+          queuedMute = null;
           // 仅桌面冷启动写回迁移结果，热同步不反向触发保存。
           const persistMigration = migratedFlows.length > 0 && !preserveLocal && isTauri();
           _lastPersistedConfigJson = !persistMigration && get().projectInterface?.name
@@ -402,7 +406,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             backgroundBlur: ba?.backgroundBlur ?? state.backgroundBlur,
             confirmBeforeDelete: state.confirmBeforeDelete,
             interfaceMotionEnabled: state.interfaceMotionEnabled,
-            aggregatorSource: state.aggregatorSource,
+            aggregatorSource: state.aggregatorSourcePreference,
             gameServer: state.gameServer,
             maxLogsPerInstance: state.maxLogsPerInstance,
             autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
@@ -507,6 +511,19 @@ export function createConfigPersistence(getState: AppStore['getState']) {
         break;
       }
       const config = generateConfig();
+      if (queuedMute) {
+        const { fertilizer, automatic } = queuedMute;
+        queuedMute = null;
+        if (fertilizer && state.explorationSettings.AssistFertilizerReminder) {
+          config.settings.exploration = { ...state.explorationSettings, AssistFertilizerReminder: false };
+          _queuedImmediateFlush = true;
+        }
+        const delivery = config.settings.externalNotification?.delivery;
+        if (automatic && delivery?.enable) {
+          delivery.enable = false;
+          _queuedImmediateFlush = true;
+        }
+      }
       const pending = pairing;
       pairing = undefined;
       const beforePairing = pending && JSON.stringify(config);
@@ -520,6 +537,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
       const serialized = JSON.stringify(config);
       // Even identical re-pairings need a receipt. A previous response may have been lost.
       if (!pending && serialized === _lastPersistedConfigJson) {
+        if (_queuedImmediateFlush) continue;
         break;
       }
       if (serialized === lastFailedSnapshot) {
@@ -680,6 +698,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
             saveTimeout = null;
           }
           _configPersistenceGeneration++;
+          queuedMute = null;
           _queuedImmediateFlush = false;
           _lastPersistedConfigJson = null;
         }
@@ -722,7 +741,7 @@ export function createConfigPersistence(getState: AppStore['getState']) {
           }),
           confirmBeforeDelete: state.confirmBeforeDelete,
           interfaceMotionEnabled: state.interfaceMotionEnabled,
-          aggregatorSource: state.aggregatorSource,
+          aggregatorSourcePreference: state.aggregatorSourcePreference,
           gameServer: state.gameServer,
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
@@ -774,8 +793,21 @@ export function createConfigPersistence(getState: AppStore['getState']) {
           nikkiPresetVersion: state.nikkiPresetVersion,
         };
       },
-      () => {
+      (next, previous) => {
         if (_isImportingConfig) return;
+        const fertilizer = next.explorationSettings.AssistFertilizerReminder;
+        const automatic = next.externalNotification.delivery.enable;
+        if (fertilizer !== previous.explorationSettings.AssistFertilizerReminder ||
+            automatic !== previous.externalNotification.delivery.enable) {
+          if (_activeConfigSave && canPersistConfig(getState()) && (!fertilizer || !automatic)) {
+            queuedMute = {
+              fertilizer: !fertilizer || Boolean(queuedMute?.fertilizer),
+              automatic: !automatic || Boolean(queuedMute?.automatic),
+            };
+          }
+          flushSaveConfig();
+          return;
+        }
         debouncedSaveConfig();
       },
       { equalityFn: shallow },

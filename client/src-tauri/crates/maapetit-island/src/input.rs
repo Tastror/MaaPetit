@@ -35,9 +35,10 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
     }
     if let Some(drawer) = &f.drawer {
         if drawer.menu {
-            let row = y - drawer.top as i32;
-            return if (18..466).contains(&x) && (4..40).contains(&row) {
-                match (x - 18) / 112 {
+            let height = (f.height as f64 * 484. / f.width as f64).round() as i32;
+            let top = height - 66;
+            return if (152..466).contains(&x) && (top..top + 32).contains(&y) {
+                match ((x - 152) * 4 / 314).clamp(0, 3) {
                     0 => Action::Start,
                     1 => Action::Lock,
                     2 => Action::Expand,
@@ -86,7 +87,7 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                     {
                         return Action::StrategyView(((x - 15) / 40) as u32);
                     }
-                    if row >= 314 && x >= 427 {
+                    if row >= 314 && x >= 418 {
                         return Action::More;
                     }
                     return Action::Ignore;
@@ -177,7 +178,7 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                             return Action::SpeciesFilter(3);
                         }
                     }
-                    if (191..370).contains(&row) {
+                    if (191..392).contains(&row) {
                         return Action::Ignore;
                     }
                 }
@@ -247,5 +248,35 @@ mod tests {
         assert_eq!(hit(&frame, 150, 165), Action::Series(0));
         // Species filter pill still works on row = 205
         assert_eq!(hit(&frame, 240, 320), Action::SpeciesFilter(0));
+    }
+
+    #[test]
+    fn floating_bottom_right_menu_pill_maps_all_four_actions_without_covering_tabs() {
+        let mut frame = Capsule {
+            width: 484,
+            height: 542,
+            theme: "dark".into(),
+            opacity: 0.94,
+            ..Default::default()
+        };
+        frame.drawer = Some(Drawer {
+            top: 115,
+            menu: true,
+            controls: vec![
+                ("实时趋势".into(), true),
+                ("场次对比".into(), false),
+                ("版本对比".into(), false),
+                ("策略分析".into(), false),
+            ],
+            ..Default::default()
+        });
+        let menu_y = 542 - 50; // inside [height - 66, height - 34)
+        assert_eq!(hit(&frame, 180, menu_y), Action::Start);
+        assert_eq!(hit(&frame, 260, menu_y), Action::Lock);
+        assert_eq!(hit(&frame, 340, menu_y), Action::Expand);
+        assert_eq!(hit(&frame, 430, menu_y), Action::More);
+        // Clicking outside dismisses the menu
+        assert_eq!(hit(&frame, 80, menu_y), Action::More);
+        assert_eq!(hit(&frame, 200, 130), Action::More);
     }
 }

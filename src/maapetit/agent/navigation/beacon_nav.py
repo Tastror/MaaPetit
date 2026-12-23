@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from maapetit.agent.daily.catalog import DIALOGUE_SPEAKER_ROI, check_dialogue_speaker
+from maapetit.agent.daily.catalog import DIALOGUE_SPEAKER_ROI, check_dialogue_speaker, resident_name_candidates
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import (
@@ -45,6 +45,7 @@ from maapetit.agent.navigation.map_session import (
     MAP_TRACK_BTN_FALLBACK,
     MAP_TRACK_BTN_ROI,
     TargetSearchDiagnostic,
+    japanese_tracking_start,
     select_map_target as _select_map_target_shared,
     switch_map_category_tab as _switch_map_category_tab,
 )
@@ -157,9 +158,9 @@ def is_in_bazaar(runtime: Runtime, frame: Frame) -> bool:
 
 
 def _is_map_open(runtime: RuntimeProtocol, frame: Frame) -> bool:
-    if runtime.find_text(("区域负荷显示", "区域负荷", "Display Area Load"), roi=MAP_HEADER_ROI, frame=frame) is not None:
+    if runtime.find_text(("区域负荷显示", "区域负荷", "Display Area Load", "エリア負荷表示"), roi=MAP_HEADER_ROI, frame=frame) is not None:
         return True
-    tabs = ("友邻", "设施", "房屋", "Neighbors", "Facilities", "Houses")
+    tabs = ("友邻", "设施", "房屋", "Neighbors", "Facilities", "Houses", "ご近所さん", "建築・インフラ")
     return runtime.find_text(tabs, roi=MAP_TABS_ROI, frame=frame) is not None
 
 
@@ -215,7 +216,7 @@ def _is_already_tracking_on_hud(runtime: Runtime, frame: Frame, target_name: str
     return runtime.find_text(tuple(keywords), roi=banner_roi, frame=frame) is not None
 
 
-_TRACK_CANCEL_KEYWORDS = ("取消寻找", "取消追踪", "取消")
+_TRACK_CANCEL_KEYWORDS = ("取消寻找", "取消追踪", "取消", "キャンセル")
 _TRACK_START_KEYWORDS = ("寻找友邻", "寻找设施", "寻找房屋", "寻找", "追踪")
 
 
@@ -324,7 +325,11 @@ def start_map_tracking(
 
     # 若目标已处于追踪状态，按钮为「取消寻找」——严禁误点取消！
     btn_frame = runtime.capture()
-    if runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
+    jp_tracking = japanese_tracking_start(runtime, btn_frame)
+    if jp_tracking is False:
+        _close_map_safe(runtime)
+        return False
+    if jp_tracking is None and runtime.find_text(_TRACK_CANCEL_KEYWORDS, roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
         if runtime.click_text(_TRACK_START_KEYWORDS, roi=MAP_TRACK_BTN_ROI, post_delay=0.9, frame=btn_frame) is None:
             click_hud(runtime, MAP_TRACK_BTN_FALLBACK[0], MAP_TRACK_BTN_FALLBACK[1], post_delay=0.9)
 
@@ -678,8 +683,9 @@ def _dedupe_target_names(target_name: str, aliases: tuple[str, ...] = ()) -> tup
     ordered: list[str] = []
     for raw in (target_name, *aliases):
         name = str(raw or "").strip()
-        if name and name not in ordered:
-            ordered.append(name)
+        for candidate in resident_name_candidates(name):
+            if candidate not in ordered:
+                ordered.append(candidate)
     return tuple(ordered)
 
 
@@ -730,7 +736,7 @@ class BeaconNavigator:
         if not target_name:
             return True
         # Match full name or 2-char slice for mild OCR noise tolerance (e.g. 艾莎莎尼 -> 莎莎尼).
-        keywords: list[str] = [target_name]
+        keywords: list[str] = list(resident_name_candidates(target_name))
         if len(target_name) >= 3:
             keywords.append(target_name[:2])
             keywords.append(target_name[-2:])

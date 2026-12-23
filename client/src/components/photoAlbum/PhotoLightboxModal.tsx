@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -49,6 +49,7 @@ export function PhotoLightboxModal({
   onClose,
 }: PhotoLightboxModalProps) {
   const { t } = useTranslation();
+  const [failedUrl, setFailedUrl] = useState<string>();
   const lightboxRef = useRef<HTMLDivElement>(null);
 
   useModalFocusTrap({
@@ -170,9 +171,10 @@ export function PhotoLightboxModal({
                 <Loader2 className="h-6 w-6 animate-spin" />
                 <span className="text-body">{t('common.loading')}</span>
               </div>
-            ) : previewBlob ? (
+            ) : previewBlob && failedUrl !== previewBlob.url ? (
               <img
                 src={previewBlob.url}
+                onError={() => setFailedUrl(previewBlob.url)}
                 alt={title}
                 className="max-h-full max-w-full rounded-sm object-contain"
               />

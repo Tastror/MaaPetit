@@ -2,7 +2,7 @@ import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
-import { defaultConfig, isValidMxuConfig } from '@/types/config';
+import { defaultConfig, isValidMxuConfig, normalizeAggregatorPreference } from '@/types/config';
 import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
@@ -49,7 +49,12 @@ function acceptSnapshot(snapshot: OpenConfigResponse & { revision: number }) {
 /** Shared by regular saves and the page-unload beacon. */
 export function configChange(config: MxuConfig) {
   client ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  return { revision, config, change: client + ':' + (++sequence).toString(16) };
+  return {
+    revision,
+    // Web-only transport metadata. Older clients silently convert auto to cn on save.
+    config: isTauri() ? config : { ...config, supportsAutoMarket: true },
+    change: client + ':' + (++sequence).toString(16),
+  };
 }
 /**
  * 备份池保留份数。
@@ -491,7 +496,13 @@ export async function backupConfigBeforeUpdate(
 /** The host applies the portable subset, then broadcasts the new snapshot revision. */
 export async function importConfiguration(config: unknown): Promise<void> {
   if (!isValidMxuConfig(config)) throw new Error('Invalid MaaPetit configuration');
-  await importHostConfig({ revision, config });
+  // An explicit restore of a pre-market backup should reset the preference to auto.
+  // An ordinary save from an older Web client can omit the field to preserve it.
+  const aggregatorSource = normalizeAggregatorPreference(config.settings.aggregatorSource);
+  await importHostConfig({
+    revision,
+    config: { ...config, settings: { ...config.settings, aggregatorSource } },
+  });
 }
 
 async function fetchSnapshot() {

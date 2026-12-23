@@ -277,6 +277,7 @@ export default {
       radiantCatch: 'Cá rực rỡ',
       shopping: 'Nhắc mua hàng',
       vegetablePrice: 'Nhắc giá rau',
+      fertilizerReady: "Ủ phân xong",
       starOrder: "Nhắc Đơn Hàng Sao mỗi giờ",
       test: 'Kiểm tra kênh',
     },

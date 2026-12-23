@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from maapetit import mcp
+from maapetit.mcp import shared
 
 FIXTURE = Path(__file__).resolve().parents[1] / "client" / "tests" / "credentialBoundaries.json"
 
@@ -21,9 +22,9 @@ def test_query_masks_passwords_but_retains_public_fields():
 def test_local_rollback_retains_envelopes_and_refuses_proxy_userinfo(tmp_path, monkeypatch):
     sample = json.loads(FIXTURE.read_bytes())
     path = tmp_path / "config.json"
-    monkeypatch.setattr(mcp, "CONFIG", path)
-    monkeypatch.setattr(mcp, "BACKUPS", tmp_path / "history")
-    monkeypatch.setattr(mcp, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(shared, "CONFIG", path)
+    monkeypatch.setattr(shared, "BACKUPS", tmp_path / "history")
+    monkeypatch.setattr(shared, "DATA_DIR", tmp_path)
     settings = sample["settings"]
     path.write_text(json.dumps({"settings": settings}), encoding="utf-8")
     backup = tmp_path / mcp.save_config({})
@@ -35,4 +36,4 @@ def test_local_rollback_retains_envelopes_and_refuses_proxy_userinfo(tmp_path, m
     with pytest.raises(mcp.ToolError):
         mcp.save_config({})
     assert path.read_bytes() == before
-    assert list(mcp.BACKUPS.iterdir()) == [backup]
+    assert list(shared.BACKUPS.iterdir()) == [backup]

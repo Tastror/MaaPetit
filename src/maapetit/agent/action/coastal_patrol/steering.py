@@ -499,13 +499,11 @@ class _PatrolSprintSync:
         is_sprinting_fn: Callable[[Frame], bool] = _safe_is_sprinting,
         sleep_fn: Callable[[float], object] = wall_time.sleep,
     ) -> bool:
-        from .. import coastal_fishing as action
-
         if cur_frame is self.last_toggled_frame:
             return False
         if is_sprinting_fn is _safe_is_sprinting:
             is_sprinting_fn = self._scale_aware_is_sprinting
-        nxt = action._ensure_patrol_sprint(
+        nxt = _ensure_patrol_sprint(
             self._runtime,
             self._adapter,
             cur_frame,

@@ -8,6 +8,7 @@ const store = vi.hoisted(() => {
   const listeners = new Set<(state: { aggregatorSource: string }) => void>();
   let aggregatorSource = 'cn';
   return {
+    configPersistenceReady: true,
     getState: () => ({ aggregatorSource }),
     listeners: () => listeners.size,
     subscribe(fn: (state: { aggregatorSource: string }) => void) {
@@ -20,7 +21,9 @@ const store = vi.hoisted(() => {
     },
   };
 });
-vi.mock('@/stores/appStore', () => ({ useAppStore: store }));
+vi.mock('@/stores/appStore', () => ({
+  useAppStore: Object.assign((select: (state: typeof store) => unknown) => select(store), store),
+}));
 
 it.each([['shop_items', '06'], ['vegetable_prices', '12'], ['vegetable_prices', '20']] as const)(
   'invalidates %s on a new market window or a source round trip', (endpoint, hour) => {
@@ -64,6 +67,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  store.configPersistenceReady = true;
   store.change('cn');
 });
 
@@ -126,6 +130,23 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
 for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
+  it(endpoint + ' waits for the configured source before the first lookup', async () => {
+    const m = market(endpoint);
+    store.configPersistenceReady = false;
+    m.run();
+    m.focus();
+    await flush();
+    expect(m.begins()).toHaveLength(0);
+    expect(host.fetch).not.toHaveBeenCalled();
+
+    store.change('gameta_asia');
+    store.configPersistenceReady = true;
+    host.fetch.mockResolvedValueOnce(m.response());
+    m.run();
+    await flush();
+    expect(host.fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: 'gameta_asia' }));
+  });
+
   it(endpoint + ' keeps definite failures retryable and resets backoff after changing source', async () => {
     const m = market(endpoint);
     m.afterRefresh();

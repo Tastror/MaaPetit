@@ -1,0 +1,1 @@
+- 修复 Windows 在 Program Files 或便携数据目录不可写时的 WebView2 启动问题，改用当前用户目录。WebView2 建窗失败时退出，避免阻塞后续启动。

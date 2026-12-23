@@ -113,6 +113,8 @@ pub enum WsEvent {
     /// Redemption records changed.
     #[serde(rename = "redeem-codes-changed")]
     RedeemCodesChanged,
+    #[serde(rename = "fertilizer-timer-changed")]
+    FertilizerTimerChanged,
     /// Per-account cooking records changed.
     #[serde(rename = "cuisine-record-changed")]
     CuisineRecordChanged,
@@ -164,6 +166,7 @@ pub enum CoreEvent {
     HarvestStatsChanged,
     /// 兑换码状态更新。
     RedeemCodesChanged,
+    FertilizerTimerChanged,
     /// 按账号的料理记录更新。
     CuisineRecordChanged,
     /// 客户端完整性校验状态更新。
@@ -201,11 +204,22 @@ impl CoreEvent {
             Self::FishingStatsChanged | Self::FishingCommitHint { .. } => Some(WsEvent::FishingStatsChanged),
             Self::HarvestStatsChanged => Some(WsEvent::HarvestStatsChanged),
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
+            Self::FertilizerTimerChanged => Some(WsEvent::FertilizerTimerChanged),
             Self::CuisineRecordChanged => Some(WsEvent::CuisineRecordChanged),
             Self::IntegrityChanged => Some(WsEvent::IntegrityChanged),
             Self::ExitAfterRun { .. } | Self::MouseHotkey { .. } => None,
         }
     }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FertilizerStart {
+    kind: String,
+    pub id: String,
+    pub started_at: i64,
+    pub bags: u16,
+    pub minutes: u16,
 }
 
 /// 外部宿主事件接收器（例如 Tauri 桌面壳将其桥接到 `AppHandle::emit`）。
@@ -218,6 +232,7 @@ pub trait EventSink: Send + Sync + 'static {
 pub struct EventBus {
     sender: broadcast::Sender<CoreEvent>,
     agent: broadcast::Sender<AgentEventPayload>,
+    fertilizer: tokio::sync::watch::Sender<Option<FertilizerStart>>,
     sink: Option<Arc<dyn EventSink>>,
 }
 
@@ -225,7 +240,12 @@ impl EventBus {
     /// 创建纯无头事件总线（仅内部 broadcast，不挂载桌面宿主接收器）。
     pub fn new(capacity: usize) -> Self {
         let (sender, _) = broadcast::channel(capacity);
-        Self { sender, agent: broadcast::channel(128).0, sink: None }
+        Self {
+            sender,
+            agent: broadcast::channel(128).0,
+            fertilizer: tokio::sync::watch::channel(None).0,
+            sink: None,
+        }
     }
 
     /// 创建带外部接收器的事件总线（供 Tauri 桌面壳或测试挂载）。
@@ -234,8 +254,28 @@ impl EventBus {
         Self {
             sender,
             agent: broadcast::channel(128).0,
+            fertilizer: tokio::sync::watch::channel(None).0,
             sink: Some(sink),
         }
+    }
+
+    // Keep the latest batch separate from log traffic. Only persisted changes reach clients.
+    pub(crate) fn consume_fertilizer(&self, line: &str, instance: &str) -> bool {
+        let Some(raw) = line.strip_prefix("__MAAPETIT_FERTILIZER_V1__") else {
+            return false;
+        };
+        if instance == crate::EXPLORATION_INSTANCE_ID && raw.len() <= 256 {
+            if let Ok(start) = serde_json::from_str::<FertilizerStart>(raw) {
+                if start.kind == "fertilizer.started" {
+                    self.fertilizer.send_replace(Some(start));
+                }
+            }
+        }
+        true
+    }
+
+    pub fn fertilizer_starts(&self) -> tokio::sync::watch::Receiver<Option<FertilizerStart>> {
+        self.fertilizer.subscribe()
     }
 
     /// 订阅核心事件流（WebSocket 连接与后台消费者使用）。
@@ -270,6 +310,18 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    #[test]
+    fn only_resident_fertilizer_events_reach_the_clock() {
+        let bus = EventBus::new(4);
+        let starts = bus.fertilizer_starts();
+        let line = r#"__MAAPETIT_FERTILIZER_V1__{"kind":"fertilizer.started","startedAt":1800000000000,"id":"1234567890abcdef1234567890abcdef","bags":50,"minutes":800}"#;
+        assert!(bus.consume_fertilizer(line, "other"));
+        assert!(bus.consume_fertilizer("__MAAPETIT_FERTILIZER_V1__bad", crate::EXPLORATION_INSTANCE_ID));
+        assert!(starts.borrow().is_none());
+        assert!(bus.consume_fertilizer(line, crate::EXPLORATION_INSTANCE_ID));
+        assert_eq!(starts.borrow().as_ref().unwrap().minutes, 800);
+    }
+
     struct RecordingSink(Mutex<Vec<String>>);
 
     impl EventSink for RecordingSink {
@@ -289,6 +341,7 @@ mod tests {
                 CoreEvent::FishingStatsChanged | CoreEvent::FishingCommitHint { .. } => "fishing".to_string(),
                 CoreEvent::HarvestStatsChanged => "harvest".to_string(),
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
+                CoreEvent::FertilizerTimerChanged => "fertilizer".to_string(),
                 CoreEvent::CuisineRecordChanged => "cuisine".to_string(),
                 CoreEvent::IntegrityChanged => "integrity".to_string(),
                 CoreEvent::MouseHotkey { action } => format!("hotkey:{action}"),

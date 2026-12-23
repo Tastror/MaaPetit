@@ -34,27 +34,9 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     {
-        // 设置 WebView2 数据目录为程序所在目录下的 webview_data 文件夹
-        // 这样可以避免用户名包含特殊字符（如中文）导致 WebView2 无法创建数据目录的问题
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(exe_dir) = exe_path.parent() {
-                let webview_data_dir = exe_dir.join("cache").join("webview_data");
-                // 确保目录存在
-                let _ = std::fs::create_dir_all(&webview_data_dir);
-                std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview_data_dir);
-
-                // 检测已缓存的 WebView2 固定版本运行时
-                // 验证目录包含关键文件以确保运行时完整可用
-                if let Ok(webview2_runtime_dir) = webview2::get_webview2_runtime_dir() {
-                    if webview2_runtime_dir.is_dir()
-                        && webview2_runtime_dir.join("msedgewebview2.exe").exists()
-                    {
-                        std::env::set_var(
-                            "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
-                            &webview2_runtime_dir,
-                        );
-                    }
-                }
+        if let Ok(webview2_runtime_dir) = webview2::get_webview2_runtime_dir() {
+            if webview2_runtime_dir.join("msedgewebview2.exe").is_file() {
+                std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &webview2_runtime_dir);
             }
         }
 

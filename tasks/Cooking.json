@@ -603,7 +603,7 @@
         {
           "name": "directory",
           "default": "",
-          "placeholder": "config/cooking_screenshots/miracle_feast",
+          "placeholder": "screenshots/cooking/miracle_feast",
           "input_type": "directory",
           "pipeline_type": "string"
         }

@@ -310,6 +310,7 @@ export default {
       radiantCatch: "煥彩魚獲",
       shopping: "購物提醒",
       vegetablePrice: "菜價提醒",
+      fertilizerReady: "配肥完成",
       starOrder: "星訂單整點提醒",
       test: "管道測試",
     },

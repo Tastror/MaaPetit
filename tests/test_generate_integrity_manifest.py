@@ -26,7 +26,7 @@ def _make_stage(tmp_path: Path, platform: str = "windows-x86_64") -> Path:
     (root / "docs").mkdir(parents=True)
     (root / "licenses").mkdir(parents=True)
     # Runtime-mutable top-level directories (must be excluded)
-    for d in ("config", "cache", "logs", "debug", "debug_exports", "assets", "exports"):
+    for d in ("config", "cache", "logs", "debug", "debug_exports", "assets", "exports", "screenshots"):
         (root / d).mkdir(parents=True)
         (root / d / "runtime.dat").write_text("mutable\n", encoding="utf-8")
 
@@ -113,7 +113,7 @@ def test_build_manifest_option_b_tiers_and_blacklist(tmp_path: Path):
     assert "Desktop.INI" not in manifest["tier2"]
     assert "python/Lib/site-packages/bundled.pth" in manifest["tier1"]
     assert "python/Lib/site-packages/evil.pyc" in manifest["tier2"]
-    for excluded in ("config/", "cache/", "logs/", "debug/", "debug_exports/", "assets/", "exports/"):
+    for excluded in ("config/", "cache/", "logs/", "debug/", "debug_exports/", "assets/", "exports/", "screenshots/"):
         assert not any(k.startswith(excluded) for k in manifest["tier2"]), f"Unexpected {excluded} in tier2"
 
     # Non-recursive site-packages watcher + native extension watcher on maapetit

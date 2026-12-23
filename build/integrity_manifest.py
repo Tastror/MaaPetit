@@ -9,7 +9,7 @@ Implements full-package (Option B) manifest coverage:
   regular shipped file in the release root (including the full embedded `python/`, `maafw/`,
   `resource/`, `ai/`, `docs/`, `licenses/`, and root binaries/notices).
 - Blacklist: strictly separated into top-level runtime-mutable directories (`config`, `cache`,
-  `logs`, `debug`, `debug_exports`, `assets`, `exports`) and arbitrary-depth runtime artifacts
+  `logs`, `debug`, `debug_exports`, `assets`, `exports`, `screenshots`) and arbitrary-depth runtime artifacts
   (`__pycache__`, `.pdb`; bare `.pyc`/`.pyo` outside `__pycache__` stay tracked), so user/runtime data never triggers false positives
   while subdirectories like `maapetit/config/` cannot hide injected files.
 """
@@ -48,6 +48,7 @@ TOP_LEVEL_IGNORED_DIRS = frozenset({
     "debug_exports",
     "assets",
     "exports",
+    "screenshots",
 })
 
 # Runtime-generated directories ignored at any depth.

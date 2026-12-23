@@ -27,7 +27,10 @@ Bot command → Reply to the originating private chat
 | No catch | `SharedFishing_NoCatchNotify` defaults to off for each of the three tasks. Check after five minutes without a catch. Pauses do not count and recovery defers the check | `fishingNoCatch` |
 | Shopping and vegetable prices | The running desktop client checks subscriptions and submits a reminder to the host | `shopping`, `vegetablePrice` |
 | StarDash | The Windows desktop checks the hour when resident assist and `AssistStarOrder` are enabled. External delivery also requires the master switch and an eligible recipient | `starOrder` |
+| Fertilizer ready | Resident Assist reports `fertilizer.started` after a mouse click and panel closure. The host checks `AssistFertilizerReminder` and automatic delivery permissions at the deadline | `fertilizerReady` |
 | Channel test | The user selects one usable target. The test sends a fixed sample even when automatic delivery is off | `test` |
+
+`maapetit-app/src/fertilizer.rs` runs in `unattended`. Only the resident instance can report a start. A newer click replaces the batch in `config/fertilizer-timer.json` with an atomic write. Desktop and Web clients query the timer again on `fertilizer-timer-changed` and display progress using the host clock and completion status. The host persists the handled flag before delivery. Changing either switch triggers an immediate save. The host atomically stores the time both switches became enabled alongside their values, so even after a restart it skips batches that expired while either was off. Cancellation or replacement invalidates pending delivery for the previous batch.
 
 > [!NOTE]
 > The resident assist instance identified by `EXPLORATION_INSTANCE_ID` keeps local run history but skips ordinary run reports, task progress and catch alerts. A separate desktop timer drives StarDash reminders. Muting the chime affects only local sound.

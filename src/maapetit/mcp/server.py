@@ -1,10 +1,18 @@
+"""MaaPetit MCP server: lets a user's own AI tool help with first-time setup.
+
+Speaks MCP over stdio with the standard library only, so the bundled Python runs it.
+Reading is always available. Writing needs --allow-write and the app to be closed,
+because the app keeps its config in memory and would overwrite the change on save.
+Nothing here starts tasks, controls the game or contacts the network.
+"""
 import argparse
 import io
 import json
 import sys
 
-from maapetit import mcp
-from . import PROTOCOL_VERSION, ToolError, InvalidParamsError
+import maapetit.mcp.shared as shared
+import maapetit.mcp.task_schema as task_schema
+from .shared import PROTOCOL_VERSION, ToolError, InvalidParamsError
 from .manual import read_manual
 from .queries import get_setup_status, list_tasks, list_presets, get_task_options
 from .mutations import (
@@ -106,7 +114,7 @@ WRITE_TOOLS = {
 
 
 def tools():
-    return {**READ_TOOLS, **(WRITE_TOOLS if mcp.ALLOW_WRITE else {})}
+    return {**READ_TOOLS, **(WRITE_TOOLS if shared.ALLOW_WRITE else {})}
 
 
 def schema(name, entry):
@@ -124,7 +132,7 @@ def handle(message):
         raise InvalidParamsError("params must be an object")
     if method == "initialize":
         return {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
-                "serverInfo": {"name": "maapetit", "version": mcp.load_interface()["version"]},
+                "serverInfo": {"name": "maapetit", "version": task_schema.load_interface()["version"]},
                 "instructions": "帮助用户完成 MaaPetit 的首次配置。先调用 get_setup_status。修改配置前先说明要改什么并取得同意。这里不能启动任务或操作游戏。"}
     if method == "ping":
         return {}
@@ -176,9 +184,9 @@ def main():
     # argparse prints the Chinese --help text during parsing, before the stdio loop.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    parser = argparse.ArgumentParser(description=mcp.__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-write", action="store_true", help="允许修改配置；默认只读")
-    mcp.ALLOW_WRITE = parser.parse_args().allow_write
+    shared.ALLOW_WRITE = parser.parse_args().allow_write
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:

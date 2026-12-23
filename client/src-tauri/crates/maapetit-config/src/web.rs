@@ -7,13 +7,18 @@ use crate::{
     AppConfigState, CommitError,
     CommitError::{Conflict, Invalid},
 };
-use chrono::NaiveTime;
 use serde::de::IgnoredAny;
 use serde_json::{
     json, Value,
     Value::{Array, Null, Object},
 };
 use std::{collections::HashSet, io::Result as IoResult};
+
+fn market_preference(value: &Value) -> Option<&str> {
+    value.as_str().filter(|source| {
+        matches!(*source, "auto" | "cn" | "gameta_asia" | "gameta_us" | "gameta_eu" | "gameta_cht")
+    })
+}
 
 /// Copy only fields owned by this view.
 fn select(source: &Value, fields: &[&str]) -> Value {
@@ -171,15 +176,26 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
             || !policy["weekdays"]
                 .as_array()
                 .is_some_and(|v| v.iter().all(|n| n.as_u64().is_some_and(|d| d < 7)))
-            || !policy["times"].as_array().is_some_and(|v| {
-                v.iter().all(|t| {
-                    t.as_str().is_some_and(|s| {
-                        s.len() == 5 && NaiveTime::parse_from_str(s, "%H:%M").is_ok()
-                    })
-                })
-            })
         {
             return Err(Invalid("无效定时策略"));
+        }
+        let times = policy["times"].as_array().ok_or(Invalid("无效开始时间"))?;
+        let mut starts = HashSet::new();
+        for time in times {
+            let start = time.as_str().ok_or(Invalid("无效开始时间"))?;
+            crate::schedule_time(start).ok_or(Invalid("无效开始时间"))?;
+            starts.insert(start);
+        }
+        if let Some(ends) = policy.get("endTimes") {
+            for (start, value) in ends.as_object().ok_or(Invalid("无效结束时间"))? {
+                let end = value.as_str().ok_or(Invalid("无效结束时间"))?;
+                if !starts.contains(start.as_str())
+                    || end == start
+                    || crate::schedule_time(end).is_none()
+                {
+                    return Err(Invalid("无效结束时间"));
+                }
+            }
         }
     }
     Ok(())
@@ -347,7 +363,12 @@ impl AppConfigState {
         status
             .locked_secrets
             .retain(|entry| !matches!(entry.scope, ExternalNotification { .. }));
-        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
+        let mut view = self.project_config(&snapshot.value);
+        // Read-only for the fertilizer card. Resident preferences stay desktop-owned.
+        if snapshot.value["settings"]["exploration"]["AssistFertilizerReminder"] == true {
+            view["settings"]["exploration"] = json!({"AssistFertilizerReminder": true});
+        }
+        json!({"revision":snapshot.revision,"config":view,"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.
@@ -376,6 +397,9 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        if let Some(source) = data["settings"].get("aggregatorSource") {
+            view["settings"]["aggregatorSource"] = json!(market_preference(source).unwrap_or("auto"));
+        }
         if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
             view["settings"]["gameServer"] = json!(server);
         }
@@ -543,7 +567,23 @@ impl ConfigChange {
         let previous_acks = config["settings"].get("acknowledgedAnnouncements").cloned();
         let previous_setup_version = config["settings"].get("setupVersion").cloned();
         replace(&mut config, incoming, ROOT);
-        replace(&mut config["settings"], incoming_settings, SETTINGS);
+        replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        // Older clients can omit either preference. Keep the host's selection in that case.
+        if let Some(source) = incoming["settings"].get("aggregatorSource") {
+            let preference = market_preference(source).ok_or(Invalid("未知市场数据源"))?;
+            // Old Web builds re-send cn for auto on unrelated edits. Explicit imports
+            // have no change ID and must still be able to restore a fixed CN selection.
+            let legacy_default = preference == "cn"
+                && self.change.is_some()
+                && incoming["supportsAutoMarket"] != true
+                && matches!(
+                    market_preference(&config["settings"]["aggregatorSource"]),
+                    None | Some("auto")
+                );
+            if !legacy_default {
+                config["settings"]["aggregatorSource"] = json!(preference);
+            }
+        }
         if preserve_local_consent {
             if let Some(settings_obj) = config["settings"].as_object_mut() {
                 match previous_consent {
@@ -795,6 +835,26 @@ mod tests {
         fs::{create_dir_all, remove_dir_all, write},
         process::id as process_id,
     };
+
+    #[test]
+    fn schedule_ends_must_match_a_start_and_use_a_different_valid_minute() {
+        let mut policies = json!([{"id":"p","name":"n","enabled":true,"weekdays":[1],
+            "times":["23:00","08:00"]}]);
+        assert!(schedules(&policies).is_ok());
+        policies[0]["endTimes"] = json!({"23:00":"01:00"});
+        assert!(schedules(&policies).is_ok());
+        for invalid in [
+            json!([]),
+            json!({"10:00":"11:00"}),
+            json!({"08:00":"08:00"}),
+            json!({"08:00":"24:00"}),
+            json!({"08:00":"1:00"}),
+        ] {
+            policies[0]["endTimes"] = invalid;
+            assert!(schedules(&policies).is_err());
+        }
+    }
+
     #[test]
     fn exclude_secret_and_local_input_fields() {
         let project = json!({"option":{"form":{"type":"input","inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
@@ -1071,6 +1131,50 @@ mod tests {
     }
 
     #[test]
+    fn legacy_web_edits_do_not_pin_an_automatic_market_to_cn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(dir.path(), dir.path());
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:1");
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        edit["config"]["settings"]["gameServer"] = json!("us");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let saved = store.snapshot().value;
+        assert_eq!(saved["settings"]["gameServer"], "us");
+        assert!(saved["settings"].get("aggregatorSource").is_none());
+
+        let mut edit = store.web_config();
+        edit["config"]["settings"]["aggregatorSource"] = json!("auto");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:2");
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
+
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:3");
+        edit["config"]["supportsAutoMarket"] = json!(true);
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let saved = store.snapshot().value;
+        assert_eq!(saved["settings"]["aggregatorSource"], "cn");
+        assert!(saved.get("supportsAutoMarket").is_none());
+    }
+
+    #[test]
+    fn invalid_market_preference_is_repaired_in_portable_views() {
+        let dir = temp_dir().join(format!("maapetit-market-{}", process_id()));
+        let store = AppConfigState::open(&dir, &dir);
+        store.save_config(0, json!({
+            "version": "1.0", "instances": [], "settings": {"aggregatorSource": "unknown"}
+        })).unwrap();
+        assert_eq!(store.web_config()["config"]["settings"]["aggregatorSource"], "auto");
+        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn first_use_can_create_edit_and_reorder_without_importing_host_actions() {
         let dir = temp_dir().join(format!("maapetit-new-{}", process_id()));
         create_dir_all(&dir).unwrap();
@@ -1089,6 +1193,7 @@ mod tests {
         ));
         let mut config = config;
         config["settings"]["gameServer"] = json!("us");
+        config["settings"]["aggregatorSource"] = json!("auto");
         config["instances"][0]
             .as_object_mut()
             .unwrap()
@@ -1100,6 +1205,11 @@ mod tests {
         ));
         let mut read = store.web_config()["config"].take();
         assert_eq!(read["settings"]["gameServer"], "us");
+        assert_eq!(read["settings"]["aggregatorSource"], "auto");
+        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
+        read["settings"]["aggregatorSource"] = json!("invalid");
+        assert!(matches!(store.apply_web(change(1, read.clone())), Err(Invalid(_))));
+        read["settings"].as_object_mut().unwrap().remove("aggregatorSource");
         assert_eq!(
             read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
             true
@@ -1117,6 +1227,7 @@ mod tests {
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
+        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         remove_dir_all(dir).unwrap();
     }

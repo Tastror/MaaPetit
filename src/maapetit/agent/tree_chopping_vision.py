@@ -16,7 +16,6 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 from typing import Any, Mapping, cast
-import zlib
 
 import cv2
 import numpy as np
@@ -37,6 +36,7 @@ from maapetit.agent.fishing_vision import (
     WHEEL_SEARCH_ROI,
     dismiss_fishing_blocking_popup,
 )
+from maapetit.agent.frame_cache import FrameCache, freeze_masks
 from maapetit.agent.game_view import DisplayProfile, scale_bottom_anchored_roi
 from maapetit.agent.img_types import Frame, MaskBool
 
@@ -366,16 +366,6 @@ TILE_PRESETS: dict[str, TilePreset] = {
         lab_b_gate=TILE_STYLES["square_stone"].lab_b_gate,
     ),
 }
-
-
-def register_tile_style(style: SingleTileStyle) -> None:
-    """Register or override an individual floor-tile style."""
-    TILE_STYLES[style.name] = style
-
-
-def register_tile_preset(preset: TilePreset) -> None:
-    """Register or override a named `TilePreset` at runtime."""
-    TILE_PRESETS[preset.name] = preset
 
 
 def parse_custom_hsv_ranges(spec: str | None) -> tuple[TileColorRange, ...]:
@@ -763,8 +753,7 @@ def calibrate_path_lab_anchor(
     )
 
 
-_SEGMENT_CACHE: list[tuple[Any, tuple[Frame, Frame, Frame]]] = []
-_SEGMENT_CACHE_SIZE = 3
+_SEGMENT_CACHE = FrameCache[tuple[Frame, Frame, Frame]](capacity=3)
 
 
 def segment_tiles_and_canopy(
@@ -781,28 +770,11 @@ def segment_tiles_and_canopy(
     can tell a new frame from the previous one.
     """
     resolved = resolve_tile_preset(preset)
-    key: Any = None
-    try:
-        key = (
-            frame.shape,
-            frame.dtype.str,
-            zlib.crc32(np.ascontiguousarray(frame)),
-            resolved,
-            calibration,
-        )
-    except Exception:
-        key = None
-    if key is not None:
-        for cached_key, cached_val in _SEGMENT_CACHE:
-            if cached_key == key:
-                return cached_val
-    masks = _segment_tiles_and_canopy_uncached(frame, resolved, calibration=calibration)
-    for m in masks:
-        m.flags.writeable = False
-    if key is not None:
-        _SEGMENT_CACHE.insert(0, (key, masks))
-        del _SEGMENT_CACHE[_SEGMENT_CACHE_SIZE:]
-    return masks
+    return _SEGMENT_CACHE.get_or_compute(
+        frame,
+        (resolved, calibration),
+        lambda: _segment_tiles_and_canopy_uncached(frame, resolved, calibration=calibration),
+    )
 
 
 def _segment_tiles_and_canopy_uncached(
@@ -964,6 +936,7 @@ def _segment_tiles_and_canopy_uncached(
         chop_mask[labels == lbl] = 255
 
     canopy_mask = canopy_bool.astype(np.uint8) * 255
+    freeze_masks(path_mask, chop_mask, canopy_mask)
     return (path_mask, chop_mask, canopy_mask)
 
 

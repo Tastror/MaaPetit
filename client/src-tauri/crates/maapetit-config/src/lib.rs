@@ -35,6 +35,12 @@ pub use web::ConfigChange;
 pub use app_config::{parse_jsonc, read_interface_project_name};
 pub use credential::{clear_os_credentials,preview_os_credentials};
 
+/// Parse a local time in exactly the form matched by the scheduler.
+pub fn schedule_time(value: &str) -> Option<chrono::NaiveTime> {
+    let time = chrono::NaiveTime::parse_from_str(value, "%H:%M").ok()?;
+    (time.format("%H:%M").to_string() == value).then_some(time)
+}
+
 impl AppConfigState {
     /// A desktop form can omit a locked field. Check the saved task before running it.
     pub fn check_task_secrets(

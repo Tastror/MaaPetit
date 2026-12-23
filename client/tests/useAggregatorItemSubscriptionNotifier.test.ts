@@ -55,7 +55,12 @@ const bridge = vi.hoisted(() => ({
   finishNotificationDispatch: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => bridge, subscribe: () => () => {} } }));
+vi.mock('@/stores/appStore', () => ({
+  useAppStore: Object.assign(
+    (select: (state: { configPersistenceReady: boolean }) => unknown) => select({ configPersistenceReady: true }),
+    { getState: () => bridge, subscribe: () => () => {} },
+  ),
+}));
 
 describe('subscription receipts', () => {
   async function start() {

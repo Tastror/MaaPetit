@@ -1,0 +1,81 @@
+name: Architecture
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deslop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install deslop-please 0.2.0
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o deslop.tar.gz \
+            https://github.com/deterministic-machines/deslop-please/releases/download/v0.2.0/deslop-please-x86_64-unknown-linux-musl-v0.2.0.tar.gz
+          echo 'af80470b3d7cccb7218e066f8d505d72492d00fc1736c5843955badbeef2ac0d  deslop.tar.gz' | sha256sum -c -
+          tar -xzf deslop.tar.gz deslop-please
+
+      - name: Report architecture findings
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/reports"
+          echo '### deslop-please 0.2.0 (advisory)' >> "$GITHUB_STEP_SUMMARY"
+          scan() (
+            local name=$1 report="$RUNNER_TEMP/reports/$1.json" status=0
+            cd "$2"
+            shift 2
+            "$RUNNER_TEMP/deslop-please" --json "$@" > "$RUNNER_TEMP/raw.json" || status=$?
+            # Exit 1 means findings. A failed scan must still fail the job.
+            if (( status > 1 )); then exit "$status"; fi
+            jq -e --argjson status "$status" '
+              (.diagnostics | type == "array") and (.count == (.diagnostics | length))
+              and (.ok == (.count == 0)) and (.ok == ($status == 0))
+            ' "$RUNNER_TEMP/raw.json" > /dev/null
+            # v0.2.0 has no per-rule switch. Validate the original status before filtering.
+            jq '
+              .diagnostics |= map(select(.lint != "shallow-module" and .lint != "wide-directory"))
+              | .count = (.diagnostics | length)
+              | .ok = (.count == 0)
+            ' "$RUNNER_TEMP/raw.json" > "$report"
+            jq -r --arg name "$name" '
+              "- **\($name)** · \(.count) findings — " +
+              ([.diagnostics | group_by(.lint)[] | "\(.[0].lint) \(length)"] | join(", "))
+            ' "$report" >> "$GITHUB_STEP_SUMMARY"
+          )
+          scan Python . --lang python
+          scan TypeScript client --lang typescript
+          scan Rust-Windows client/src-tauri --lang rust --target x86_64-pc-windows-msvc
+          scan Rust-Linux client/src-tauri --lang rust --target x86_64-unknown-linux-gnu
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Report Python complexity
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/reports/ruff.json"
+          uvx ruff@0.17.8 check --select C901,PLR0911,PLR0912,PLR0913,PLR0915 \
+            --exit-zero --output-format json . > "$report"
+          jq -er '
+            if type != "array" or any(.[]; (.code | type) != "string")
+            then error("Invalid Ruff report") else . end
+            | "### Ruff · Python complexity (advisory)",
+              (group_by(.code)[] | "- **\(.[0].code)** · \(length) findings")
+          ' "$report" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: architecture
+          path: ${{ runner.temp }}/reports/*.json
+          if-no-files-found: error

@@ -6,11 +6,11 @@
 
 | Source | `source` value | What it records | Requirements |
 | --- | --- | --- | --- |
-| Process loopback | `"process"` | Only the sound of the game process: no music player, voice chat or system notification sounds | A game process id; Windows build 20348 or later (Windows 11, Windows Server 2022) |
+| Process loopback | `"process"` | Only the sound of the game process: no music player, voice chat or system notification sounds | A game process id; Windows 10 version 2004 (build 19041) or later / Windows 11 |
 | System loopback | `"system"` | Everything on the default playback device, that is everything the user hears | Used when no process id is given, and as the fallback when process loopback cannot be opened |
 
 - Process loopback uses the "include process tree" mode of `ActivateAudioInterfaceAsync`. Measured on Windows 11 build 26300, it covers the target process and its direct children only; sound from grandchildren is not captured. The game plays its sound from its main process, so passing the process that owns the game window is enough.
-- The component uses process loopback only from build 20348, the minimum Microsoft documents for it. On Windows 10 (build 19045 and earlier) it falls back to system loopback, records why in `process_error` and logs a warning, because other programs are recorded too from then on.
+- Microsoft documents build 20348 as the minimum, but process loopback works from build 19041 in practice. Like OBS, the component tries it starting with that build. On older builds or if activation or stream opening fails, it falls back to system loopback by default, records the reason in `process_error` and logs a warning.
 - Pass `system_fallback=False` to rule system loopback out: `start()` then fails if process loopback cannot be opened or no process id is given.
 - When the target process starts playing from silence or closes its last audio stream, process loopback pauses for 25 to 80 ms (measured) and the block after the pause carries `gap`. While one stream keeps playing, opening or closing others neither interrupts the capture nor loses sound.
 - When the game process exits, process loopback reports no error and keeps delivering silent blocks. Check the game process yourself if the task needs to know.

@@ -36,6 +36,7 @@ from .cooking_cards import (
     dish_title_roi,
     locked_rows,
     recipe_key,
+    same_top_recipes,
 )
 from .cooking_inventory import CATALOG_ROI, CookingInventoryVision, DetectionFailed, StaleBudget
 from .cooking_resources import DISH_ATLAS, dish_icons
@@ -354,9 +355,10 @@ class CookingCatalogVision:
             return observation
         raise DetectionFailed(f"没能切换到「{label}」分类。")
 
-    def settle(self, observation: Observation) -> Observation:
-        """Wait for inertial scrolling to stop (``recipe_explore.settled_catalog``)."""
+    def settle(self, observation: Observation, *, stable_intervals: int = 1) -> Observation:
+        """Wait for the cards and scroll thumb to stop moving across fresh captures."""
         before = self.page(observation)
+        stable = 0
         for _ in range(5):
             if self._ops.stopped:
                 raise TaskStopped("任务已停止")
@@ -364,7 +366,11 @@ class CookingCatalogVision:
             fresh = self._ops.observe()
             after = self.page(fresh)
             if [c.center for c in after.cards] == [c.center for c in before.cards] and after.thumb == before.thumb:
-                return fresh
+                stable += 1
+                if stable >= stable_intervals:
+                    return fresh
+            else:
+                stable = 0
             observation, before = fresh, after
         return observation
 
@@ -438,14 +444,32 @@ class CookingCatalogVision:
         travel = (now[0] - before[0]) * view / (before[1] - before[0] + 1)
         return bool(travel > view - CARD_ROW_PITCH * sy)
 
+    def _same_top(self, before: Observation, after: Observation) -> bool:
+        """Only compare the first recipes if neither thumb leaves a full row above the list."""
+        if before.scales != after.scales:
+            return False
+        sy = before.scales[1]
+        view = 720 - round(THUMB_TRACK_TOP * sy) - round(LIST_BOTTOM_MARGIN * sy)
+        first, last = self.thumb(before), self.thumb(after)
+        for thumb in (first, last):
+            if thumb is not None:
+                travel = (thumb[0] - THUMB_TRACK_TOP) * view / (thumb[1] - thumb[0] + 1)
+                if travel >= CARD_ROW_PITCH * sy:
+                    return False
+        # During a pull the upper end stays pinned. The visible length can change
+        # in either direction as the translucent lower end crosses the background.
+        stretched = (first is not None and last is not None
+                     and abs(last[0] - first[0]) <= 3 and first[1] != last[1])
+        return same_top_recipes(before.frame, after.frame, before.scales, stretched=stretched)
+
     def scroll(self, observation: Observation, *, upward: bool = False) -> Observation | None:
         """Move the list one page and return the new observation.
 
         None means the end (the top when ``upward``) of the list in ``observation``: its thumb
         is at that end of the track, or it has no thumb and a drag that went out did not move
-        it (a short list: nothing more to see, though its end was not seen). A list whose
-        thumb is short of the end and that no attempt moved raises ``DetectionFailed``: that
-        is not the end. Ask ``thumb(observation)`` to tell the two kinds of None apart.
+        it (a short list). A partly hidden thumb near the top can also be confirmed by
+        the same first row after a sent upward gesture. Otherwise a stuck list raises
+        ``DetectionFailed`` rather than silently skipping recipes.
 
         The ordinary wheel comes last: how far it moves the list is not known on every system,
         so a page that went too far to keep a row in common raises instead of skipping dishes.
@@ -472,6 +496,12 @@ class CookingCatalogVision:
             # Sent or uncertain: the screen says whether the list moved. If it did not, the next
             # way is safe to try, since it is checked the same way.
             current = self._ops.observe()
+            if upward:
+                # A pull at the top stretches the list and compresses its thumb. Two
+                # captures can show the same stretch before the spring-back starts.
+                current = self.settle(current, stable_intervals=2)
+                if command.sent and self._same_top(observation, current):
+                    return None
             moved = catalog_moved(observation.frame, current.frame, not upward, current.scales)
             if not moved and command.uncertain:
                 # A drag refused midway can still be moving the list: look once more first.

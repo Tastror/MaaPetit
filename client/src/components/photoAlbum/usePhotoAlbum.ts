@@ -1,26 +1,32 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
 import {
   formatPhotoDateOnly,
-  isForbiddenExportTarget,
   maskUidInPath,
+  sortPhotoEntries,
   type PhotoAlbumEntry,
   type PhotoExportQuality,
 } from '@/utils/photoAlbum';
 import {
   autoDetectGameDir,
+  checkAlbumDestination,
   exportLocalPhotos,
   getDefaultExportDir,
   loadSavedPhotoAlbumPrefs,
+  openExportDirectory,
   pickAlbumDirectory,
+  scanScreenshotAlbum,
+  type PhotoAlbumFolder,
+  type PhotoAlbumSource,
   savePhotoAlbumPref,
   scanLocalPhotoAlbum,
   type PhotoAlbumAccount,
   type PhotoAlbumExportResult,
 } from '@/services/photoAlbumService';
+import { getScreenshotFolders, protectedScreenshotDirs, type ScreenshotFolder } from '@/services/screenshotAlbum';
 import { usePhotoThumbCache } from './usePhotoThumbCache';
 
 export interface ExportProgressState {
@@ -78,8 +84,18 @@ function collectConfiguredGameHints(): string[] {
 export function usePhotoAlbum(open: boolean) {
   const { t } = useTranslation();
   const tauriRuntime = isTauri();
-  const initialPrefs = useMemo(() => loadSavedPhotoAlbumPrefs(), []);
-
+  const instanceId = useAppStore((state) => state.activeInstanceId);
+  const [initialPrefs] = useState(() => loadSavedPhotoAlbumPrefs(instanceId));
+  const [source, setSource] = useState(initialPrefs.source);
+  const isScreenshot = source !== 'game';
+  const folderPrefs = useRef({
+    instanceId,
+    fishing: { key: initialPrefs.fishingFolder, custom: initialPrefs.customDir },
+    feast: { key: initialPrefs.feastFolder, custom: initialPrefs.feastCustomDir },
+  });
+  const [folders, setFolders] = useState<ScreenshotFolder[]>([]);
+  const [currentFolder, setCurrentFolder] = useState<ScreenshotFolder | null>(null);
+  const [screenshots, setScreenshots] = useState<PhotoAlbumFolder | null>(null);
   const [gameDir, setGameDir] = useState(initialPrefs.gameDir);
   const [phDataDir, setPhDataDir] = useState('');
   const [exportDir, setExportDir] = useState(initialPrefs.exportDir);
@@ -99,10 +115,11 @@ export function usePhotoAlbum(open: boolean) {
   const [activeUid, setActiveUid] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const lastClickedIdRef = useRef<string | null>(null);
-  const scanSeqRef = useRef(0);
+  const scanRef = useRef<AbortController | null>(null);
 
-  // The toolbar picker shares the export lock but has no photo progress to display.
+  // Both folder pickers share the export lock without showing file progress.
   const [exportState, setExportState] = useState<ExportProgressState | 'picking' | null>(null);
+  const exporting = exportState !== null;
   const [lastExportResult, setLastExportResult] = useState<PhotoAlbumExportResult | null>(null);
   const activeExportRef = useRef<AlbumExport | null>(null);
 
@@ -172,26 +189,18 @@ export function usePhotoAlbum(open: boolean) {
     [accounts, activeUid],
   );
 
-  const knownUids = useMemo(() => accounts.map((a) => a.uid), [accounts]);
-  const displayGameDir = useMemo(
-    () => (revealUid ? gameDir : maskUidInPath(gameDir, knownUids)),
-    [revealUid, gameDir, knownUids],
+  const activeFolder = useMemo(() => {
+    if (isScreenshot) return screenshots;
+    if (!activeAccount) return null;
+    return { uid: activeAccount.uid, directory: activeAccount.uidDir, entries: activeAccount.entries };
+  }, [isScreenshot, screenshots, activeAccount]);
+  const displayDir = isScreenshot
+    ? maskUidInPath(currentFolder?.path ?? '')
+    : revealUid ? gameDir : maskUidInPath(gameDir, accounts.map((account) => account.uid));
+  const sortedEntries = useMemo(
+    () => sortPhotoEntries([...(activeFolder?.entries ?? [])], sortOrder),
+    [activeFolder, sortOrder],
   );
-
-  const sortedEntries = useMemo(() => {
-    if (!activeAccount) return [] as PhotoAlbumEntry[];
-    const list = [...activeAccount.entries];
-    const dir = sortOrder === 'newest' ? -1 : 1;
-    list.sort((a, b) => {
-      if (a.timestampMs !== null && b.timestampMs !== null && a.timestampMs !== b.timestampMs) {
-        return (a.timestampMs - b.timestampMs) * dir;
-      }
-      if (a.timestampMs !== null && b.timestampMs === null) return -1;
-      if (a.timestampMs === null && b.timestampMs !== null) return 1;
-      return a.id.localeCompare(b.id) * dir;
-    });
-    return list;
-  }, [activeAccount, sortOrder]);
 
   const dateBuckets = useMemo(() => {
     const counts = new Map<string, number>();
@@ -221,70 +230,150 @@ export function usePhotoAlbum(open: boolean) {
     ensureThumb: handleEnsureThumb,
     revokeAllThumbs,
     revokePreviewUrl,
-  } = usePhotoThumbCache({ open, activeAccount, previewEntry, previewQuality });
+  } = usePhotoThumbCache({ open, activeFolder, previewEntry, previewQuality });
 
-  const runScan = useCallback(
-    async (targetDir: string, order: 'newest' | 'oldest' = sortOrder) => {
-      if (!tauriRuntime || !targetDir.trim()) return;
-      const seq = ++scanSeqRef.current;
-      setScanning(true);
-      setScanError(null);
-      try {
-        const result = await scanLocalPhotoAlbum(targetDir, order);
-        if (seq !== scanSeqRef.current) return;
-        revokeAllThumbs();
-        revokePreviewUrl();
-        setPreviewEntryId(null);
-        setPhDataDir(result.phDataDir);
-        setAccounts(result.accounts);
-        setActiveUid((prev) =>
-          result.accounts.some((a) => a.uid === prev) ? prev : (result.accounts[0]?.uid ?? ''),
-        );
-        setSelectedIds(new Set());
-        setDateFilter('all');
-        lastClickedIdRef.current = null;
-        savePhotoAlbumPref('gameDir', targetDir);
-      } catch (err) {
-        if (seq !== scanSeqRef.current) return;
-        const code = err instanceof Error ? err.message : String(err);
-        if (code === 'PHOTO_ALBUM_PHDATA_NOT_FOUND') {
-          setScanError(t('photoAlbum.errorPhDataNotFound'));
-        } else if (code === 'PHOTO_ALBUM_DIR_EMPTY') {
-          setScanError(t('photoAlbum.errorDirEmpty'));
-        } else {
-          setScanError(t('photoAlbum.errorScanFailed', { error: code }));
+  const clearGallery = useCallback(() => {
+    revokeAllThumbs();
+    revokePreviewUrl();
+    setPreviewEntryId(null);
+    setSelectedIds(new Set());
+    setDateFilter('all');
+    setLastExportResult(null);
+    lastClickedIdRef.current = null;
+  }, [revokeAllThumbs, revokePreviewUrl]);
+
+  function rememberFolder(key: string) {
+    if (source === 'game') return;
+    folderPrefs.current[source].key = key;
+    savePhotoAlbumPref(source === 'feast' ? 'feastFolder' : 'fishingFolder', key, instanceId);
+  }
+
+  function screenshotError(err: unknown) {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === 'PHOTO_ALBUM_FOLDER_MISSING') return t('photoAlbum.folderMissing');
+    if (code === 'PHOTO_ALBUM_NO_IMAGES') return t('photoAlbum.noImages');
+    return t('photoAlbum.folderUnreadable');
+  }
+
+  async function runScan({ directory = gameDir, detect = false, pickedFolder = false } = {}) {
+    if (!tauriRuntime || activeExportRef.current) return;
+    scanRef.current?.abort();
+    const controller = new AbortController();
+    scanRef.current = controller;
+    const { signal } = controller;
+    clearGallery();
+    setScanning(true);
+    setDetecting(false);
+    setScanError(null);
+    setScreenshots(null);
+    setAccounts([]);
+    try {
+      if (isScreenshot) {
+        setFolders([]);
+        setCurrentFolder(null);
+        const prefs = folderPrefs.current;
+        if (prefs.instanceId !== instanceId) {
+          const saved = loadSavedPhotoAlbumPrefs(instanceId);
+          prefs.instanceId = instanceId;
+          prefs.fishing.key = saved.fishingFolder;
+          prefs.feast.key = saved.feastFolder;
         }
-        setPhDataDir('');
-        setAccounts([]);
-        setActiveUid('');
-      } finally {
-        if (seq === scanSeqRef.current) setScanning(false);
+        const instance = useAppStore.getState().getActiveInstance();
+        const { key: preferred, custom } = prefs[source];
+        const discovery = await getScreenshotFolders(source, instance, preferred, custom, {
+          coastal: t('photoAlbum.coastal'), pond: t('photoAlbum.pond'),
+          cook: t('photoAlbum.cook'),
+          default: t('photoAlbum.defaultFolder'), custom: t('photoAlbum.customFolder'),
+          legacy: t('photoAlbum.legacyFolder'),
+        }, signal);
+        if (signal.aborted) return;
+        const { options, active, listing, hasPreference, preferredListing } = discovery;
+        setFolders(options);
+        setCurrentFolder(active);
+        if (preferred && !hasPreference) rememberFolder('');
+        if (pickedFolder && active.key !== preferred) {
+          if (preferredListing?.status === 'fulfilled') toast.info(t('photoAlbum.folderEmpty'));
+          else toast.info(screenshotError(preferredListing?.reason));
+        }
+        if (listing.status === 'rejected') throw listing.reason;
+        const result = await scanScreenshotAlbum(active.path, signal, listing.value);
+        if (!signal.aborted) setScreenshots(result);
+        return;
       }
-    },
-    [tauriRuntime, sortOrder, revokeAllThumbs, revokePreviewUrl, t],
-  );
-
-  // Auto-detect game dir on first open if not configured yet; otherwise scan saved game dir.
-  const initializedRef = useRef(false);
-  useEffect(() => {
-    if (!open || !tauriRuntime || initializedRef.current) return;
-    initializedRef.current = true;
-    if (gameDir.trim()) {
-      void runScan(gameDir, sortOrder);
-      return;
-    }
-    setDetecting(true);
-    void autoDetectGameDir(collectConfiguredGameHints())
-      .then((detected) => {
-        if (detected) {
-          setGameDir(detected);
-          savePhotoAlbumPref('gameDir', detected);
-          return runScan(detected, sortOrder);
+      if (!directory || detect) {
+        setDetecting(true);
+        const detected = await autoDetectGameDir([directory, ...collectConfiguredGameHints()]);
+        if (signal.aborted) return;
+        setDetecting(false);
+        if (!detected) {
+          if (detect) setScanError(t('photoAlbum.autoDetectNotFound'));
+          return;
         }
-        return undefined;
-      })
-      .finally(() => setDetecting(false));
-  }, [open, tauriRuntime, gameDir, sortOrder, runScan]);
+        directory = detected;
+        if (detect) toast.success(t('photoAlbum.autoDetectedToast'));
+      }
+      setGameDir(directory);
+      savePhotoAlbumPref('gameDir', directory);
+      const result = await scanLocalPhotoAlbum(directory);
+      if (signal.aborted) return;
+      setPhDataDir(result.phDataDir);
+      setAccounts(result.accounts);
+      setActiveUid((prev) =>
+        result.accounts.some((a) => a.uid === prev) ? prev : (result.accounts[0]?.uid ?? ''),
+      );
+    } catch (err) {
+      if (signal.aborted) return;
+      const code = err instanceof Error ? err.message : String(err);
+      if (isScreenshot) setScanError(screenshotError(err));
+      else if (code === 'PHOTO_ALBUM_PHDATA_NOT_FOUND') setScanError(t('photoAlbum.errorPhDataNotFound'));
+      else if (code === 'PHOTO_ALBUM_DIR_EMPTY') setScanError(t('photoAlbum.errorDirEmpty'));
+      else setScanError(t('photoAlbum.errorScanFailed', { error: code }));
+    } finally {
+      if (!signal.aborted) {
+        setScanning(false);
+        setDetecting(false);
+      }
+    }
+  }
+
+  const pendingRefresh = useRef(false);
+  const refreshOnOpen = useEffectEvent(() => {
+    pendingRefresh.current = exporting && isScreenshot;
+    if (!exporting && (isScreenshot || !activeAccount)) void runScan();
+  });
+  useEffect(() => {
+    if (!open || !tauriRuntime) return;
+    refreshOnOpen();
+    return () => {
+      scanRef.current?.abort();
+      scanRef.current = null;
+    };
+  }, [open, source, instanceId, tauriRuntime]);
+
+  useEffect(() => {
+    if (open && !exporting && pendingRefresh.current) refreshOnOpen();
+  }, [open, exporting]);
+
+  function changeSource(next: PhotoAlbumSource) {
+    if (next === source || activeExportRef.current) return;
+    scanRef.current?.abort();
+    clearGallery();
+    setAccounts([]);
+    setScreenshots(null);
+    setScanError(null);
+    setScanning(true);
+    setDetecting(false);
+    setFolders([]);
+    setCurrentFolder(null);
+    setSource(next);
+    savePhotoAlbumPref('source', next);
+  }
+
+  function selectFolder(key: string) {
+    if (activeExportRef.current) return;
+    rememberFolder(key);
+    void runScan({ pickedFolder: true });
+  }
 
   const closePreview = useCallback(() => {
     setPreviewEntryId(null);
@@ -309,23 +398,19 @@ export function usePhotoAlbum(open: boolean) {
   const handleSelectAccount = useCallback(
     (uid: string) => {
       if (uid === activeUid) return;
-      revokeAllThumbs();
-      revokePreviewUrl();
+      clearGallery();
       setActiveUid(uid);
-      setSelectedIds(new Set());
-      setDateFilter('all');
-      setPreviewEntryId(null);
-      lastClickedIdRef.current = null;
     },
-    [activeUid, revokeAllThumbs, revokePreviewUrl],
+    [activeUid, clearGallery],
   );
 
   const handleToggleSelect = useCallback(
     (entry: PhotoAlbumEntry, shiftKey: boolean) => {
+      const anchor = lastClickedIdRef.current;
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        if (shiftKey && lastClickedIdRef.current) {
-          const startIdx = visibleEntries.findIndex((e) => e.id === lastClickedIdRef.current);
+        if (shiftKey && anchor) {
+          const startIdx = visibleEntries.findIndex((e) => e.id === anchor);
           const endIdx = visibleEntries.findIndex((e) => e.id === entry.id);
           if (startIdx >= 0 && endIdx >= 0) {
             const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
@@ -361,35 +446,67 @@ export function usePhotoAlbum(open: boolean) {
   }, [visibleEntries]);
 
   const handleClearSelection = useCallback(() => {
+    lastClickedIdRef.current = null;
     setSelectedIds(new Set());
   }, []);
 
-  const handlePickGameDir = useCallback(async () => {
-    const picked = await pickAlbumDirectory(t('photoAlbum.pickGameDirTitle'), gameDir);
-    if (!picked) return;
-    setGameDir(picked);
-    savePhotoAlbumPref('gameDir', picked);
-    await runScan(picked, sortOrder);
-  }, [gameDir, sortOrder, runScan, t]);
-
-  const handleAutoDetectGameDir = useCallback(async () => {
-    setDetecting(true);
-    setScanError(null);
+  async function pickSourceDir() {
+    const task = beginExport('picking');
+    if (!task) return;
+    const scan = scanRef.current;
+    let picked: string | null;
     try {
-      const detected = await autoDetectGameDir([gameDir, ...collectConfiguredGameHints()]);
-      if (detected) {
-        setGameDir(detected);
-        savePhotoAlbumPref('gameDir', detected);
-        toast.success(t('photoAlbum.autoDetectedToast'));
-        await runScan(detected, sortOrder);
-      } else {
-        setScanError(t('photoAlbum.autoDetectNotFound'));
-        toast.info(t('photoAlbum.autoDetectNotFound'));
-      }
+      picked = await pickAlbumDirectory(
+        isScreenshot ? t('photoAlbum.pickFolder') : t('photoAlbum.pickGameDirTitle'),
+        isScreenshot ? currentFolder?.path : gameDir,
+      );
+      if (!picked || activeExportRef.current !== task || scan !== scanRef.current) return;
+    } catch {
+      if (activeExportRef.current === task) toast.error(t('silentUpdate.openPathFailed'));
+      return;
     } finally {
-      setDetecting(false);
+      finishExport(task);
     }
-  }, [gameDir, sortOrder, runScan, t]);
+    if (isScreenshot) {
+      folderPrefs.current[source].custom = picked;
+      savePhotoAlbumPref(source === 'feast' ? 'feastCustomDir' : 'customDir', picked);
+      selectFolder('custom');
+    } else {
+      void runScan({ directory: picked });
+    }
+  }
+
+  // The game gallery can stay mounted while tasks in any instance are edited.
+  const getGuardPaths = useCallback(async () => {
+    const { fishing, feast } = folderPrefs.current;
+    const { instances } = useAppStore.getState();
+    return {
+      phDataDir: phDataDir || gameDir.match(/^(.+[\\/]phdata)(?:[\\/]\d+)?$/i)?.[1],
+      uidDir: activeFolder?.directory ?? '',
+      sourceDir: gameDir,
+      screenshotDirs: await protectedScreenshotDirs(instances, [fishing.custom, feast.custom]),
+    };
+  }, [phDataDir, activeFolder, gameDir]);
+
+  const reportExportError = useCallback((err: unknown) => {
+    const code = err instanceof Error ? err.message : String(err);
+    if (code === 'PHOTO_ALBUM_FOLDER_UNAVAILABLE') {
+      toast.error(t('photoAlbum.folderUnreadable'));
+      return;
+    }
+    toast.error(code === 'PHOTO_ALBUM_EXPORT_INSIDE_GAME_DIR'
+      ? t('photoAlbum.errorExportInsideGameDir')
+      : t('photoAlbum.exportFailedToast', { error: code }));
+  }, [t]);
+
+  async function handleOpenExportDir(existingDir?: string) {
+    try {
+      if (existingDir) await openExportDirectory(existingDir);
+      else await openExportDirectory(exportDir, await getGuardPaths());
+    } catch (err) {
+      reportExportError(err);
+    }
+  }
 
   const handlePickExportDir = useCallback(async () => {
     const task = beginExport('picking');
@@ -397,23 +514,16 @@ export function usePhotoAlbum(open: boolean) {
     try {
       const picked = await pickAlbumDirectory(t('photoAlbum.pickExportDirTitle'), exportDir);
       if (!picked || activeExportRef.current !== task) return;
-      if (
-        activeAccount &&
-        isForbiddenExportTarget(picked, { phDataDir, uidDir: activeAccount.uidDir, sourceDir: gameDir })
-      ) {
-        toast.error(t('photoAlbum.errorExportInsideGameDir'));
-        return;
-      }
+      await checkAlbumDestination(picked, await getGuardPaths());
+      if (activeExportRef.current !== task) return;
       setExportDir(picked);
       savePhotoAlbumPref('exportDir', picked);
     } catch (err) {
-      if (activeExportRef.current !== task) return;
-      const error = err instanceof Error ? err.message : String(err);
-      toast.error(t('photoAlbum.exportFailedToast', { error }));
+      if (activeExportRef.current === task) reportExportError(err);
     } finally {
       finishExport(task);
     }
-  }, [beginExport, finishExport, exportDir, activeAccount, phDataDir, gameDir, t]);
+  }, [beginExport, finishExport, exportDir, getGuardPaths, reportExportError, t]);
 
   const handleQualityChange = useCallback((next: PhotoExportQuality) => {
     setQuality(next);
@@ -438,7 +548,7 @@ export function usePhotoAlbum(open: boolean) {
 
   const executeExport = useCallback(
     async (entriesToExport: readonly PhotoAlbumEntry[]) => {
-      if (!activeAccount || entriesToExport.length === 0) return;
+      if (!activeFolder || entriesToExport.length === 0) return;
       const task = beginExport({ done: 0, total: entriesToExport.length, currentName: '' });
       if (!task) return;
       setLastExportResult(null);
@@ -456,22 +566,19 @@ export function usePhotoAlbum(open: boolean) {
           targetDir = picked;
         }
 
-        const guardPaths = { phDataDir, uidDir: activeAccount.uidDir, sourceDir: gameDir };
-        if (isForbiddenExportTarget(targetDir, guardPaths)) {
-          toast.error(t('photoAlbum.errorExportInsideGameDir'));
-          return;
-        }
+        const guards = await getGuardPaths();
+        if (activeExportRef.current !== task) return;
         if (!configuredDir) {
+          await checkAlbumDestination(targetDir, guards);
+          if (activeExportRef.current !== task) return;
           setExportDir(targetDir);
           savePhotoAlbumPref('exportDir', targetDir);
         }
 
         task.running = true;
         const result = await exportLocalPhotos({
-          uid: activeAccount.uid,
-          uidDir: activeAccount.uidDir,
-          phDataDir,
-          sourceDir: gameDir,
+          ...guards,
+          uid: activeFolder.uid,
           entries: entriesToExport,
           outputDir: targetDir,
           quality,
@@ -500,24 +607,18 @@ export function usePhotoAlbum(open: boolean) {
           toast.success(t('photoAlbum.exportSuccessToast', { exported: result.exported, skipped: result.skipped }));
         }
       } catch (err) {
-        if (activeExportRef.current !== task) return;
-        const code = err instanceof Error ? err.message : String(err);
-        if (code === 'PHOTO_ALBUM_EXPORT_INSIDE_GAME_DIR') {
-          toast.error(t('photoAlbum.errorExportInsideGameDir'));
-        } else {
-          toast.error(t('photoAlbum.exportFailedToast', { error: code }));
-        }
+        if (activeExportRef.current === task) reportExportError(err);
       } finally {
         finishExport(task);
       }
     },
     [
       beginExport,
-      activeAccount,
+      activeFolder,
       finishExport,
       exportDir,
-      phDataDir,
-      gameDir,
+      getGuardPaths,
+      reportExportError,
       quality,
       incremental,
       createUidSubfolder,
@@ -533,8 +634,14 @@ export function usePhotoAlbum(open: boolean) {
 
   return {
     tauriRuntime,
-    gameDir,
-    displayGameDir,
+    source,
+    changeSource,
+    isScreenshot,
+    folders,
+    currentFolder,
+    selectFolder,
+    activeFolder,
+    displayDir,
     exportDir,
     quality,
     incremental,
@@ -558,7 +665,7 @@ export function usePhotoAlbum(open: boolean) {
     exportTargets,
     thumbMap,
     thumbFailedMap,
-    exporting: exportState !== null,
+    exporting,
     exportProgress: exportState === 'picking' ? null : exportState,
     lastExportResult,
     setLastExportResult,
@@ -575,8 +682,8 @@ export function usePhotoAlbum(open: boolean) {
     handleSelectAllVisible,
     handleInvertSelection,
     handleClearSelection,
-    handlePickGameDir,
-    handleAutoDetectGameDir,
+    pickSourceDir,
+    handleOpenExportDir,
     handlePickExportDir,
     handleQualityChange,
     handleToggleIncremental,

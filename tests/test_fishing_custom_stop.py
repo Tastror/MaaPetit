@@ -16,6 +16,7 @@ from maapetit.agent import fishing_vision as fv_mod
 from maapetit import mcp as mcp_server
 from maapetit.agent import task_control
 from maapetit.agent.action import auto_recovery, coastal_fishing as cf_mod
+from maapetit.agent.action.coastal_patrol import scan as scan_mod
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation import controller as nav_ctrl
 
@@ -428,7 +429,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                 patch.object(auto_recovery, "return_to_own_planet") as home,
                 patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place", return_value=(None, False, None)),
                 patch.object(cf_mod.CoastalFishingAction, "_walk_guarded", return_value="stalled"),
-                patch.object(cf_mod, "return_to_coast_via_map", return_value=(None, False, None)),
+                patch.object(scan_mod, "return_to_coast_via_map", return_value=(None, False, None)),
             ):
                 result, runtime, _, stats = self._run_coastal(
                     {"auto_recover": True, "use_star_code": True, "star_code": "ABCD1234",
@@ -627,6 +628,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                 patch.object(cf_mod.CoastalFishingAction, "_scan_360_in_place", return_value=(None, False, None)),
                 patch.object(cf_mod.CoastalFishingAction, "_walk_guarded", return_value="stalled"),
                 patch.object(cf_mod, "return_to_coast_via_map", return_value=(None, False, None)) as map_return,
+                patch.object(scan_mod, "return_to_coast_via_map", map_return),
             ):
                 result, runtime, _, stats = self._run_coastal(
                     {"auto_recover": True, "no_catch_stop_minutes": minutes},
@@ -986,6 +988,25 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         self.assertTrue(any("每日 05:50 定时领足迹" in msg for msg in runtime.logs))
         # Patrol idle scheduled trigger restores top-down pitch (startup + patrol trigger).
         self.assertGreaterEqual(len(pitch_calls), 2)
+
+    def test_coastal_idle_orders_run_before_due_footprints(self):
+        from maapetit.agent.claim_assist import HudFootprintsClaimResult
+        events = []
+        def claim(*_args, **_kwargs):
+            events.append("footprints")
+            return HudFootprintsClaimResult(triggered=False)
+        with (
+            patch.object(cf_mod, "CollectionAssistVision", return_value=SimpleNamespace(ready=True)),
+            patch.object(cf_mod, "is_scheduled_footprints_claim_due", return_value=True),
+            patch.object(cf_mod, "maybe_claim_hud_footprints", side_effect=claim),
+            patch.object(cf_mod.star_orders, "pending", side_effect=lambda: "order" not in events),
+            patch.object(cf_mod.star_orders, "check", side_effect=lambda *_: events.append("order") or True),
+        ):
+            self._run_coastal({"max_catches": 1, "auto_claim_footprints": True,
+                               "auto_claim_footprints_mode": "periodic"},
+                              clock=_FakeClock(), outcomes=["caught"])
+        # One setup check before patrol, then both actions become due together.
+        self.assertEqual(events[:3], ["footprints", "order", "footprints"])
 
     def test_periodic_footprints_mode_wired_into_coastal_startup_and_patrol_idle(self):
         import sys

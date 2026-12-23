@@ -4,17 +4,15 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   Gamepad2,
-  Images,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  type LucideIcon,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
-import { isTauri } from '@/utils/paths';
+import { isTauri, isWindowsOS } from '@/utils/paths';
 import { isWin32Instance } from '@/utils/idleRelease';
 import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
@@ -30,8 +28,7 @@ interface SidebarNavItem {
   page: PageView;
   labelKey: string;
   fallback: string;
-  iconSrc?: string;
-  icon?: LucideIcon;
+  iconSrc: string;
   desktopOnly?: boolean;
 }
 
@@ -59,10 +56,17 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     desktopOnly: true,
   },
   {
+    page: 'minigames',
+    labelKey: 'redesign.nav.minigames',
+    fallback: '星空街市',
+    iconSrc: GAME_ICONS.minigames,
+    desktopOnly: true,
+  },
+  {
     page: 'album',
     labelKey: 'redesign.nav.album',
     fallback: '本地相册',
-    icon: Images,
+    iconSrc: GAME_ICONS.album,
     desktopOnly: true,
   },
   { page: 'tileArt', labelKey: 'tileArt.title', fallback: '地砖设计图', iconSrc: GAME_ICONS.tileArt },
@@ -143,7 +147,9 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   );
 
   const visibleTools = useMemo(
-    () => COMMUNITY_TOOL_ITEMS.filter((item) => !item.desktopOnly || tauriRuntime),
+    () => COMMUNITY_TOOL_ITEMS.filter((item) =>
+      (!item.desktopOnly || tauriRuntime) && (item.page !== 'minigames' || isWindowsOS()),
+    ),
     [tauriRuntime],
   );
 
@@ -210,20 +216,12 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
           )}
         >
-          {item.iconSrc ? (
-            <img
-              src={item.iconSrc}
-              alt=""
-              aria-hidden="true"
-              className={clsx(RAIL_ICON, 'object-contain select-none')}
-            />
-          ) : item.icon ? (
-            <item.icon
-              className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          ) : null}
+          <img
+            src={item.iconSrc}
+            alt=""
+            aria-hidden="true"
+            className={clsx(RAIL_ICON, 'object-contain select-none')}
+          />
           <span className={RAIL_LABEL}>{label}</span>
           {assist && assistEnabled && collapsed && (
             <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-success" />
@@ -241,9 +239,9 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
 
   const sidebarBody = () => (
     <>
-      <FloatingScroll as="nav" className="relative z-[1] pl-3 pt-3 flex flex-col gap-4">
+      <FloatingScroll as="nav" className="relative z-[1] pl-3 flex flex-col gap-4">
         {/* Pinned primary entry: 自动流 */}
-        <div>
+        <div className="mp-nav-primary">
           <button
             id="sidebar-autoflow-entry"
             type="button"

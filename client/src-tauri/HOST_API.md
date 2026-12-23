@@ -46,8 +46,10 @@
 
 ### 账号与统计
 
-- IPC　`get_account_state`、`get_redeem_codes_state`、`set_redeem_code_status`、`get_fishing_stats`、`clear_fishing_stats`、`get_harvest_stats`、`clear_harvest_stats`
-- HTTP　`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`
+- IPC　`get_fertilizer_timer`、`clear_fertilizer_timer`、`get_account_state`、`get_redeem_codes_state`、`set_redeem_code_status`、`get_fishing_stats`、`clear_fishing_stats`、`get_harvest_stats`、`clear_harvest_stats`
+- HTTP　`GET /fertilizer-timer`、`POST /fertilizer-timer/clear`、`GET /account-state`、`GET /redeem-codes`、`POST /redeem-codes/status`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /harvest-stats`、`POST /harvest-stats/clear`
+
+配肥计时查询返回当前记录或 `null`。`hostNow`、`startedAt` 和 `dueAt` 均为 Unix 毫秒时间戳。客户端按宿主时间显示倒计时，收到 `fertilizer-timer-changed` 后重新查询，只有 `handled` 为真时才直接清除完成记录。取消计时或清除记录均需传入对应的 `id`。
 
 ### 项目与媒体
 

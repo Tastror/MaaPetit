@@ -5,7 +5,7 @@ import details from '@/data/handbook/flowerDetails.json';
 import { exceedsPlacementLimit, placementCells } from '@/utils/flowerPlan';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { buildBreedRecommendations, KNOWN_FLOWER_KEYS, mergeFlowerScan } from '../src/utils/flowerBoard';
+import { buildBreedRecommendations, collectFlowers, KNOWN_FLOWER_KEYS, mergeFlowerScan } from '../src/utils/flowerBoard';
 import { flowerKey } from '../src/utils/flowerHybrid';
 
 describe('buildBreedRecommendations', () => {
@@ -70,17 +70,17 @@ describe('flower placement', () => {
   it('matches all handbook colors to the identifiers used by the board', () => {
     const totals = Object.fromEntries(Object.keys(details.variants).map(name =>
       [name.replace('马齿苋', '大花马齿苋'), 5]));
-    const { next, matched } = mergeFlowerScan({}, totals);
-    expect(matched).toBe(Object.keys(totals).length);
+    const { next, seen } = mergeFlowerScan({}, totals);
+    expect(seen).toHaveLength(Object.keys(totals).length);
     expect(new Set(Object.keys(next))).toEqual(KNOWN_FLOWER_KEYS);
   });
 
   it('only replaces recognized positive counts, retaining unsighted colors on repeat scans', () => {
     const original = { 'winter_adonis:white': 42, 'winter_adonis:cream': 4, 'lily:white': 2 };
     const counts = { 白百合: 54, 奶黄冰凌花: 9, 白冰凌花: 0, 红冰凌花: -1, 未知: 22, 青百合: '7' };
-    const { next, matched } = mergeFlowerScan(original, counts);
+    const { next, seen } = mergeFlowerScan(original, counts);
     expect(next).toEqual({ 'winter_adonis:white': 42, 'winter_adonis:cream': 9, 'lily:white': 54 });
-    expect(matched).toBe(2);
+    expect(new Set(seen)).toEqual(new Set(['winter_adonis:cream', 'lily:white']));
     expect(mergeFlowerScan(next, counts).next).toEqual(next);
     expect(original['lily:white']).toBe(2);
   });
@@ -88,7 +88,21 @@ describe('flower placement', () => {
   it.each([['zh-CN', '白百合'], ['en-US', 'White Lily']])('localizes over-limit counts for %s', async (language, name) => {
     await i18n.changeLanguage(language);
     expect(mergeFlowerScan({}, { 白百合: 112 }))
-      .toEqual({ next: { 'lily:white': 99 }, matched: 1, capped: [`${name} ×112`] });
+      .toEqual({ next: { 'lily:white': 99 }, seen: ['lily:white'], capped: [`${name} ×112`] });
+  });
+});
+
+describe('collectFlowers', () => {
+  it('把读到的花加进已收集，原来勾选的不动', () => {
+    const owned = new Set(['daisy:white', 'lily:white']);
+    expect(collectFlowers(owned, ['lily:white', 'lily:pink'])).toEqual(new Set(['daisy:white', 'lily:white', 'lily:pink']));
+    expect(owned.size).toBe(2);
+  });
+
+  it('没有新花时返回原来的集合', () => {
+    const owned = new Set(['daisy:white']);
+    expect(collectFlowers(owned, ['daisy:white'])).toBe(owned);
+    expect(collectFlowers(owned, [])).toBe(owned);
   });
 });
 

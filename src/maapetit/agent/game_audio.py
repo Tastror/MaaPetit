@@ -7,10 +7,10 @@ through `ctypes`; the only dependency is NumPy.
 Sources
 -------
 - ``"process"``: only the game (process loopback through `ActivateAudioInterfaceAsync`
-  in its "include process tree" mode, Windows build 20348 or later). Music, voice chat
-  and notification sounds from other programs are not captured. In tests it covered
-  the target process and its direct children, not grandchildren. It paused for 25 to
-  80 ms when the target's first stream started or its last one ended. When the target
+  in its "include process tree" mode, Windows 10 version 2004 (build 19041) or later).
+  Music, voice chat and notification sounds from other programs are not captured.
+  In tests it covered the target process and its direct children, not grandchildren.
+  It paused for 25 to 80 ms when the target's first stream started or its last one ended. When the target
   exits, the stream keeps delivering silence: watch the game process yourself.
 - ``"system"``: the default playback device, that is everything the user hears. Used
   when no process id is given, and as the fallback when process loopback cannot be
@@ -87,8 +87,10 @@ _LOG = logging.getLogger(__name__)
 SAMPLE_RATE = 48_000
 BLOCK_SAMPLES = 960
 BLOCK_SEC = BLOCK_SAMPLES / SAMPLE_RATE
-# The minimum build Microsoft documents for process loopback (AUDIOCLIENT_ACTIVATION_PARAMS).
-PROCESS_LOOPBACK_MIN_BUILD = 20348
+# Microsoft lists build 20348 for AUDIOCLIENT_ACTIVATION_PARAMS, but process loopback
+# works from Windows 10 2004 (19041) in practice. Match OBS and fall back to system
+# loopback by default if activation or opening the stream fails.
+PROCESS_LOOPBACK_MIN_BUILD = 19041
 
 type Samples = NDArray[np.float64]
 type Source = Literal["process", "system"]

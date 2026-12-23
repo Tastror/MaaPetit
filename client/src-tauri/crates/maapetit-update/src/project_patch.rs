@@ -33,6 +33,7 @@ fn relative_path(name: &str) -> Result<PathBuf, String> {
         "cache",
         "logs",
         "recordings",
+        "screenshots",
         "debug",
         "debug_exports",
         ".git",
@@ -51,6 +52,13 @@ fn patches_cannot_replace_local_recordings() {
     assert!(relative_path("Recordings/task-video/settings.json").is_err());
     assert!(relative_path("recordings/task-video/clip.mp4").is_err());
     assert!(relative_path("resource/task-video.ico").is_ok());
+}
+
+#[test]
+fn patches_cannot_replace_local_screenshots() {
+    assert!(relative_path("screenshots/fishing/shot.png").is_err());
+    assert!(relative_path("Screenshots/a.png").is_err());
+    assert!(relative_path("resource/screenshots/shot.png").is_ok());
 }
 
 #[test]

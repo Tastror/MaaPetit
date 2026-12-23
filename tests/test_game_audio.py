@@ -840,13 +840,13 @@ class TestCaptureThread(unittest.TestCase):
             self.assertIsNone(capture.process_error)
 
     def test_falls_back_to_the_playback_device(self) -> None:
-        capture = _FakeCapture(system=_FakeStream(), process=OSError("needs build 20348"), process_id=1234)
+        capture = _FakeCapture(system=_FakeStream(), process=OSError("needs build 19041"), process_id=1234)
         with capture:
             with self.assertLogs(ga._LOG, "WARNING") as logs:  # other programs are recorded too
                 self.assertTrue(capture.start())
-            self.assertIn("needs build 20348", logs.output[0])
+            self.assertIn("needs build 19041", logs.output[0])
             self.assertEqual(capture.source, "system")
-            self.assertEqual(capture.process_error, "needs build 20348")
+            self.assertEqual(capture.process_error, "needs build 19041")
 
     def test_no_fallback_when_disabled(self) -> None:
         capture = _FakeCapture(system=_FakeStream(), process=OSError("activation failed"),
@@ -1637,7 +1637,7 @@ class TestOpenSystemLoopback(unittest.TestCase):
 @unittest.skipUnless(WINDOWS, "COM callbacks need Windows")
 class TestOpenProcessLoopback(unittest.TestCase):
     def setUp(self) -> None:
-        patcher = mock.patch.object(ga, "PROCESS_LOOPBACK_MIN_BUILD", 0)
+        patcher = mock.patch.object(ga.sys, "getwindowsversion", return_value=mock.Mock(build=19041))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1645,7 +1645,7 @@ class TestOpenProcessLoopback(unittest.TestCase):
         with mock.patch.object(ga, "_activate_audio_interface_async", lambda: activation.function):
             return ga._open_process_loopback(4321, stop or threading.Event())
 
-    def test_activation_hands_over_a_started_stream_and_releases_the_rest(self) -> None:
+    def test_activation_on_build_19041_hands_over_a_started_stream_and_releases_the_rest(self) -> None:
         capture = _FakeCaptureClient()
         client = _FakeAudioClient(capture)
         unknown = _FakeUnknown(client)
@@ -1717,9 +1717,13 @@ class TestOpenProcessLoopback(unittest.TestCase):
 
     def test_older_windows_is_refused_before_activating(self) -> None:
         activation = _FakeActivation(_FakeOperation())
-        with mock.patch.object(ga, "PROCESS_LOOPBACK_MIN_BUILD", 10**9), self.assertRaises(OSError) as ctx:
+        with (
+            mock.patch.object(ga.sys, "getwindowsversion", return_value=mock.Mock(build=19040)),
+            self.assertRaises(OSError) as ctx,
+        ):
             self._open(activation)
-        self.assertIn("build", str(ctx.exception))
+        self.assertIn("build 19041", str(ctx.exception))
+        self.assertIn("19040", str(ctx.exception))
         self.assertEqual(activation.handler, 0)
 
 

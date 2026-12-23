@@ -73,8 +73,11 @@ describe('shared header action contract', () => {
     expect(aggregator).toContain('className="aggregator-primary"');
     expect(albumHeader).toContain('items={sourceMenuItems}');
     expect(albumHeader).toContain('ariaLabel={exportLabel}');
-    expect(albumHeader).toContain('label={gameDirLabel || t(\'photoAlbum.selectGameDir\')}');
-    expect(albumHeader).not.toContain('label={displayGameDir ||');
+    expect(albumHeader).toContain('label={menuLabel}');
+    expect(albumHeader).toContain('directoryDisplayName(displayDir)');
+    expect(albumHeader).toContain('onChange={onSourceChange}');
+    expect(albumHeader).toContain('onChange={onSelectFolder}');
+    expect(albumHeader).not.toContain('label={displayDir ||');
     expect(stats).toContain('items={headerMenuItems}');
     expect(assist).toContain('data-testid="resident-assist-docs-link"');
     expect(assist).toContain('ariaLabel={t(\'docs.tutorial\'');

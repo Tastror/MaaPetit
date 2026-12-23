@@ -6,7 +6,7 @@ Design mirrors `fishing_stats.py`:
 - Game-day partitioned at 06:00 local server time (`daily.clock.server_day_key`).
 - Multi-account isolation under `config/harvest_stats/CN/<uid>.json` (with
   `default.json` fallback and automatic legacy migration when a UID is detected).
-- Cross-process OS file locking (`msvcrt.locking` / `fcntl.flock`) + atomic JSON
+- Cross-process OS file locking through file_io.process_file_lock (`msvcrt.locking` / `fcntl.flock`) + atomic JSON
   writes (`file_io.write_json`) so the Tauri desktop backend can safely read live
   progress while resident assist is running.
 - Separate per-kind ledgers (`kinds.shore` for 赶海 and `kinds.insect` for 捕虫)

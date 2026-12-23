@@ -42,7 +42,7 @@ from maapetit.agent.img_types import Frame
 
 # Calibrated 1280x720 ROIs for 足迹手册 (Loomix Footprints).
 FOOTPRINTS_HEADER_ROI = (30, 15, 260, 75)
-FOOTPRINTS_HEADER_KEYWORDS = ("足迹手册", "络米足迹", "常驻")
+FOOTPRINTS_HEADER_KEYWORDS = ("足迹手册", "络米足迹", "常驻", "常設", "ルミートレイル", "トレイル手帳")
 FOOTPRINTS_TOP_TABS_ROI = (25, 10, 425, 68)
 FOOTPRINTS_DAILY_TAB_BADGE_ROI = (260, 0, 220, 68)
 FOOTPRINTS_DAILY_HINT_ROI = (20, 175, 920, 115)
@@ -72,6 +72,9 @@ FOOTPRINTS_SCROLL_END_HOLD_MS = 300
 FOOTPRINTS_SCROLL_POST_DELAY = 0.25
 
 # Calibrated 1280x720 ROIs for 万象收藏 (Omnidex).
+ENCYCLOPEDIA_HEADER_KEYWORDS = ("万象收藏", "万象フォリオ")
+ENCYCLOPEDIA_VALUE_MARKERS = ("收藏值", "収集値", "フォリオ値", "コレクション値")
+JA_ENCYCLOPEDIA_CLAIMS = ("受け取る", "一括受取", "受取", "報酬を受け取る")
 ENCYCLOPEDIA_HEADER_ROI = (20, 15, 220, 75)
 ENCYCLOPEDIA_MAIN_BADGE_ROI = (10, 80, 1250, 620)
 ENCYCLOPEDIA_MAIN_TARGETS: tuple[tuple[str, int, int], ...] = (
@@ -108,14 +111,17 @@ ENCYCLOPEDIA_SETTLE_TEXT_ROI = (260, 180, 760, 260)
 ENCYCLOPEDIA_SETTLE_KEYWORDS = ("新的万象记录", "万象记录", "稀有记录")
 # Per-record breakdown screen ("总计收藏值" / "下一个" / top-right "Esc 跳过").
 ENCYCLOPEDIA_SETTLE_SKIP_ROI = (1080, 0, 200, 90)
-ENCYCLOPEDIA_SETTLE_SKIP_KEYWORDS = ("跳过", "Skip")
+ENCYCLOPEDIA_SETTLE_SKIP_KEYWORDS = ("跳过", "Skip", "スキップ")
 ENCYCLOPEDIA_SETTLE_SKIP_PT = (1195, 34)
 ENCYCLOPEDIA_SETTLE_CARD_ROI = (500, 350, 380, 260)
 ENCYCLOPEDIA_SETTLE_CARD_KEYWORDS = ("总计收藏值", "下一个")
 
 # Shared reward overlay detection.
-REWARD_POPUP_PROMPT_KEYWORDS = ("点击屏幕继续", "点击空白处继续", "点击任意位置继续", "点击继续")
-REWARD_POPUP_TITLE_KEYWORDS = ("获得物品", "恭喜获得")
+REWARD_POPUP_PROMPT_KEYWORDS = (
+    "点击屏幕继续", "点击空白处继续", "点击任意位置继续", "点击继续",
+    "画面をタップして続行", "画面をクリックして続行", "空白部分をクリック",
+)
+REWARD_POPUP_TITLE_KEYWORDS = ("获得物品", "恭喜获得", "獲得アイテム", "アイテム獲得")
 REWARD_POPUP_PROMPT_ROI = (420, 560, 440, 150)
 REWARD_POPUP_TITLE_ROI = (480, 110, 320, 95)
 
@@ -1129,7 +1135,7 @@ def _claim_footprints_daily_orbit(
     frame = driver.capture()
     if frame is None:
         return 0
-    daily_tab = driver.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
+    daily_tab = driver.find_text(("每日", "デイリー", "毎日"), roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
     if daily_tab is None:
         return 0
 
@@ -1227,7 +1233,7 @@ def _claim_footprints_current_page(
         if resident_mode:
             claimed_daily += _claim_footprints_daily_orbit(driver, badge_tpl, only_if_badged=False)
             return (claimed_perm, claimed_daily)
-        perm_tab = driver.find_text("常驻", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
+        perm_tab = driver.find_text(("常驻", "常設", "恒常"), roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
         if perm_tab is not None:
             driver.click_box(perm_tab.box, 0.7)
 
@@ -1257,7 +1263,7 @@ def _claim_footprints_current_page(
             break
 
         # 1. Claim all visible golden 领取 cards first.
-        hit = driver.find_text("领取", roi=FOOTPRINTS_CARDS_ROI, frame=frame, exact=True)
+        hit = driver.find_text(("领取", "受け取る", "受取"), roi=FOOTPRINTS_CARDS_ROI, frame=frame, exact=True)
         if hit is not None:
             driver.click_box(hit.box, 0.75)
             _dismiss_reward_popup(driver, FOOTPRINTS_HEADER_KEYWORDS, FOOTPRINTS_HEADER_ROI)
@@ -1373,22 +1379,26 @@ def claim_footprints_current_page(
 def _encyclopedia_header_text(runtime: ClaimOCRRuntime, frame: Frame | None) -> str | None:
     if frame is None:
         return None
-    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+    hit = runtime.find_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
     if hit is None:
         return None
     return hit.text
 
 
+def _is_value_title(text: str) -> bool:
+    return any(marker in text for marker in ENCYCLOPEDIA_VALUE_MARKERS)
+
+
 def is_encyclopedia_main_header(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
     """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
     text = _encyclopedia_header_text(runtime, frame)
-    return text is not None and "收藏值" not in text
+    return text is not None and not _is_value_title(text)
 
 
 def is_encyclopedia_value_header(runtime: ClaimOCRRuntime, frame: Frame | None) -> bool:
     """Return True on the 万象收藏值 milestone sub-page header."""
     text = _encyclopedia_header_text(runtime, frame)
-    return text is not None and "收藏值" in text
+    return text is not None and _is_value_title(text)
 
 
 def _frame_animating(prev: Frame | None, curr: Frame) -> bool:
@@ -1623,13 +1633,13 @@ def _claim_encyclopedia_collection_value_page(
         if frame is None:
             break
         header_text = _encyclopedia_header_text(driver.runtime, frame)
-        if header_text is not None and "收藏值" not in header_text:
+        if header_text is not None and not _is_value_title(header_text):
             break
         if has_reward_popup(driver.runtime, frame):
             _dismiss_encyclopedia_reward(driver)
             prev_frame = None
             continue
-        in_value_hdr = header_text is not None and "收藏值" in header_text
+        in_value_hdr = header_text is not None and _is_value_title(header_text)
         if not in_value_hdr:
             confirm_hit = _find_encyclopedia_settle_confirm(driver.runtime, frame)
             if confirm_hit is not None:
@@ -1668,7 +1678,7 @@ def _claim_encyclopedia_collection_value_page(
         claim_roi = (100, 90, 1080, 600)
         badge_roi = driver.anchor_roi((80, 90, 1120, 600))
         hit = driver.find_text(
-            ("一键领取", "全部领取", "领取全部", "领取奖励", "领取"),
+            ("一键领取", "全部领取", "领取全部", "领取奖励", "领取", *JA_ENCYCLOPEDIA_CLAIMS),
             roi=claim_roi,
             frame=frame,
             exact=True,
@@ -1767,7 +1777,7 @@ def _claim_encyclopedia_content_badge(driver: _ClaimDriver, badge_pt: tuple[int,
     if post_frame is None:
         return
     claim_btn = driver.find_text(
-        ("一键领取", "领取奖励", "领取"),
+        ("一键领取", "领取奖励", "领取", *JA_ENCYCLOPEDIA_CLAIMS),
         roi=(100, 90, 1080, 600),
         frame=post_frame,
         exact=True,
@@ -1800,7 +1810,7 @@ def _claim_encyclopedia_group_gift(
     if post_frame is None:
         return "noop"
     claim_btn = driver.find_text(
-        ("一键领取", "领取奖励", "领取"),
+        ("一键领取", "领取奖励", "领取", *JA_ENCYCLOPEDIA_CLAIMS),
         roi=(100, 90, 1080, 600),
         frame=post_frame,
         exact=True,
@@ -1984,7 +1994,7 @@ def _claim_encyclopedia_category_page(
             if (
                 not bar_expanded
                 and not expanded_bar_this_tab
-                and driver.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+                and driver.find_text(("收集度", "収集度"), roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
             ):
                 expanded_bar_this_tab = True
                 bar_settle_polls_left = 2
@@ -2526,6 +2536,7 @@ class HudFootprintsClaimState:
     periodic_failure_count: int = 0
     periodic_retry_until: float = 0.0
     periodic_done_slot: tuple[str, str] | None = None
+    resume_realtime_after_order: bool = False
 
     @classmethod
     def from_params(cls, params: Mapping[str, object]) -> HudFootprintsClaimState:
@@ -2661,7 +2672,7 @@ def is_scheduled_footprints_claim_due(
     account_key: str | None = None,
     state_root: Path | None = None,
 ) -> bool:
-    """Fast patrol-loop check: return True only when a scheduled or periodic Footprints claim should execute now."""
+    """Check timed claims and resume a realtime check deferred for a star order."""
     if state.is_periodic_mode:
         return _is_periodic_footprints_claim_due(
             state,
@@ -2671,7 +2682,7 @@ def is_scheduled_footprints_claim_due(
             state_root=state_root,
         )
     if not state.is_scheduled_mode:
-        return False
+        return state.resume_realtime_after_order
     cur_dt = server_now(server_now_fn())
     day_key = server_day_key(cur_dt)
     _sync_scheduled_day_state(state, day_key)
@@ -2917,6 +2928,18 @@ def maybe_claim_hud_footprints(
     """
     if runtime.stopped or vision is None or not vision.ready or frame is None:
         return HudFootprintsClaimResult(triggered=False, reason="not_ready")
+
+    # Both fishing tasks also call this helper at startup and immediately
+    # after a catch. Defer before badge detection, retries or slot accounting.
+    from maapetit.agent import star_orders
+
+    if star_orders.precedes_footprints():
+        if state.is_periodic_mode:
+            _ensure_periodic_first_due_at(state, server_now(server_now_fn()))
+        elif not state.is_scheduled_mode:
+            state.resume_realtime_after_order = True
+        return HudFootprintsClaimResult(triggered=False, reason="order_pending")
+    state.resume_realtime_after_order = False
 
     if state.is_periodic_mode:
         cur_dt = server_now(server_now_fn())

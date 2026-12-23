@@ -18,9 +18,7 @@ import {
 import {
   MUTANT_COLOR_TAGS,
   PLANTING_LEVELS,
-  RADIANT_PITY_TABLE,
   type CropDef,
-  type CropMutantDef,
   type MutantColorTag,
   type MutantColorTagInfo,
 } from './cropPlantingData';
@@ -62,59 +60,7 @@ export function getColorTagInfo(tag: MutantColorTag): MutantColorTagInfo {
 
 // ── 1. 焕彩果王诱变权重与保底概率计算 ────────────────────────────────────
 
-export interface RadiantEvalEntry {
-  mutant: CropMutantDef;
-  matchedCount: number;
-  boosted: boolean;
-  effectiveWeight: number;
-  /** 在触发「焕彩」前提下，抽中这一款的占比（0~1） */
-  shareWhenRadiant: number;
-  /** 乘上当前保底档位触发率后的综合单次出货概率（0~1） */
-  overallProb: number;
-}
-
-export interface RadiantEvalResult {
-  pityCommonCount: number;
-  radiantTriggerProb: number;
-  entries: RadiantEvalEntry[];
-}
-
-/** 根据周围 1 格内各颜色标签植株数与当前普通果王保底计数，精确计算 4 种焕彩果王的概率 */
-export function evaluateRadiantProbabilities(
-  crop: CropDef,
-  pityCommonCount: number,
-  surroundingTagCounts: Readonly<Partial<Record<MutantColorTag, number>>>,
-): RadiantEvalResult {
-  const clampedPity = Math.max(0, Math.min(4, Math.floor(pityCommonCount)));
-  const pityRow = RADIANT_PITY_TABLE[clampedPity] ?? RADIANT_PITY_TABLE[0];
-  const radiantTriggerProb = pityRow.radiantPct / 100;
-
-  const raw = crop.mutants.map((mutant) => {
-    const matchedCount = mutant.colorTags.reduce(
-      (sum, tag) => sum + Math.max(0, Math.floor(surroundingTagCounts[tag] ?? 0)),
-      0,
-    );
-    const boosted = matchedCount >= mutant.tagThreshold;
-    const effectiveWeight = mutant.baseWeight + (boosted ? mutant.tagBoostWeight : 0);
-    return { mutant, matchedCount, boosted, effectiveWeight };
-  });
-
-  const totalWeight = raw.reduce((s, item) => s + item.effectiveWeight, 0) || 1;
-  const entries: RadiantEvalEntry[] = raw.map((item) => {
-    const shareWhenRadiant = item.effectiveWeight / totalWeight;
-    return {
-      ...item,
-      shareWhenRadiant,
-      overallProb: radiantTriggerProb * shareWhenRadiant,
-    };
-  });
-
-  return {
-    pityCommonCount: clampedPity,
-    radiantTriggerProb,
-    entries,
-  };
-}
+export { evaluateRadiantProbabilities, type RadiantEvalEntry, type RadiantEvalResult } from './cropRadiant';
 
 // ── 2. 肥料桶 N-P-K 隐藏配比与阶梯分档计算器 ───────────────────────────────
 

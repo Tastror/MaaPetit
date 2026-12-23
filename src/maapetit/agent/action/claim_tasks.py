@@ -39,6 +39,7 @@ from maapetit.agent.claim_assist import (
     ENCYCLOPEDIA_CAPSULE_ROI,
     ENCYCLOPEDIA_CATEGORY_HEADER_ROI,
     ENCYCLOPEDIA_CATEGORY_KEYWORDS,
+    ENCYCLOPEDIA_HEADER_KEYWORDS,
     ENCYCLOPEDIA_HEADER_ROI,
     FOOTPRINTS_HEADER_KEYWORDS,
     FOOTPRINTS_HEADER_ROI,
@@ -122,8 +123,12 @@ REDEEM_CONFIRM_ROI = (520, 420, 240, 85)
 REDEEM_CONFIRM_FALLBACK = (639, 458)
 REDEEM_MODAL_CLOSE_PT = (859, 212)
 
-PHONE_APP_KEYWORDS = ("奇物商城", "星海唤舟", "络米足迹", "万象收藏", "星订单", "小栖地")
-MAIN_HUD_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览")
+PHONE_APP_KEYWORDS = ("奇物商城", "星海唤舟", "络米足迹", "万象收藏", "星订单", "小栖地", "キュリオモール", "ルミートレイル", "万象フォリオ")
+MAIN_HUD_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览", "バッグ", "惑星建設", "ルミートレイル")
+MAIL_HEADER_KEYWORDS = ("飞件箱", "日常飞件", "系统飞件", "パフポスト")
+EVENTS_HEADER_KEYWORDS = ("活动中心", "イベントセンター")
+JA_CLAIM_ALL = ("一括受取", "すべて受け取る", "全て受け取る")
+JA_EVENT_CLAIMS = (*JA_CLAIM_ALL, "受け取る", "報酬受取", "報酬を受け取る")
 SAFE_CLAIM_KEYWORDS = ("一键领取", "全部领取", "领取全部", "领取奖励", "领奖", "签到", "领取")
 FORBIDDEN_BUTTON_KEYWORDS = ("购买", "充值", "前往", "去完成", "解锁", "兑换", "抽取", "祈愿")
 
@@ -397,7 +402,7 @@ class ClaimMailAction(CustomAction):
 
         runtime.log("开始执行【领取飞件箱】……")
         frame = runtime.capture()
-        in_mail = runtime.find_text(("飞件箱", "日常飞件", "系统飞件"), roi=(20, 15, 480, 120), frame=frame) is not None
+        in_mail = runtime.find_text(MAIL_HEADER_KEYWORDS, roi=(20, 15, 480, 120), frame=frame) is not None
 
         if not in_mail:
             if not _ensure_phone_open(runtime):
@@ -415,22 +420,25 @@ class ClaimMailAction(CustomAction):
                 runtime.click(mail_pt[0], mail_pt[1], post_delay=0.9)
             else:
                 click_panel(runtime, *PHONE_MAIL_FALLBACK, post_delay=0.9)
-            if runtime.wait_for_text(("飞件箱", "日常飞件", "系统飞件"), roi=(20, 15, 480, 120), timeout=4.0) is None:
+            if runtime.wait_for_text(MAIL_HEADER_KEYWORDS, roi=(20, 15, 480, 120), timeout=4.0) is None:
                 runtime.log("未检测到飞件箱界面，已安全返回。")
                 _finish_phone_subpage(runtime)
                 return False
 
         claimed_tabs: list[str] = []
-        for tab_name, tab_fallback in (("日常飞件", MAIL_DAILY_TAB_FALLBACK), ("系统飞件", MAIL_SYS_TAB_FALLBACK)):
+        for tab_name, ja_tab, tab_fallback in (
+            ("日常飞件", "日常", MAIL_DAILY_TAB_FALLBACK),
+            ("系统飞件", "システム", MAIL_SYS_TAB_FALLBACK),
+        ):
             if runtime.stopped:
                 return False
-            if runtime.click_text(tab_name, roi=MAIL_TABS_ROI, post_delay=0.6) is None:
+            if runtime.click_text((tab_name, ja_tab), roi=MAIL_TABS_ROI, post_delay=0.6) is None:
                 click_panel(runtime, *tab_fallback, post_delay=0.6)
 
             # Click 领取全部
-            if runtime.click_text(("领取全部", "一键领取"), roi=MAIL_CLAIM_ALL_ROI, post_delay=0.8) is None:
+            if runtime.click_text(("领取全部", "一键领取", *JA_CLAIM_ALL), roi=MAIL_CLAIM_ALL_ROI, post_delay=0.8) is None:
                 click_panel(runtime, *MAIL_CLAIM_ALL_FALLBACK, post_delay=0.8)
-            dismiss_reward_popup(runtime, ("飞件箱", "日常飞件", "系统飞件"), (20, 15, 480, 120))
+            dismiss_reward_popup(runtime, MAIL_HEADER_KEYWORDS, (20, 15, 480, 120))
             claimed_tabs.append(tab_name)
 
             if delete_read:
@@ -476,9 +484,12 @@ class ClaimEventsAction(CustomAction):
                 if target is not None:
                     break
             if target is None:
+                # 購入や交換を伴うボタンを避けるため、日本語は完全一致に限定する。
+                target = next((hit for hit in hits if hit.text.strip() in JA_EVENT_CLAIMS), None)
+            if target is None:
                 break
             runtime.click_box(target.box, post_delay=0.8)
-            dismiss_reward_popup(runtime, ("活动中心",), EVENTS_HEADER_ROI)
+            dismiss_reward_popup(runtime, EVENTS_HEADER_KEYWORDS, EVENTS_HEADER_ROI)
             claimed += 1
         return claimed
 
@@ -492,7 +503,7 @@ class ClaimEventsAction(CustomAction):
             if _is_card_claimed(frame, probe_x, probe_y):
                 continue
             click_panel(runtime, cx, cy, post_delay=0.75)
-            if dismiss_reward_popup(runtime, ("活动中心",), EVENTS_HEADER_ROI):
+            if dismiss_reward_popup(runtime, EVENTS_HEADER_KEYWORDS, EVENTS_HEADER_ROI):
                 clicked += 1
                 frame = runtime.capture()
                 break  # Only 1 daily tea check-in is claimable per day.
@@ -505,23 +516,23 @@ class ClaimEventsAction(CustomAction):
         runtime.log("开始执行【活动中心签到与领奖】……")
 
         frame = runtime.capture()
-        in_events = runtime.find_text("活动中心", roi=EVENTS_HEADER_ROI, frame=frame) is not None
+        in_events = runtime.find_text(EVENTS_HEADER_KEYWORDS, roi=EVENTS_HEADER_ROI, frame=frame) is not None
         if not in_events:
             opened_via_shortcut = False
             # In foreground on 3D HUD, use F2 directly; in background (or when Phone is already open),
             # relay straight through the Phone screen so chained tasks need 0 focus flashes.
             if not runtime._use_background_input() and _is_main_hud(runtime, frame):
                 runtime.press_key(113, post_delay=1.0)
-                opened_via_shortcut = runtime.wait_for_text("活动中心", roi=EVENTS_HEADER_ROI, timeout=2.5) is not None
+                opened_via_shortcut = runtime.wait_for_text(EVENTS_HEADER_KEYWORDS, roi=EVENTS_HEADER_ROI, timeout=2.5) is not None
             if not opened_via_shortcut:
                 if not _ensure_phone_open(runtime):
                     runtime.log("未能打开手机界面，跳过活动中心。")
                     return False
-                if runtime.click_text("活动中心", roi=PHONE_APPS_ROI, post_delay=1.0) is None:
+                if runtime.click_text(("活动中心", "イベント"), roi=PHONE_APPS_ROI, post_delay=1.0) is None:
                     runtime.log("未在手机界面识别到「活动中心」，已安全返回。")
                     _finish_phone_subpage(runtime)
                     return False
-                if runtime.wait_for_text("活动中心", roi=EVENTS_HEADER_ROI, timeout=4.5) is None:
+                if runtime.wait_for_text(EVENTS_HEADER_KEYWORDS, roi=EVENTS_HEADER_ROI, timeout=4.5) is None:
                     runtime.log("未能进入活动中心，已安全返回。")
                     _finish_phone_subpage(runtime)
                     return False
@@ -557,6 +568,8 @@ class ClaimEventsAction(CustomAction):
                     "七日" in norm_label
                     or "七盏茶" in norm_label
                     or "成长礼" in norm_label
+                    or "成長ギフト" in label
+                    or "ログインボーナス" in label
                     or "签到" in norm_label
                     or _has_red_dot(frame, pill_roi)
                 )
@@ -681,14 +694,14 @@ class ClaimFootprintsAction(CustomAction):
                         is not None
                     )
                 if not opened_via_shortcut:
-                    if runtime.click_text("络米足迹", roi=FOOTPRINTS_HUD_ENTRY_ROI, post_delay=1.0) is not None:
+                    if runtime.click_text(("络米足迹", "ルミートレイル"), roi=FOOTPRINTS_HUD_ENTRY_ROI, post_delay=1.0) is not None:
                         opened_via_shortcut = (
                             runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
                             is not None
                         )
             if not opened_via_shortcut:
                 if _ensure_phone_open(runtime):
-                    runtime.click_text("络米足迹", roi=PHONE_APPS_ROI, post_delay=1.0)
+                    runtime.click_text(("络米足迹", "ルミートレイル"), roi=PHONE_APPS_ROI, post_delay=1.0)
             if runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=4.0) is None:
                 runtime.log("未能打开「足迹手册」，已安全返回。")
                 _finish_phone_subpage(runtime)
@@ -1167,7 +1180,7 @@ class ClaimEncyclopediaAction(CustomAction):
             is not None
             and (
                 is_encyclopedia_bar_expanded(frame, horizontal_scale_of(runtime))
-                or runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+                or runtime.find_text(("收集度", "収集度"), roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
             )
         )
 
@@ -1191,11 +1204,11 @@ class ClaimEncyclopediaAction(CustomAction):
             if not _ensure_phone_open(runtime):
                 runtime.log("未能打开手机界面，跳过领取万象收藏。")
                 return False
-            if runtime.click_text("万象收藏", roi=PHONE_APPS_ROI, post_delay=1.0) is None:
+            if runtime.click_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=PHONE_APPS_ROI, post_delay=1.0) is None:
                 runtime.log("未在手机界面识别到「万象收藏」，已安全返回。")
                 _finish_phone_subpage(runtime)
                 return False
-            if runtime.wait_for_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, timeout=4.5) is None:
+            if runtime.wait_for_text(ENCYCLOPEDIA_HEADER_KEYWORDS, roi=ENCYCLOPEDIA_HEADER_ROI, timeout=4.5) is None:
                 runtime.log("未能进入万象收藏界面，已安全返回。")
                 _finish_phone_subpage(runtime)
                 return False

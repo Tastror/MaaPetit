@@ -11,6 +11,7 @@ from maapetit.agent import client_events as ce
 from maapetit.agent import fishing_shared as fs
 from maapetit.agent import fishing_vision as fv
 from maapetit.agent.action import coastal_fishing as cf
+from maapetit.agent.action.coastal_patrol import casting as casting_mod
 from maapetit.agent.network_recovery import NetworkReconnectGuard
 from tests._fishing_fakes import FakeDialogueDetector, FakeFishingVision
 
@@ -82,7 +83,7 @@ class CoastalRadiantEmissionTests(unittest.TestCase):
     def _call_wrapper(self, outcome: fs.CastReelOutcome):
         runtime = _Runtime()
         action = cf.CoastalFishingAction()
-        with patch.object(cf, "finish_cast_and_reel", return_value=outcome):
+        with patch.object(casting_mod, "finish_cast_and_reel", return_value=outcome):
             return action._finish_cast_and_reel(
                 runtime,
                 SimpleNamespace(),
@@ -99,14 +100,14 @@ class CoastalRadiantEmissionTests(unittest.TestCase):
 
     def test_emits_once_for_completed_coastal_radiant_catch(self) -> None:
         outcome = fs.CastCaught(name="青鱼", is_radiant=True)
-        with patch.object(cf, "emit_radiant_catch") as emit:
+        with patch.object(casting_mod, "emit_radiant_catch") as emit:
             result = self._call_wrapper(outcome)
 
         self.assertIs(result, outcome)
         emit.assert_called_once_with(mode="coastal", fish_name="青鱼", cast_index=7)
 
     def test_does_not_emit_for_normal_or_stopped_catch(self) -> None:
-        with patch.object(cf, "emit_radiant_catch") as emit:
+        with patch.object(casting_mod, "emit_radiant_catch") as emit:
             self._call_wrapper(fs.CastCaught(name="沙丁鱼"))
             self._call_wrapper(
                 fs.CastCaught(name="青鱼", is_radiant=True, stopped=True)

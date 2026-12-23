@@ -415,7 +415,40 @@ class Runtime:
         self.sleep(.55)
         return commit
 
-    def cursor_position(self) -> tuple[int, int] | None:
+    def primary_pointer(self, viewport: GameViewport, close_key: int) -> tuple[bool, tuple[int, int] | None] | None:
+        """Sample the foreground pointer without capturing or sending input."""
+        from maapetit.agent.mouse_guard import is_any_key_down
+
+        adapter = self._foreground_input()
+        if not adapter.foreground():
+            return None
+        if isinstance(adapter, Win32ForegroundInput):
+            if is_any_key_down((close_key,)):
+                return None
+            primary = 2 if adapter.user32.GetSystemMetrics(23) else 1  # SM_SWAPBUTTON
+            down = is_any_key_down((primary,))
+            return None if down is None else (down, self.cursor_position(viewport))
+
+        from maapetit.agent.mac.input import MacForegroundInput
+        from maapetit.agent.mac import keys, window
+
+        if not isinstance(adapter, MacForegroundInput) or window.Quartz is None:
+            return None
+        q = window.Quartz
+        rect = window.bounds(adapter._mac.window_id)
+        if not rect or min(rect[2:]) <= 0:
+            return None
+        key = keys.to_cgkeycode(close_key)
+        if key is not None and q.CGEventSourceKeyState(q.kCGEventSourceStateCombinedSessionState, key):
+            return None
+        down = q.CGEventSourceButtonState(q.kCGEventSourceStateCombinedSessionState, q.kCGMouseButtonLeft)
+        point = q.CGEventGetLocation(q.CGEventCreate(None))
+        w, h = viewport.frame_size
+        x = round((point.x - rect[0]) * w / rect[2])
+        y = round((point.y - rect[1]) * h / rect[3])
+        return bool(down), viewport.to_reference(x, y)
+
+    def cursor_position(self, viewport: GameViewport | None = None) -> tuple[int, int] | None:
         """Read the foreground game's pointer in the same reference coordinates as move()."""
         import ctypes
         from ctypes import wintypes
@@ -433,7 +466,7 @@ class Runtime:
                     and user.GetClientRect(adapter.hwnd, ctypes.byref(rect))
                     and 0 <= point.x < rect.right and 0 <= point.y < rect.bottom):
                 return None
-        viewport = self._input_viewport()
+        viewport = viewport or self._input_viewport()
         w, h = viewport.frame_size
         return viewport.to_reference(round(point.x*w/rect.right), round(point.y*h/rect.bottom))
 

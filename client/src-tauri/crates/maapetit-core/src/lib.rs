@@ -15,6 +15,8 @@ pub use commands::storage_cleanup::{
     StorageUsageReport,
 };
 #[cfg(windows)]
+pub use commands::storage_cleanup::{set_webview_data_dir, webview_data_dir};
+#[cfg(windows)]
 pub use commands::system::migrate_legacy_autostart;
 pub use commands::system::{
     autostart_disable, autostart_enable, autostart_is_enabled, cleanup_core_before_exit, get_arch,

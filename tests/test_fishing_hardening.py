@@ -18,6 +18,7 @@ import numpy as np
 from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
 from maapetit.agent.action import cast_aim_mapping
 from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action.coastal_patrol import casting as casting_mod, pier as pier_mod
 from maapetit.agent.action import inland_lake_fishing as il_mod
 from maapetit.agent.bazaar_fishing_vision import BazaarOtherCastHit
 from maapetit.agent.cast_aim_prediction import MovingSpeedStore
@@ -660,8 +661,8 @@ class TestCoastalFishingSafety(unittest.TestCase):
             return (ocean, np.zeros_like(pier))
 
         with (
-            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=5.0),
+            patch.object(pier_mod, "segment_coastal_scene", side_effect=_seg),
+            patch.object(pier_mod, "coastal_scene_motion", return_value=5.0),
         ):
             with self.assertRaises(RuntimeError):
                 action._bypass_pier_obstacle(rt, _BoomAdapter(), "left", tracker=cf_mod.CoastalAdaptiveTracker(), desired_offset_px=140.0, init_frame=np.zeros((720, 1280, 3), dtype=np.uint8), init_ocean=np.zeros((720, 1280), dtype=np.uint8))
@@ -1276,7 +1277,15 @@ class TestManualStopSummary(unittest.TestCase):
             **stubs,
         }
         argv = SimpleNamespace(node_name="test", custom_action_param=json.dumps(params))
-        with patch.multiple(module, **stubs), patch("maapetit.agent.navigation.controller.relative_camera", return_value=True):
+        casting_patch = (
+            patch.object(casting_mod, "detect_fish_shadows", stubs["detect_fish_shadows"])
+            if module is cf_mod else contextlib.nullcontext()
+        )
+        with (
+            patch.multiple(module, **stubs),
+            casting_patch,
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+        ):
             self.assertFalse(action.run(object(), argv))
         ledger = json.loads(fs_mod.stats_path().read_text(encoding="utf-8"))
         (day,) = ledger["days"].values()
@@ -1405,6 +1414,7 @@ class TestManualStopSummary(unittest.TestCase):
             tempfile.TemporaryDirectory() as cache_dir,
             patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
             patch.multiple(cf_mod, **stubs),
+            patch.object(casting_mod, "detect_fish_shadows", stubs["detect_fish_shadows"]),
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(
                 cast_aim_mapping,

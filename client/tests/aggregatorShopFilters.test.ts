@@ -404,6 +404,8 @@ describe('Issue #695 aggregator shop multi-condition item filtering', () => {
       scannedCount: 300,
       upstreamTotal: 5000,
       matchedCount: 1,
+      uncollectedOnly: false,
+      onToggleUncollected: vi.fn(),
       onToggleExpanded: vi.fn(),
       onToggleTag: vi.fn(),
       onClearGroup: vi.fn(),

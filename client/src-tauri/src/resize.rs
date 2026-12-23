@@ -44,13 +44,14 @@ pub(crate) fn set_main_canvas(
 /// WebView2 presents asynchronously. Paint only the newly exposed client area
 /// while the previous web frame is still visible.
 pub(super) fn paint_exposed_area(window: &WebviewWindow) -> tauri::Result<()> {
+    // Tauri 可能只记录建窗错误，`build()` 仍返回成功。
+    let handle = window.hwnd()?.0 as isize;
     let canvas = Canvas::default();
     window.manage(canvas.clone());
     // DWM already covers newly exposed pixels on Mica windows.
     if supports_mica() {
         return Ok(());
     }
-    let handle = window.hwnd()?.0 as isize;
     let previous = Cell::new(window.inner_size()?);
     window.on_window_event(move |event| {
         let WindowEvent::Resized(size) = event else {

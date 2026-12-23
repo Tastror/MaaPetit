@@ -1,24 +1,33 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from collections.abc import Callable
 from pathlib import Path
-from maapetit.agent.img_types import Frame
+
+from maapetit.agent import video_annotations
+from maapetit.agent.client_events import emit_radiant_catch
 from maapetit.agent.coastal_vision import (
     COASTAL_FISH_MAX_Y,
     CastReticle,
     CoastalAdaptiveTracker,
     FishShadow,
+    detect_fish_shadows,
     match_fish_shadow,
+    segment_open_ocean,
+    select_fish_shadows,
 )
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent import video_annotations
+from maapetit.agent.fishing_shared import (
+    CastCaught,
+    CastReelOutcome,
+    _never_expired,
+    finish_cast_and_reel,
+)
+from maapetit.agent.fishing_vision import is_map_overlay_frame
 from maapetit.agent.game_view import horizontal_scale_of
-from maapetit.agent.network_recovery import NetworkReconnectGuard
-from maapetit.agent.fishing_shared import CastCaught, CastReelOutcome, _never_expired
+from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
+from maapetit.agent.network_recovery import NetworkReconnectGuard
 from maapetit.agent.protocols import (
     DialogueDetectorProtocol,
     FishingVisionProtocol,
@@ -26,18 +35,15 @@ from maapetit.agent.protocols import (
     ForegroundInputProtocol,
     RuntimeProtocol,
 )
+
+from .host import CoastalPatrolHost
 from .steering import _hs_kwargs
 from .state import _COASTAL_CAST_REEL_POLICY
-
-if TYPE_CHECKING:
-    from ..coastal_fishing import CoastalFishingAction
 
 
 def _dismiss_stuck_map_overlay(runtime: Runtime, frame: Frame) -> bool:
     """Close an accidentally lingering `M` world map safely: press `M` first, click close only if OCR re-confirms."""
-    from .. import coastal_fishing as action
-
-    if not action.is_map_overlay_frame(frame):
+    if not is_map_overlay_frame(frame):
         return False
     from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, VK_M, _is_map_open
 
@@ -57,7 +63,7 @@ def _is_reachable_fish(fish: FishShadow) -> bool:
 
 
 def _verify_fish_multi_angle(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -72,16 +78,14 @@ def _verify_fish_multi_angle(
         shadows differently from a real submerged fish silhouette), checks that a real
         fish shadow persists in open deep ocean, and returns `(verified_fish, yaw_applied)`.
         """
-    from .. import coastal_fishing as action
-
     adapter.check()
     # 1. Confirm after walking momentum settles.
     runtime.sleep(0.15)
     frame1 = runtime.capture()
-    raw_f1 = action.detect_fish_shadows(
+    raw_f1 = detect_fish_shadows(
         frame1, max_y=COASTAL_FISH_MAX_Y, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
     )
-    f1 = action.select_fish_shadows(
+    f1 = select_fish_shadows(
         [
             f
             for f in raw_f1
@@ -104,10 +108,10 @@ def _verify_fish_multi_angle(
         if runtime.stopped:
             return (None, yaw_dx)
         frame2 = runtime.capture()
-        raw_f2 = action.detect_fish_shadows(
+        raw_f2 = detect_fish_shadows(
             frame2, max_y=COASTAL_FISH_MAX_Y, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
         )
-        f2 = action.select_fish_shadows(
+        f2 = select_fish_shadows(
             [
                 f
                 for f in raw_f2
@@ -128,7 +132,7 @@ def _verify_fish_multi_angle(
 
 
 def _finish_cast_and_reel(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: RuntimeProtocol,
     adapter: ForegroundInputProtocol,
     vision: FishingVisionProtocol,
@@ -148,8 +152,6 @@ def _finish_cast_and_reel(
     network_guard: NetworkReconnectGuard,
 ) -> CastReelOutcome:
     """Confirm cast, wait for golden hook bite, reel in, and settle catch dialogue/OCR."""
-    from .. import coastal_fishing as action
-
     no_nearby_fish_streak = 0
     last_escape_check_at: float | None = None
 
@@ -170,8 +172,8 @@ def _finish_cast_and_reel(
             return False
         last_escape_check_at = now_b
         dx0, dy0 = drop_xy
-        ocean_b = action.segment_open_ocean(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
-        detected_b = action.detect_fish_shadows(
+        ocean_b = segment_open_ocean(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+        detected_b = detect_fish_shadows(
             frame, ocean_mask=ocean_b, max_y=COASTAL_FISH_MAX_Y, tracker=tracker,
             **_hs_kwargs(horizontal_scale_of(runtime)),
         )
@@ -182,7 +184,7 @@ def _finish_cast_and_reel(
         no_nearby_fish_streak = 0
         return False
 
-    outcome = action.finish_cast_and_reel(
+    outcome = finish_cast_and_reel(
         runtime,
         adapter,
         vision,
@@ -207,5 +209,5 @@ def _finish_cast_and_reel(
         and outcome.is_radiant
         and not outcome.stopped
     ):
-        action.emit_radiant_catch(mode="coastal", fish_name=outcome.name, cast_index=cast_idx)
+        emit_radiant_catch(mode="coastal", fish_name=outcome.name, cast_index=cast_idx)
     return outcome

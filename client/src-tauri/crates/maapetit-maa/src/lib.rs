@@ -45,7 +45,8 @@ pub use commands::maa_core::{
     get_cached_image, get_connection_status, get_resource_hash, get_task_status, get_version, init,
     instance_privileged_snapshot, is_resource_loaded, is_running, load_resource, matches_resource,
     override_pipeline, post_click, post_screencap, release_controller, request_stop, run_task,
-    set_hdr_capture_settings, set_resource_dir, stop_task, ReleaseControllerOutcome, StopOutcome,
+    set_hdr_capture_settings, set_resource_dir, stop_scheduled_task, stop_task,
+    ReleaseControllerOutcome, StopOutcome,
 };
 pub use commands::maa_library::{check_vcredist_missing, configure_logging};
 pub use commands::run::{
@@ -73,7 +74,7 @@ pub use commands::types::{
 pub use commands::utils::{emit_callback_event, emit_config_changed, emit_state_changed};
 pub use events::{
     AgentEventPayload, AgentOutputEvent, HarvestSessionData, HarvestSessionEvent, RadiantCatchData,
-    CoreEvent, EventBus, EventSink, MaaCallbackEvent, StateChangedEvent,
+    CoreEvent, EventBus, EventSink, FertilizerStart, MaaCallbackEvent, StateChangedEvent,
 };
 
 pub use commands::{maa_core::capture_frame_size, shop_ocr};

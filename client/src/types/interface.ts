@@ -443,6 +443,7 @@ export interface SchedulePolicy {
   enabled: boolean; // 是否启用
   weekdays: number[]; // 重复日期 (0-6, 0=周日)
   times: string[]; // 开始时间点 ("HH:mm"，已排序去重)
+  endTimes?: Record<string, string>; // 开始时间 → 结束时间，较早的结束时间指次日
 }
 
 // pre-action config

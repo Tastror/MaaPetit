@@ -57,18 +57,24 @@ export function readInventory(): FlowerInventory {
 export function mergeFlowerScan(inventory: FlowerInventory, counts: Record<string, unknown>) {
   const next = { ...inventory };
   const capped: string[] = [];
-  let matched = 0;
+  const seen: string[] = [];
   for (const { id } of FLOWER_FAMILIES) {
     for (const { color } of getFamilyColorTiers(id)) {
       const name = getFlowerIconName(id, color);
       const qty = counts[name];
       if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty <= 0) continue;
-      next[flowerKey(id, color)] = clampQty(qty);
+      const key = flowerKey(id, color);
+      next[key] = clampQty(qty);
+      seen.push(key);
       if (qty > MAX_FLOWER_STOCK) capped.push(`${getFlowerDisplayName(id, color)} ×${qty}`);
-      matched++;
     }
   }
-  return { next, matched, capped };
+  return { next, seen, capped };
+}
+
+/** 手头有的花一定收集过：把这些花加进已收集。没有新增时原样返回，不触发保存。 */
+export function collectFlowers(owned: Set<string>, keys: readonly string[]): Set<string> {
+  return keys.every(key => owned.has(key)) ? owned : new Set([...owned, ...keys]);
 }
 
 function hasParents({ parentA, parentB }: FlowerRecipe, a: number, b: number) {

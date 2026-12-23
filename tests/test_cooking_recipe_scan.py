@@ -4,13 +4,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 import cv2
 import numpy as np
 
 from maapetit.agent.cuisine_record import CuisineRecordError, apply_recipe_scan, read_record, record_path
-from maapetit.agent.next.l1 import STALE, Command, Observation, Sent
+from maapetit.agent.next.l1 import STALE, BasicOps, Command, Observation, Sent
 from maapetit.agent.next.l2 import PENDING, CatalogCard, CatalogPage, CookingCatalogVision, DetectionFailed
 from maapetit.agent.next.l2.cooking_catalog import THUMB_BOTTOM, DishAtlas, DishGuess
 from maapetit.agent.next.l2.cooking_inventory import STALE_LOOKS
@@ -523,6 +524,61 @@ class CatalogOps:
 
 class CatalogScrollTest(unittest.TestCase):
     MODULE = "maapetit.agent.next.l2.cooking_catalog"
+
+    @staticmethod
+    def top_page(*, offset=0, icon=50):
+        frame = np.full((720, 1280, 3), 110, np.uint8)
+        # The bright background hides the first eight pixels of the scroll thumb.
+        frame[88:235, 431:442] = 177
+        frame[86:96, 428:430] = 192
+        for x in (97, 229, 360):
+            frame[92 + offset:235 + offset, x - 60:x + 60] = (224, 248, 254)
+            frame[136 + offset:176 + offset, x - 20:x + 20] = icon
+        return Observation(frame)
+
+    def test_same_first_recipes_after_a_sent_drag_confirm_the_obscured_top(self):
+        ops = CatalogOps()
+        vision = CookingCatalogVision(cast(BasicOps, ops))
+        page = self.top_page()
+        self.assertEqual(vision.thumb(page), (97, 235))
+        with patch.object(ops, "observe", return_value=self.top_page()):
+            self.assertIsNone(vision.scroll(page, upward=True))
+        self.assertEqual(ops.sent, ["drag"])
+
+    def test_only_a_confirmed_upward_input_and_a_stationary_top_row_count(self):
+        page = self.top_page()
+        for state, after, upward in (
+            (Sent.NOT_SENT, page, True),
+            (Sent.UNCERTAIN, page, True),
+            (Sent.SENT, page, False),
+            (Sent.SENT, self.top_page(icon=150), True),
+            (Sent.SENT, self.top_page(offset=8), True),
+        ):
+            with self.subTest(state=state, upward=upward):
+                ops = CatalogOps(drag=state, native_wheel=state, wheel=state)
+                vision = CookingCatalogVision(cast(BasicOps, ops))
+                with patch.object(ops, "observe", return_value=after), self.assertRaises(DetectionFailed):
+                    vision.scroll(page, upward=upward)
+
+    def test_elastic_pull_off_the_top_is_not_another_page(self):
+        ops = CatalogOps()
+        vision = CookingCatalogVision(cast(BasicOps, ops))
+        stretched = self.top_page(offset=24)
+        stretched.frame[218:235, 431:442] = 110
+        page = self.top_page()
+        frames = iter((stretched, stretched, self.top_page(offset=12)))
+        with patch.object(ops, "observe", side_effect=lambda: next(frames, page)):
+            self.assertIsNone(vision.scroll(page, upward=True))
+        self.assertEqual(len(ops.sent), 1)
+
+    def test_stationary_recipes_in_the_middle_are_not_the_top(self):
+        ops = CatalogOps()
+        vision = CookingCatalogVision(cast(BasicOps, ops))
+        page = self.top_page()
+        page.frame[:, 428:444] = 110
+        page.frame[300:438, 431:442] = 177
+        with patch.object(ops, "observe", return_value=page), self.assertRaises(DetectionFailed):
+            vision.scroll(page, upward=True)
 
     def test_background_edge_does_not_split_a_thumb_at_the_top(self):
         ops = CatalogOps()

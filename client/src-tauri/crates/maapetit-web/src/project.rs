@@ -17,6 +17,7 @@ pub(super) async fn get_interface(State(state): State<WebState>) -> impl IntoRes
             "webServerPort": state.actual_port,
             "backendOS": std::env::consts::OS,
             "backendArch": std::env::consts::ARCH,
+            "aggregatorRecommendation": maapetit_app::market_region::recommendation(),
         }))
         .into_response(),
         None => (

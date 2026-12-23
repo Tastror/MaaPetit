@@ -15,10 +15,21 @@ struct Sample<'a> {
     fail: f64,
     speed: f64,
     revenue: f64,
+    gold: f64,
+    purple: f64,
 }
 impl Sample<'_> {
     fn pair(&self) -> Value {
-        json!({"catches":self.catches,"casts":self.casts,"failures":self.fail,"durationSecs":self.seconds,"estimatedRevenue":self.revenue,"cph":self.speed})
+        json!({
+            "catches": self.catches,
+            "casts": self.casts,
+            "failures": self.fail,
+            "durationSecs": self.seconds,
+            "estimatedRevenue": self.revenue,
+            "cph": self.speed,
+            "goldCatches": self.gold,
+            "purpleCatches": self.purple
+        })
     }
 }
 fn version_key(v: &str) -> ([u32; 3], bool, &str, u32) {
@@ -35,7 +46,7 @@ fn version_key(v: &str) -> ([u32; 3], bool, &str, u32) {
 fn versions(items: &[Sample]) -> Vec<Value> {
     let mut groups = std::collections::BTreeMap::new();
     for i in items {
-        let a = groups.entry(&i.version).or_insert([0.; 9]);
+        let a = groups.entry(&i.version).or_insert([0.; 11]);
         a[0] += 1.;
         a[1] += i.catches;
         a[2] += i.casts;
@@ -49,10 +60,12 @@ fn versions(items: &[Sample]) -> Vec<Value> {
             a[7] += i.revenue;
             a[8] += i.seconds
         }
+        a[9] += i.gold;
+        a[10] += i.purple;
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by(|a, b| version_key(b.0).cmp(&version_key(a.0)));
-    groups.into_iter().map(|(v,a)|json!({"title":if v.is_empty(){"历史未标记版本"}else{v},"count":a[0]as u64,"catches":a[1]as u64,"casts":a[2]as u64,"failures":a[3]as u64,"seconds":a[4],"validCatches":a[5],"validSeconds":a[6],"revenue":a[7],"revenueSeconds":a[8]})).collect()
+    groups.into_iter().map(|(v,a)|json!({"title":if v.is_empty(){"历史未标记版本"}else{v},"count":a[0]as u64,"catches":a[1]as u64,"casts":a[2]as u64,"failures":a[3]as u64,"seconds":a[4],"validCatches":a[5],"validSeconds":a[6],"revenue":a[7],"revenueSeconds":a[8],"goldCatches":a[9],"purpleCatches":a[10]})).collect()
 }
 pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
     let tab = sel.tab;
@@ -87,6 +100,11 @@ pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
             }
             let seconds = n(row, "duration_secs");
             let (at, title) = stamp(row, day);
+            let (gold, purple) = if tab == 3 {
+                (0., 0.)
+            } else {
+                prices::rarity_counts(row, doc, c, false)
+            };
             items.push(Sample {
                 row,
                 mode: m,
@@ -103,6 +121,8 @@ pub(super) fn panel(days: &Value, c: &Value, sel: Selection) -> Value {
                 } else {
                     prices::history(row, c)
                 },
+                gold,
+                purple,
                 key: 0,
             });
         }
@@ -358,6 +378,11 @@ pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Val
                 continue;
             }
             let (at, title) = stamp(row, day);
+            let (gold, purple) = if tab == 3 {
+                (0., 0.)
+            } else {
+                prices::rarity_counts(row, doc, c, true)
+            };
             items.push(Sample {
                 row,
                 mode: m,
@@ -374,6 +399,8 @@ pub(super) fn panel_beachcombing(days: &Value, c: &Value, sel: Selection) -> Val
                 } else {
                     prices::history_shore(row, c)
                 },
+                gold,
+                purple,
                 key: 0,
             });
         }

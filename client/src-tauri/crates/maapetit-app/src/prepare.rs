@@ -420,7 +420,7 @@ impl<'a> Saved<'a> {
             && (items(&latest.value["instances"])
                 .iter()
                 .find(|v| v["id"] == self.id)
-                != Some(self.instance)
+                .is_none_or(|current| !same_run_config(self.instance, current))
                 || latest.value["globalOptionValues"] != *self.options.global
                 || latest.value["settings"]["tcpCompatMode"]
                     != self.snapshot.value["settings"]["tcpCompatMode"])
@@ -804,10 +804,37 @@ impl super::RunPlan {
     }
 }
 
+// Schedule edits affect future admissions only, including during connection.
+fn same_run_config(saved: &Value, current: &Value) -> bool {
+    let (Some(saved), Some(current)) = (saved.as_object(), current.as_object()) else {
+        return false;
+    };
+    let fields = |(key, _): &(&String, &Value)| key.as_str() != "schedulePolicies";
+    saved
+        .iter()
+        .filter(fields)
+        .all(|(key, value)| current.get(key) == Some(value))
+        && current
+            .iter()
+            .filter(fields)
+            .all(|(key, _)| saved.contains_key(key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use maapetit_maa::TaskConfig;
+
+    #[test]
+    fn only_schedule_changes_are_ignored_during_preparation() {
+        let saved = json!({"id":"a", "tasks":[], "schedulePolicies":[{"enabled":true}]});
+        assert!(same_run_config(&saved, &json!({"id":"a", "tasks":[]})));
+        assert!(!same_run_config(&saved, &json!({"id":"a", "tasks":[{}]})));
+        assert!(!same_run_config(
+            &saved,
+            &json!({"id":"a", "tasks":[], "preActions":[]})
+        ));
+    }
 
     #[test]
     fn parse_timeout_reads_object_and_array_overrides() {

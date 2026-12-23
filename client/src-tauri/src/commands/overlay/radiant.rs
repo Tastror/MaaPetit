@@ -81,8 +81,8 @@ pub async fn show_radiant_catch(
         .focused(false)
         .focusable(false)
         .always_on_top(true);
-        if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
-            builder = builder.data_directory(data_dir.join("cache").join("webview_data"));
+        if let Some(data_dir) = maapetit_core::webview_data_dir() {
+            builder = builder.data_directory(data_dir.to_path_buf());
         }
         let effect = builder.build().map_err(|e| e.to_string())?;
         let result = native::play(&effect, rect, &ready, &finished, || {

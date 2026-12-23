@@ -77,6 +77,7 @@ NPC_GIFT_PREFERENCES: dict[str, dict[str, tuple[str, ...]]] = {
 # Canonical names match STAR_EXPRESS_NPCS & NPC_GIFT_PREFERENCES above; typo variants
 # were cross-checked against public community name lists (dsk1D2A/planet-plugin, Xeraikexier/XerPLANETBot).
 RESIDENT_NAME_ALIASES: dict[str, tuple[str, ...]] = {
+    "艾莎莎尼": ("エササーニ",),
     "萨飞里": ("萨菲里",),
     "绵朵莉": ("棉朵莉",),
     "缇卡": ("媞卡",),

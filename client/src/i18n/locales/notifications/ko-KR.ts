@@ -310,6 +310,7 @@ export default {
       radiantCatch: "빛나는 어획",
       shopping: "쇼핑 알림",
       vegetablePrice: "채소 가격 알림",
+      fertilizerReady: "비료 완성",
       starOrder: "스타 오더 정각 알림",
       test: "채널 테스트",
     },

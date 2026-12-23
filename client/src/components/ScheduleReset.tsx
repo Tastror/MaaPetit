@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
-import { GAME_SERVERS, parseGameServer } from '@/types/config';
+import { GAME_SERVERS, marketSourceForServer, parseGameServer } from '@/types/config';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { cropMarketWindowInfo, dailyResetDuration, PETIT_DAILY_RESET_HOUR, SERVER_UTC_HOURS } from '@/stores/accountStateStore';
 import { SelectDropdown } from './ui/SelectDropdown';
@@ -55,7 +55,7 @@ export function ScheduleReset() {
       ? t('redesign.status.resetHours', duration)
       : t('redesign.status.resetHoursMinutes', duration);
   const serverOptions = GAME_SERVERS.map((server) => {
-    const key = server === 'cn' ? 'cn' : `gameta_${server}`;
+    const key = marketSourceForServer(server);
     const name = t(`settings.aggregatorSource.short.${key}`);
     const hours = SERVER_UTC_HOURS[server];
     const offset = `UTC${hours > 0 ? '+' : ''}${hours}`;

@@ -9,8 +9,9 @@ import sys
 import tempfile
 from uuid import uuid4
 
-from maapetit import mcp
-from . import ToolError, read_json
+import maapetit.mcp.shared as shared
+import maapetit.mcp.task_schema as task_schema
+from .shared import ToolError, read_json
 
 
 LINUX_APP_NAMES = {"maapetit", "mxu"}
@@ -89,9 +90,9 @@ def running():
             return True
         return b"maapetit.exe" in res.stdout.lower()
     if sys.platform.startswith("linux"):
-        return mcp._linux_running()
+        return _linux_running()
     if sys.platform == "darwin":
-        return mcp._macos_running()
+        return _macos_running()
     return True
 
 
@@ -101,9 +102,9 @@ def _check_config_type(value, expected, field):
 
 
 def load_config():
-    if not mcp.CONFIG.is_file():
+    if not shared.CONFIG.is_file():
         return None
-    config = read_json(mcp.CONFIG)
+    config = read_json(shared.CONFIG)
     # Keep missing fields compatible with older files, but never edit a malformed queue.
     _check_config_type(config, dict, "根节点")
     _check_config_type(config.get("settings", {}), dict, "settings")
@@ -151,8 +152,8 @@ def _check_backup_inputs(config):
             if not isinstance(saved, dict) or not saved.get("values"):
                 continue
             if definitions is None:
-                definitions = mcp.load_interface()["options"]
-            names = mcp._password_field_names(definitions.get(key))
+                definitions = task_schema.load_interface()["options"]
+            names = task_schema._password_field_names(definitions.get(key))
             encrypted = saved.get("encryptedValues")
             if isinstance(encrypted, dict):
                 names.update(encrypted)
@@ -206,7 +207,7 @@ def _prepare_backup(value, parent=""):
 
 def _display_backup_path(backup: Path) -> str:
     """Format backup path safely even when DATA_DIR lives outside ROOT (e.g. MAAPETIT_DATA_DIR / macOS .app)."""
-    for base in (mcp.ROOT, mcp.DATA_DIR):
+    for base in (shared.ROOT, shared.DATA_DIR):
         try:
             return str(backup.relative_to(base))
         except ValueError:
@@ -226,17 +227,17 @@ def _discard_file(path: Path):
 
 def save_config(config):
     """Back up, then replace in one step, so a failure leaves the old file intact."""
-    mcp.BACKUPS.mkdir(parents=True, exist_ok=True)
-    backup = mcp.BACKUPS / f"mxu-MaaPetit-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}.json"
-    previous = read_json(mcp.CONFIG)
+    shared.BACKUPS.mkdir(parents=True, exist_ok=True)
+    backup = shared.BACKUPS / f"mxu-MaaPetit-{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}.json"
+    previous = read_json(shared.CONFIG)
     _remove_legacy_webhooks(previous)
     _prepare_backup(previous)
     # Same-second suffixes are random. Reserve the current rollback even if the clock went back.
-    history = [p for p in mcp.BACKUPS.glob("mxu-MaaPetit-*.json") if p != backup]
-    if len(history) >= mcp.MAX_BACKUPS:
+    history = [p for p in shared.BACKUPS.glob("mxu-MaaPetit-*.json") if p != backup]
+    if len(history) >= shared.MAX_BACKUPS:
         history.sort(key=lambda p: (p.lstat().st_mtime_ns, p.name), reverse=True)
     with ExitStack() as rollback:
-        handle, temp = tempfile.mkstemp(dir=mcp.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
+        handle, temp = tempfile.mkstemp(dir=shared.CONFIG.parent, prefix=".mxu-ai-", suffix=".json")
         rollback.callback(_discard_file, Path(temp))
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
             _remove_legacy_webhooks(config)
@@ -244,9 +245,9 @@ def save_config(config):
         with backup.open("x", encoding="utf-8") as snapshot:
             rollback.callback(_discard_file, backup)
             json.dump(previous, snapshot, ensure_ascii=False, indent=2)
-        os.replace(temp, mcp.CONFIG)
+        os.replace(temp, shared.CONFIG)
         rollback.pop_all()
-    for old in history[mcp.MAX_BACKUPS - 1:]:
+    for old in history[shared.MAX_BACKUPS - 1:]:
         _discard_file(old)
     return _display_backup_path(backup)
 
@@ -254,7 +255,7 @@ def save_config(config):
 @contextmanager
 def _host_lock(*, create):
     """Share AppConfigState's nonblocking writer lock, even across config replacement."""
-    path = mcp.CONFIG.with_name("host.lock")
+    path = shared.CONFIG.with_name("host.lock")
     with ExitStack() as stack:
         try:
             handle = stack.enter_context(path.open("a+b" if create else "r+b"))
@@ -286,14 +287,14 @@ def config_in_use():
 
 @contextmanager
 def writable_config():
-    if not mcp.ALLOW_WRITE:
+    if not shared.ALLOW_WRITE:
         raise ToolError("当前是只读模式。请让用户在「设置 → 远程与外部接入 → AI 助手」开启写入，并用新命令重新添加 MCP。")
-    if mcp.running():
+    if running():
         raise ToolError("MaaPetit 正在运行，它保存时会覆盖修改。请让用户先关闭软件，然后重试。")
-    if not mcp.CONFIG.is_file():
+    if not shared.CONFIG.is_file():
         raise ToolError("还没有配置文件。请先打开一次 MaaPetit，完成首次设置后关闭，再继续。")
     with _host_lock(create=True):
-        config = mcp.load_config()
+        config = load_config()
         if not isinstance(config, dict):
             raise ToolError("配置文件不存在或格式不正确，请先用 MaaPetit 检查配置。")
         yield config

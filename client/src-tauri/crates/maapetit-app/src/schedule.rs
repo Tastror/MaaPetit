@@ -1,6 +1,8 @@
 //! Local-time scheduling. A durable claim precedes dispatch, so a restart
 //! never replays an already submitted minute, including a repeated DST hour.
-use chrono::{DateTime, Datelike, Local, TimeDelta};
+pub(crate) mod deadline;
+
+use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeDelta};
 use maapetit_config::AppConfigState;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -14,9 +16,12 @@ pub struct Trigger {
     pub policy: Box<str>,
     /// Local civil minute for user-facing reports.
     pub slot: Box<str>,
+    /// Frozen local cutoff for this occurrence only.
+    #[serde(skip)]
+    pub deadline: Option<NaiveDateTime>,
 }
 
-fn matching(instance: &Value, day: u32, time: &str) -> Option<Box<str>> {
+fn matching<'a>(instance: &'a Value, day: u32, time: &str) -> Option<(&'a str, &'a Value)> {
     instance["schedulePolicies"]
         .as_array()?
         .iter()
@@ -25,7 +30,7 @@ fn matching(instance: &Value, day: u32, time: &str) -> Option<Box<str>> {
                 && policy["weekdays"].as_array()?.iter().any(|v| v == day)
                 && policy["times"].as_array()?.iter().any(|v| v == time)
             {
-                Some(policy["name"].as_str()?.into())
+                Some((policy["name"].as_str()?, &policy["endTimes"][time]))
             } else {
                 None
             }
@@ -105,10 +110,13 @@ fn due(config: &Value, now: DateTime<Local>) -> Vec<Trigger> {
         .into_iter()
         .flatten()
         .filter_map(|instance| {
-            let policy = matching(instance, day, &time)?;
+            let (policy, end) = matching(instance, day, &time)?;
             Some(Trigger {
                 instance: instance["id"].as_str()?.into(),
-                policy,
+                policy: policy.into(),
+                deadline: end
+                    .as_str()
+                    .and_then(|s| deadline::resolve(now.naive_local(), s)),
                 slot: now.format("%Y-%m-%d %H:%M").to_string().into(),
             })
         })
@@ -170,6 +178,33 @@ mod tests {
         config["settings"] = json!({});
         assert_eq!(startup(&config, true, Some("日常")), None);
         assert_eq!(startup(&config, false, None), None);
+    }
+
+    #[test]
+    fn deadlines_follow_the_matched_start_and_survive_later_policy_edits() {
+        use chrono::TimeZone;
+        let midnight = Local.with_ymd_and_hms(2026, 12, 21, 0, 0, 45).unwrap();
+        let mut config = json!({"instances":[{"id":"a","schedulePolicies":[{
+            "name":"night", "enabled":true, "weekdays":[1],
+            "times":["00:00","08:00","23:00"],
+            "endTimes":{"00:00":"03:50","23:00":"01:00"}
+        }]}]});
+        let first = due(&config, midnight);
+        let date = midnight.date_naive();
+        assert_eq!(
+            due(&config, midnight + TimeDelta::hours(8))[0].deadline,
+            None
+        );
+        assert_eq!(
+            due(&config, midnight + TimeDelta::hours(23))[0].deadline,
+            date.succ_opt().unwrap().and_hms_opt(1, 0, 0)
+        );
+        let end = &mut config["instances"][0]["schedulePolicies"][0]["endTimes"]["00:00"];
+        *end = json!("00:00");
+        assert_eq!(due(&config, midnight)[0].deadline, None);
+        config["instances"][0]["schedulePolicies"] = json!([]);
+        assert!(due(&config, midnight).is_empty());
+        assert_eq!(first[0].deadline, date.and_hms_opt(3, 50, 0));
     }
 
     #[test]

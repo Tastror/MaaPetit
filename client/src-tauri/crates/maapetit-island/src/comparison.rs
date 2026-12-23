@@ -11,6 +11,10 @@ struct Session {
     estimated_revenue: f64,
     // The shared stats offset uses JS toFixed(1) for this rate, not Math.round.
     cph: f64,
+    #[serde(default)]
+    gold_catches: f64,
+    #[serde(default)]
+    purple_catches: f64,
 }
 
 fn tenth(value: f64) -> f64 {
@@ -25,10 +29,17 @@ fn tenth(value: f64) -> f64 {
 }
 
 impl Session {
-    fn metrics(&self) -> [f64; 6] {
+    fn metrics(&self) -> [f64; 8] {
         let rate = |n| {
             if self.casts > 0. {
                 tenth(n / self.casts * 100.).min(100.)
+            } else {
+                0.
+            }
+        };
+        let rarity_rate = |n| {
+            if self.catches > 0. {
+                tenth(n / self.catches * 100.).min(100.)
             } else {
                 0.
             }
@@ -43,6 +54,8 @@ impl Session {
             rate(self.catches),
             rate(self.failures),
             revenue,
+            rarity_rate(self.gold_catches),
+            rarity_rate(self.purple_catches),
             self.catches,
             tenth(self.duration_secs / 60.),
         ]
@@ -83,9 +96,9 @@ impl Cache {
 
 fn compare([a, b]: &[Session; 2], beachcombing: bool) -> Comparison {
     let labels = if beachcombing {
-        ["效率", "捕获率", "未确认率", "时均收益", "收获数", "耗时"]
+        ["效率", "捕获率", "未确认率", "时均收益", "出金率", "出紫率", "收获数", "耗时"]
     } else {
-        ["效率", "上鱼率", "失败率", "时均收益", "上鱼数", "耗时"]
+        ["效率", "上鱼率", "失败率", "时均收益", "出金率", "出紫率", "上鱼数", "耗时"]
     };
     let count_unit = if beachcombing { "只" } else { "条" };
     labels
@@ -94,7 +107,7 @@ fn compare([a, b]: &[Session; 2], beachcombing: bool) -> Comparison {
         .zip(b.metrics())
         .enumerate()
         .map(|(i, ((label, a), b))| {
-            let rate = matches!(i, 1 | 2);
+            let rate = matches!(i, 1 | 2 | 4 | 5);
             let change = if rate {
                 tenth(a - b)
             } else if b > 0. {
@@ -119,10 +132,10 @@ fn compare([a, b]: &[Session; 2], beachcombing: bool) -> Comparison {
             });
             let values = [a, b].map(|v| match i {
                 0 => format!("{v:.1}/时"),
-                1 | 2 => format!("{v:.1}%"),
+                1 | 2 | 4 | 5 => format!("{v:.1}%"),
                 3 if v > 0. => format!("≈{v:.0}"),
                 3 => "—".to_owned(),
-                4 => format!("{v:.0}{count_unit}"),
+                6 => format!("{v:.0}{count_unit}"),
                 _ => format!("{v:.1}分"),
             });
             Metric {
@@ -149,6 +162,10 @@ struct Group {
     valid_seconds: f64,
     revenue: f64,
     revenue_seconds: f64,
+    #[serde(default)]
+    gold_catches: f64,
+    #[serde(default)]
+    purple_catches: f64,
 }
 
 impl Group {
@@ -237,11 +254,20 @@ impl Versions {
                     } else {
                         "—".into()
                     },
-                    detail: format!(
-                        "{rate_label} {:.1}%       {fail_label} {:.1}%       时均收益 ≈{income:.0}",
-                        rate(g.catches),
-                        rate(g.failures)
-                    ),
+                    detail: {
+                        let base_detail = format!(
+                            "{rate_label} {:.1}%  {fail_label} {:.1}%  时均 ≈{income:.0}",
+                            rate(g.catches),
+                            rate(g.failures)
+                        );
+                        if g.catches > 0. && (g.gold_catches > 0. || g.purple_catches > 0.) {
+                            let gp = tenth(g.gold_catches / g.catches * 100.).min(100.);
+                            let pp = tenth(g.purple_catches / g.catches * 100.).min(100.);
+                            format!("{base_detail}  出金 {gp:.1}% · 出紫 {pp:.1}%")
+                        } else {
+                            base_detail
+                        }
+                    },
                     fraction: if speed > 0. {
                         (speed / peak).max(0.1) as f32
                     } else {
@@ -296,26 +322,32 @@ mod tests {
 
     #[test]
     fn pair_uses_points_for_rates_and_relative_percent_elsewhere() {
-        let sample = |catches, casts, failures, duration, revenue, cph| {
+        let sample = |catches, casts, failures, duration, revenue, cph, gold, purple| {
             json!({
                 "catches":catches,"casts":casts,"failures":failures,"durationSecs":duration,
-                "estimatedRevenue":revenue,"cph":cph
+                "estimatedRevenue":revenue,"cph":cph,"goldCatches":gold,"purpleCatches":purple
             })
         };
-        let a = sample(8, 10, 2, 300, 1, 96);
-        let b = sample(10, 20, 0, 300, 100, 120);
+        let a = sample(8, 10, 2, 300, 1, 96, 2, 4);
+        let b = sample(10, 20, 0, 300, 100, 120, 1, 2);
         let mut cache = Cache::default();
         let rows = cache.project(&json!([a, b])).unwrap();
         assert_eq!(cache.project(&json!([a, b])), Some(rows.clone()));
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 8);
         assert!(rows[0].delta.ends_with("-20.0%"));
         assert!(rows[1].delta.ends_with("30.0pt"));
         assert!(rows[2].delta.ends_with("20.0pt"));
         assert_eq!(rows[3].bars, [8., 100.]);
-        assert_eq!(rows[4].bars, [80., 100.]);
-        assert!(rows[5].delta.ends_with("0.0%"));
+        assert_eq!(rows[4].label, "出金率");
+        assert_eq!(rows[4].values, ["25.0%", "10.0%"]);
+        assert_eq!(rows[4].delta, "+15.0pt");
+        assert_eq!(rows[5].label, "出紫率");
+        assert_eq!(rows[5].values, ["50.0%", "20.0%"]);
+        assert_eq!(rows[5].delta, "+30.0pt");
+        assert_eq!(rows[6].bars, [80., 100.]);
+        assert!(rows[7].delta.ends_with("0.0%"));
         let rows = cache
-            .project(&json!([a, sample(0, 0, 0, 29, 100, 0)]))
+            .project(&json!([a, sample(0, 0, 0, 29, 100, 0, 0, 0)]))
             .unwrap();
         assert!(rows[3].delta.ends_with('—'));
         assert_eq!(rows[3].bars, [100., 0.]);

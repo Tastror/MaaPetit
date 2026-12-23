@@ -1,8 +1,8 @@
 import re
 from uuid import uuid4
 
-from maapetit import mcp
-from . import ToolError, read_json
+import maapetit.mcp.shared as shared
+from .shared import ToolError, read_json
 
 
 # Not safe to turn on for users: they exist for development and need manual setup.
@@ -11,13 +11,13 @@ ROUTE_TEST_ENTRY = "MaaPetit_RouteTest"
 
 
 def load_interface():
-    data = read_json(mcp.ROOT / "interface.json")
+    data = read_json(shared.ROOT / "interface.json")
     translations = {}
     languages = data.get("languages") or {}
     for lang_key in ("zh_cn", "en_us"):
         rel = languages.get(lang_key)
-        if rel and (mcp.ROOT / rel).is_file():
-            translations = read_json(mcp.ROOT / rel)
+        if rel and (shared.ROOT / rel).is_file():
+            translations = read_json(shared.ROOT / rel)
             break
 
     def resolve(value):
@@ -43,7 +43,7 @@ def load_interface():
         list(data.get("task", [])), dict(data.get("option", {})), list(data.get("preset", [])),
         list(data.get("pretask", [])), list(data.get("global_option", [])))
     for name in data.get("import", []):
-        part = read_json(mcp.ROOT / name)
+        part = read_json(shared.ROOT / name)
         tasks += part.get("task", [])
         options.update(part.get("option", {}))
         presets += part.get("preset", [])
@@ -536,7 +536,7 @@ def _locate_task(page, definitions, task_name, task_id, index):
 
 def task_of(page, task_name, definitions=None, *, task_id=None, index=None):
     if definitions is None:
-        definitions = task_definitions(mcp.load_interface())
+        definitions = task_definitions(load_interface())
     _, _, task = _locate_task(page, definitions, task_name, task_id, index)
     return task
 

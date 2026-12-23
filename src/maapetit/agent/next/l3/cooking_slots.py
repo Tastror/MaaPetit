@@ -301,6 +301,10 @@ class SlotShown:
     def name(self) -> str | None:
         return self.icon.name if self.icon.sure else None
 
+    def record(self) -> dict[str, object]:
+        """For the failure record: the slot, its background and what each candidate scored."""
+        return {"slot": self.index + 1, "rank": self.rank, **self.icon.record()}
+
 
 class SlotMacros:
     """L3 for the ingredient slots of the cooking screen. Holds only L2 visions: what it may use
@@ -323,7 +327,8 @@ class SlotMacros:
 
     def _walk_picker(self, visit: Callable[[Observation], bool], start: int | None = None, *, before: int = 0,
                      first: Callable[[Observation], bool] | None = None,
-                     restart: Callable[[], None] | None = None, current_first: bool = False) -> bool:
+                     restart: Callable[[], None] | None = None, current_first: bool = False,
+                     complete: Callable[[], bool] | None = None) -> bool:
         """From the top of the picker list, page down and call ``visit`` on each page until it
         returns True (True) or the list ends (False). The first page turn waits for the list to
         hold still (it slides in, and redraws after a tab change).
@@ -331,7 +336,8 @@ class SlotMacros:
         With ``start`` (a page's thumb top, seen before) the walk begins there instead, ``before``
         pages higher (``IngredientPicker.seek``). The list may have changed since: when its first
         page fails ``first``, or ``HINT_PAGES`` page turns from there do not find it, the walk
-        starts over from the top."""
+        starts over from the top. Not so when the list ends there and ``complete`` says the pages
+        from ``start`` down already showed everything the visit came for."""
         picker = self._picker
         observation = picker.settled(self._stove.observe())
         if current_first:
@@ -345,8 +351,12 @@ class SlotMacros:
                     self._check_stop()
                     if visit(observation):
                         return True
-                    following = picker.scroll(self._stove.observe()) if turn < HINT_PAGES else None
+                    if turn == HINT_PAGES:
+                        break
+                    following = self._page_down()
                     if following is None:
+                        if complete is not None and complete():
+                            return True
                         break
                     observation = following
             self._stove.log("食材列表在记下的位置附近没找到，从顶上重新找。")
@@ -361,11 +371,20 @@ class SlotMacros:
             self._check_stop()
             if visit(observation):
                 return True
-            following = picker.scroll(self._stove.observe())
+            following = self._page_down()
             if following is None:
                 return False
             observation = following
         return False
+
+    def _page_down(self) -> Observation | None:
+        """The next page of the picker list, or None at its end. A picture without the scroll thumb
+        does not show where the list is: it is the end only when a second one has none either."""
+        picker = self._picker
+        observation = self._stove.observe()
+        if picker.thumb(observation) is None:
+            observation = self._stove.observe()
+        return picker.scroll(observation)
 
     def _top(self, observation: Observation) -> int | None:
         thumb = self._picker.thumb(observation)
@@ -1099,12 +1118,17 @@ class SlotMacros:
                  if name == choice.name and category == tab}
         rings: list[_StackReading] = []
 
+        def complete() -> bool:
+            return bool(known) and known.issubset(
+                (ring.cell.stars, ring.cell.rank) for ring in rings if ring.thumb is not None
+            )
+
         def visit(observation: Observation) -> bool:
             found = self._survey_cells(observation, choice, {choice.name})
             _merge_page(rings, observation, picker.thumb(observation), found)
             if held is not None or choice.require_stars:
                 self._remember_badges(observation, choice, tab)
-            return bool(known) and not found and known.issubset((r.cell.stars, r.cell.rank) for r in rings)
+            return not found and complete()
 
         def clear(observation: Observation) -> bool:
             return picker.at_top(observation) or not any(
@@ -1114,7 +1138,8 @@ class SlotMacros:
             known.clear()
             rings.clear()
 
-        self._walk_picker(visit, self._first_pages.get((choice.name, tab)), before=2, first=clear, restart=restart)
+        self._walk_picker(visit, self._first_pages.get((choice.name, tab)), before=2, first=clear,
+                          restart=restart, complete=complete)
         pages: dict[tuple[int, int], int] = {}
         for ring in rings:
             if ring.thumb is not None:

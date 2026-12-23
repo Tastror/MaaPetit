@@ -12,6 +12,7 @@ from maapetit.agent.recipe_vision import (
     IngredientAtlas, _color_mask, inventory, verified_tray, selected_ingredients, tray_patch, minus_centers, icon_sample, same_icon, quantity_has_digit, stack_stars,
 )
 import json
+import re
 import sys
 
 import cv2
@@ -20,12 +21,15 @@ from maa.custom_action import CustomAction
 
 from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_card, recipe_key
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.cooking_vision import CookingVision, normalize_cook_max_quality
+from maapetit.agent.cooking_vision import QUANTITY_PLUS_HUD_X, CookingVision, normalize_cook_max_quality
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
-from maapetit.agent.game_view import GameViewport, ocr_roi, panel_x
+from maapetit.agent.game_view import GameViewport, hud_x, ocr_roi, panel_x
 from maapetit.agent.recipe_survey import read_exploration_picker
 from maapetit.agent.registration import agent_action
 from maapetit.paths import app_root
+
+
+QUANTITY_MINUS_HUD_X = 752  # the batch bar's − button, x at 1280x720
 
 
 def display_scales(rt):
@@ -387,6 +391,37 @@ def portion_confirmed(frame, lines, *, free, button, report, planned, allow_rare
         return False
     badges = {tray_remove_point(frame, slot.center, scales) for slot in report.slots}
     return None not in badges and len(badges) == planned
+
+
+def batch_controls_shown(frame, vision, button, scales=(1., 1.)):
+    """Whether anything beside the cook button sets how many portions one cook makes.
+
+    A dish below 「掌握」 has no such control: the button stands alone and one cook makes 1. With
+    a control there is an active +, a pale bubble right above the button, or the yellow bar with
+    its bright − button.
+    """
+    if vision.detect_quantity_plus_button(frame, button) is not None:
+        return True
+    sx, sy = scales
+    x, y, w, _ = button.box
+    above = frame[max(0, y-round(62*sy)):max(0, y-2), max(0, x-round(20*sx)):x+w+round(20*sx)]
+    cy = button.click_point[1]
+    minus, plus = hud_x(QUANTITY_MINUS_HUD_X, sx), hud_x(QUANTITY_PLUS_HUD_X, sx)
+    track = frame[max(0, cy-4):cy+5, minus+round(30*sx):plus-round(30*sx)]
+    disc = frame[max(0, cy-16):cy+17, max(0, minus-16):minus+17]
+    if not above.size or not track.size or not disc.size:
+        return True  # out of the picture: cannot tell
+    _, saturation, value = cv2.split(cv2.cvtColor(above, cv2.COLOR_BGR2HSV))
+    pale = ((saturation <= 60) & (value >= 200)).astype(np.uint8)
+    found, _, stats, _ = cv2.connectedComponentsWithStats(pale)
+    if any(width >= 60*sx and height >= 24*sy and area >= 1200*sx*sy
+           for _, _, width, height, area in stats[1:found]):
+        return True
+    hue, saturation, value = cv2.split(cv2.cvtColor(track, cv2.COLOR_BGR2HSV))
+    if ((hue >= 15) & (hue <= 35) & (saturation >= 90) & (value >= 150)).mean() >= .3:
+        return True
+    _, saturation, value = cv2.split(cv2.cvtColor(disc, cv2.COLOR_BGR2HSV))
+    return bool(((value >= 210) & (saturation <= 70)).mean() >= .35)
 
 
 def clear_ingredients(rt, vision, capture, frame):
@@ -1156,6 +1191,51 @@ class _ExploreSession:
         fallback = self.vision.hud_roi((1060, 590, 155, 50), vertical_anchors=(720,))
         return [self.enlarged_text(frame, fallback)]
 
+    def reread_portions(self, frame, button, lines, capture):
+        """Look again when ``lines``, read off ``frame``, are no clear 「可烹饪1份」: the bubble may still
+        be opening, or the dish has no batch control at all.
+
+        It is taken to make 1 only when two pictures in a row show nothing of a count, and none
+        before them did: a control or a word seen once means that there is a count, and then only a
+        clear 「可烹饪1份」 will do. Another clear count ends the wait."""
+        assert self.vision is not None
+        bare, counted = 0, False
+        for _ in range(4):
+            if any(count != "1" for line in lines for count in re.findall(r"(\d+)份", line)):
+                break
+            counted = (counted or any("份" in line or "烹" in line or any(c.isdigit() for c in line) for line in lines)
+                       or batch_controls_shown(frame, self.vision, button, display_scales(self.rt)))
+            bare = 0 if counted else bare+1
+            if bare >= 2:
+                self.rt.log("这道菜没有份数可选，一次只做 1 份。")
+                return frame, ["可烹饪1份"]
+            self.rt.sleep(.3)
+            frame = capture()
+            current = self.vision.detect_cook_button(frame)
+            if self.rt.stopped or current is None or current.kind != button.kind or not current.enabled:
+                return frame, []
+            button, lines = current, self.portions(frame)
+            if single_portion(lines):
+                break
+        return frame, lines
+
+    def checked_portions(self, capture, inspect):
+        """What one press of the cook button makes: (button, slots, count shown, picture), all read off
+        the same picture. None when what was chosen is not all in place there, also after the wait
+        for the count."""
+        frame = capture()
+        ready = inspect(frame)
+        if ready is None:
+            return None
+        lines = self.portions(frame)
+        if not self.free_target and not single_portion(lines):
+            latest, lines = self.reread_portions(frame, ready[0], lines, capture)
+            if latest is not frame:
+                frame, ready = latest, inspect(latest)
+                if ready is None:
+                    return None
+        return *ready, lines, frame
+
     def is_catalog(self, frame):
         return "烹饪能力" in self.texts(frame, (1038, 12, 115, 35))
 
@@ -1500,15 +1580,21 @@ class _ExploreSession:
             used_stacks.append(stack)
             chosen.append(best[:2])
             rt.log(f"已选第 {i+1} 份食材：{best[1]}（{QUALITY_LABELS[best[0]]}）")
-        frame = capture()
-        btn = vision.detect_cook_button(frame)
-        report = vision.inspect_slots(frame, max_quality=self.max_quality)
         ranks_used = [rank for rank, _ in chosen]
-        if (not btn or not btn.enabled or len(chosen) != len(groups)
-                or not verified_tray(frame, self.atlas, report, chosen, self.limit, display_scales(rt), references=references)
-                or APPLIANCES[tool] not in self.appliance(frame)):
+
+        def inspect(cur):
+            btn = vision.detect_cook_button(cur)
+            report = vision.inspect_slots(cur, max_quality=self.max_quality)
+            if (not btn or not btn.enabled or len(chosen) != len(groups)
+                    or not verified_tray(cur, self.atlas, report, chosen, self.limit, display_scales(rt), references=references)
+                    or APPLIANCES[tool] not in self.appliance(cur)):
+                return None
+            return btn, report
+
+        checked = self.checked_portions(capture, inspect)
+        if checked is None:
             return self.stop("未确认制作条件。", halt=True)
-        portions = self.portions(frame)
+        btn, report, portions, frame = checked
         if not portion_confirmed(frame, portions, free=bool(self.free_target), button=btn,
                                  report=report, planned=len(groups), scales=display_scales(rt),
                                  allow_rare=self.params.get("confirm_rare") is True and self.limit >= 2):

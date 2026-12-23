@@ -1,6 +1,6 @@
 /**
  * Tauri desktop service for read-only scanning, in-memory thumbnail/preview decoding,
- * and atomic batch export of Petit Planet's local album (`PhData/<UID>`).
+ * and batch export of game photos and task screenshots.
  *
  * Security & safety invariant:
  * - Game directory (`PetitPlanet Game` / `PhData`) is NEVER written to, renamed, or deleted.
@@ -8,11 +8,17 @@
  * - Export only writes to the user-selected destination directory via `.tmp` + atomic rename.
  */
 
+import { invoke } from '@tauri-apps/api/core';
+import { listScreenshotFiles, parseScreenshotTime } from './screenshotAlbum';
+import type { ScreenshotSource } from '@/utils/screenshotFolder';
 import { isTauri, getDataPath, openDirectory } from '@/utils/paths';
 import {
   buildExportFileName,
   cleanDirPath,
   decodePhotoBytes,
+  detectImageFormat,
+  deriveProtectedGameRoots,
+  type ForbiddenExportGuardPaths,
   groupPhDataEntries,
   isAlbumPhotoFileName,
   isForbiddenExportTarget,
@@ -24,6 +30,12 @@ import {
   type PhotoExportQuality,
 } from '@/utils/photoAlbum';
 
+export type PhotoAlbumSource = 'game' | ScreenshotSource;
+const STORAGE_SOURCE_KEY = 'maapetit.photoAlbum.source';
+const STORAGE_FOLDER_KEY = 'maapetit.photoAlbum.fishingFolder';
+const STORAGE_CUSTOM_DIR_KEY = 'maapetit.photoAlbum.customDir';
+const STORAGE_FEAST_FOLDER_KEY = 'maapetit.photoAlbum.feastFolder';
+const STORAGE_FEAST_CUSTOM_KEY = 'maapetit.photoAlbum.feastCustomDir';
 const STORAGE_GAME_DIR_KEY = 'maapetit.photoAlbum.gameDir';
 const STORAGE_EXPORT_DIR_KEY = 'maapetit.photoAlbum.exportDir';
 const STORAGE_QUALITY_KEY = 'maapetit.photoAlbum.quality';
@@ -47,11 +59,15 @@ export interface PhotoAlbumScanResult {
   accounts: PhotoAlbumAccount[];
 }
 
-export interface PhotoAlbumExportOptions {
-  uid: string;
+export interface PhotoAlbumFolder {
+  uid: string | null;
+  directory: string;
+  entries: PhotoAlbumEntry[];
+}
+
+export interface PhotoAlbumExportOptions extends ForbiddenExportGuardPaths {
+  uid: string | null;
   uidDir: string;
-  phDataDir: string;
-  sourceDir?: string;
   entries: readonly PhotoAlbumEntry[];
   outputDir: string;
   quality: PhotoExportQuality;
@@ -89,9 +105,9 @@ export interface PhDataProbeFs {
 
 function joinNative(base: string, ...parts: string[]): string {
   const head = base.replace(/[\\/]+$/, '');
-  const sep = head.includes('\\') && !head.includes('/') ? '\\' : '/';
+  const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/';
   const cleaned = parts.map((p) => p.replace(/^[\\/]+|[\\/]+$/g, '')).filter(Boolean);
-  return [head, ...cleaned].filter(Boolean).join(sep);
+  return [head, ...cleaned].join(sep);
 }
 
 /**
@@ -154,7 +170,17 @@ export async function findValidPhDataCandidate(
   return emptyNamedPhData;
 }
 
-export function loadSavedPhotoAlbumPrefs(): {
+/** Task ids belong to one instance. Keep the legacy unscoped preference as a fallback. */
+function folderPreference(key: string, instanceId?: string | null) {
+  return instanceId ? key + '.' + instanceId : key;
+}
+
+export function loadSavedPhotoAlbumPrefs(instanceId?: string | null): {
+  source: PhotoAlbumSource;
+  fishingFolder: string;
+  customDir: string;
+  feastFolder: string;
+  feastCustomDir: string;
   gameDir: string;
   exportDir: string;
   quality: PhotoExportQuality;
@@ -162,8 +188,14 @@ export function loadSavedPhotoAlbumPrefs(): {
   createUidSubfolder: boolean;
 } {
   try {
+    const source = localStorage.getItem(STORAGE_SOURCE_KEY);
     const qualityRaw = localStorage.getItem(STORAGE_QUALITY_KEY);
     return {
+      source: source === 'fishing' || source === 'feast' ? source : 'game',
+      feastFolder: localStorage.getItem(folderPreference(STORAGE_FEAST_FOLDER_KEY, instanceId)) ?? localStorage.getItem(STORAGE_FEAST_FOLDER_KEY) ?? '',
+      feastCustomDir: localStorage.getItem(STORAGE_FEAST_CUSTOM_KEY) || '',
+      fishingFolder: localStorage.getItem(folderPreference(STORAGE_FOLDER_KEY, instanceId)) ?? localStorage.getItem(STORAGE_FOLDER_KEY) ?? '',
+      customDir: localStorage.getItem(STORAGE_CUSTOM_DIR_KEY) || '',
       gameDir: localStorage.getItem(STORAGE_GAME_DIR_KEY) || '',
       exportDir: localStorage.getItem(STORAGE_EXPORT_DIR_KEY) || '',
       quality: qualityRaw === 'compressed' ? 'compressed' : 'original',
@@ -172,6 +204,11 @@ export function loadSavedPhotoAlbumPrefs(): {
     };
   } catch {
     return {
+      source: 'game',
+      fishingFolder: '',
+      feastFolder: '',
+      feastCustomDir: '',
+      customDir: '',
       gameDir: '',
       exportDir: '',
       quality: 'original',
@@ -182,11 +219,17 @@ export function loadSavedPhotoAlbumPrefs(): {
 }
 
 export function savePhotoAlbumPref(
-  key: 'gameDir' | 'exportDir' | 'quality' | 'incremental' | 'createUidSubfolder',
+  key: keyof ReturnType<typeof loadSavedPhotoAlbumPrefs>,
   value: string | boolean,
+  instanceId?: string | null,
 ): void {
   try {
     const map = {
+      source: STORAGE_SOURCE_KEY,
+      fishingFolder: folderPreference(STORAGE_FOLDER_KEY, instanceId),
+      feastFolder: folderPreference(STORAGE_FEAST_FOLDER_KEY, instanceId),
+      feastCustomDir: STORAGE_FEAST_CUSTOM_KEY,
+      customDir: STORAGE_CUSTOM_DIR_KEY,
       gameDir: STORAGE_GAME_DIR_KEY,
       exportDir: STORAGE_EXPORT_DIR_KEY,
       quality: STORAGE_QUALITY_KEY,
@@ -214,7 +257,7 @@ export async function getDefaultExportDir(): Promise<string> {
     // Fallback below.
   }
   const dataPath = await getDataPath();
-  return joinNative(dataPath, 'exports', 'photos');
+  return dataPath && dataPath !== '.' ? joinNative(dataPath, 'exports', 'photos') : '';
 }
 
 /**
@@ -381,29 +424,74 @@ export async function scanLocalPhotoAlbum(
   };
 }
 
-/**
- * Read and decrypt a single photo file in memory into an Object URL (zero extra buffer copy;
- * caller must revoke when done).
- */
+/** Read only the selected directory. Most agent captures need no per-file metadata I/O. */
+export async function scanScreenshotAlbum(
+  directory: string,
+  signal?: AbortSignal,
+  files?: string[],
+): Promise<PhotoAlbumFolder> {
+  if (!isTauri()) throw new Error('PHOTO_ALBUM_DESKTOP_ONLY');
+  const { stat } = await import('@tauri-apps/plugin-fs');
+  const images = files ?? await listScreenshotFiles(directory);
+  const entries: PhotoAlbumEntry[] = [];
+  for (let i = 0; i < images.length; i += 16) {
+    signal?.throwIfAborted();
+    const batch = await Promise.all(images.slice(i, i + 16).map(async (name) => {
+      const timestampMs = parseScreenshotTime(name) ?? await stat(joinNative(directory, name))
+        .then((info) => info.mtime?.getTime() ?? null)
+        .catch(() => null);
+      return { id: name, imageFile: name, timestampMs, cacheFile: null, upFile: null, tnFile: null };
+    }));
+    entries.push(...batch);
+  }
+  return { directory, uid: null, entries };
+}
+
+function readImage(raw: Uint8Array<ArrayBuffer>, uid: string | null) {
+  if (uid !== null) return decodePhotoBytes(raw, uid);
+  const format = detectImageFormat(raw);
+  return format && { ...format, bytes: raw };
+}
+
+/** Keep only a small in-memory thumbnail for each full-resolution screenshot. */
+async function screenshotThumbnail(blob: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const scale = Math.min(1, 480 / bitmap.width, 480 / bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('canvas unavailable');
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => result ? resolve(result) : reject(new Error('thumbnail failed')), 'image/jpeg', 0.85);
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** The caller owns the object URL and revokes it when the preview changes. */
 export async function loadPhotoPreviewUrl(
-  uidDir: string,
+  directory: string,
   fileName: string,
-  uid: string,
+  uid: string | null,
+  thumbnail = false,
 ): Promise<DecodedPreviewBlob | null> {
   if (!isTauri()) return null;
   const { readFile } = await import('@tauri-apps/plugin-fs');
-  const fullPath = joinNative(uidDir, fileName);
-  const raw = await readFile(fullPath);
-  const decoded = decodePhotoBytes(raw, uid);
+  const decoded = readImage(await readFile(joinNative(directory, fileName)), uid);
   if (!decoded) return null;
-
   const blob = new Blob([decoded.bytes], { type: decoded.mime });
-  const url = URL.createObjectURL(blob);
-  return {
-    url,
-    ext: decoded.ext,
-    byteLength: decoded.bytes.byteLength,
-  };
+  const preview = uid === null && thumbnail ? await screenshotThumbnail(blob) : blob;
+  return { url: URL.createObjectURL(preview), ext: decoded.ext, byteLength: decoded.bytes.byteLength };
+}
+
+/** Check both the visible selection and the directory reached through links/junctions. */
+export async function checkAlbumDestination(directory: string, guards: ForbiddenExportGuardPaths) {
+  if (isForbiddenExportTarget(directory, guards)) throw new Error('PHOTO_ALBUM_EXPORT_INSIDE_GAME_DIR');
+  await invoke('check_album_destination', { directory, protected: deriveProtectedGameRoots(guards) });
 }
 
 /**
@@ -422,33 +510,12 @@ export async function exportLocalPhotos(
     throw new Error('PHOTO_ALBUM_EXPORT_DIR_EMPTY');
   }
 
-  const targetDir = options.createUidSubfolder ? joinNative(baseOut, options.uid) : baseOut;
-  const guardPaths = {
-    phDataDir: options.phDataDir,
-    uidDir: options.uidDir,
-    sourceDir: options.sourceDir,
-  };
-  if (
-    isForbiddenExportTarget(baseOut, guardPaths) ||
-    isForbiddenExportTarget(targetDir, guardPaths)
-  ) {
-    throw new Error('PHOTO_ALBUM_EXPORT_INSIDE_GAME_DIR');
-  }
-
-  const { mkdir, readDir, readFile, remove, rename, writeFile } = await import(
-    '@tauri-apps/plugin-fs'
-  );
-  await mkdir(targetDir, { recursive: true });
-
-  const existingNames = new Set<string>();
-  if (options.incremental) {
-    const existing = await readDir(targetDir).catch(() => []);
-    for (const item of existing) {
-      if (item.isFile) {
-        existingNames.add(item.name.toLowerCase());
-      }
-    }
-  }
+  const targetDir = options.createUidSubfolder && options.uid ? joinNative(baseOut, options.uid) : baseOut;
+  await checkAlbumDestination(baseOut, options);
+  if (targetDir !== baseOut) await checkAlbumDestination(targetDir, options);
+  const protectedDirs = deriveProtectedGameRoots(options);
+  const { exists, mkdir, readFile, remove, writeFile } = await import('@tauri-apps/plugin-fs');
+  if (!options.signal?.aborted) await mkdir(targetDir, { recursive: true });
 
   let exported = 0;
   let skipped = 0;
@@ -466,7 +533,7 @@ export async function exportLocalPhotos(
 
     const entry = options.entries[index];
     const sourceFile = pickExportSourceFile(entry, options.quality);
-    if (!sourceFile) {
+    if (!sourceFile || /[\\/]/.test(sourceFile) || sourceFile === '.' || sourceFile === '..') {
       failed += 1;
       errors.push({ photoId: entry.id, reason: 'missing_source' });
       options.onProgress?.(index + 1, total, entry.id);
@@ -474,18 +541,15 @@ export async function exportLocalPhotos(
     }
 
     try {
-      if (options.incremental) {
-        const expectedExt = sourceFile.toLowerCase().endsWith('.cache') ? '.png' : '.jpg';
-        const predictedName = buildExportFileName(entry, expectedExt);
-        if (existingNames.has(predictedName.toLowerCase())) {
-          skipped += 1;
-          options.onProgress?.(index + 1, total, predictedName);
-          continue;
-        }
+      // Plain images retain their names. Game photo extensions are known only after decoding.
+      if (options.incremental && entry.imageFile && await exists(joinNative(targetDir, sourceFile))) {
+        skipped += 1;
+        options.onProgress?.(index + 1, total, sourceFile);
+        continue;
       }
 
       const raw = await readFile(joinNative(options.uidDir, sourceFile));
-      const decoded = decodePhotoBytes(raw, options.uid);
+      const decoded = readImage(raw, options.uid);
       if (!decoded) {
         failed += 1;
         errors.push({ photoId: entry.id, reason: 'invalid_image_header' });
@@ -494,23 +558,40 @@ export async function exportLocalPhotos(
       }
 
       const fileName = buildExportFileName(entry, decoded.ext);
-      if (options.incremental && existingNames.has(fileName.toLowerCase())) {
+      if (options.incremental && !entry.imageFile && await exists(joinNative(targetDir, fileName))) {
         skipped += 1;
         options.onProgress?.(index + 1, total, fileName);
         continue;
       }
 
-      const finalPath = joinNative(targetDir, fileName);
-      const tmpPath = joinNative(targetDir, `.${fileName}.maapetit.tmp`);
+      if (options.uid === null) {
+        // A truncated PNG can have a valid magic header. Skip damaged captures on export.
+        const bitmap = await createImageBitmap(new Blob([decoded.bytes], { type: decoded.mime }));
+        bitmap.close();
+      }
+      if (options.signal?.aborted) {
+        cancelled = true;
+        break;
+      }
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join('');
+      const tmpPath = joinNative(targetDir, 'maapetit-' + token + '.tmp');
+      await writeFile(tmpPath, decoded.bytes, { createNew: true });
       try {
-        await writeFile(tmpPath, decoded.bytes);
-        await rename(tmpPath, finalPath);
+        const published = await invoke<boolean>('publish_album_photo', {
+          directory: targetDir, protected: protectedDirs, token, name: fileName, incremental: options.incremental,
+        });
+        if (!published) {
+          skipped += 1;
+          options.onProgress?.(index + 1, total, fileName);
+          continue;
+        }
       } catch (writeErr) {
         await remove(tmpPath).catch(() => {});
         throw writeErr;
       }
 
-      existingNames.add(fileName.toLowerCase());
       exported += 1;
       totalBytes += decoded.bytes.byteLength;
       options.onProgress?.(index + 1, total, fileName);
@@ -536,11 +617,12 @@ export async function exportLocalPhotos(
 }
 
 /** Open an existing directory in the OS file explorer (creating it first if requested). */
-export async function openExportDirectory(dirPath: string, ensureExists = false): Promise<void> {
+export async function openExportDirectory(dirPath: string, guards?: ForbiddenExportGuardPaths): Promise<void> {
   if (!isTauri()) return;
   const clean = cleanDirPath(dirPath);
   if (!clean) return;
-  if (ensureExists) {
+  if (guards) {
+    await checkAlbumDestination(clean, guards);
     const { mkdir } = await import('@tauri-apps/plugin-fs');
     await mkdir(clean, { recursive: true });
   }

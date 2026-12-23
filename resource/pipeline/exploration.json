@@ -109,6 +109,13 @@
       "value": false
     }
   },
+  "MaaPetit_Assist_FertilizerReminder": {
+    "action": "Custom",
+    "custom_action": "maapetit.feature_settings",
+    "custom_action_param": {
+      "value": false
+    }
+  },
   "MaaPetit_Assist_Footprints": {
     "action": "Custom",
     "custom_action": "maapetit.feature_settings",

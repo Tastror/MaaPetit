@@ -363,7 +363,7 @@ impl Input {
                 let u = (mouse.x - x) as f64 * scale;
                 let v = (mouse.y - y) as f64 * scale - drawer.top as f64;
                 ((40.0..=444.0).contains(&u) && (68.0..=179.0).contains(&v))
-                    .then(|| (((u - 61.) / 362.).clamp(0., 1.) * n as f64).round() as usize)
+                    .then(|| (((u - 58.) / 368.).clamp(0., 1.) * n as f64).round() as usize)
             });
             if !allow_hover_expand {
                 self.hover = None;

@@ -27,7 +27,7 @@ pub(super) fn compose_for_test(
     f: Capsule,
     data: &serde_json::Value,
 ) -> Option<Capsule> {
-    compose(host, o, f, data, Vec::new())
+    compose(host, None, o, f, data, Vec::new())
 }
 
 fn is_rich_scene(scene: &str) -> bool {
@@ -107,7 +107,8 @@ pub(in crate::commands::overlay) fn tick(
         feed.clear();
         config
     };
-    let Some(mut f) = from_source(o, data).and_then(|(f, rows)| compose(host, o, f, data, rows))
+    let Some(mut f) =
+        from_source(o, data).and_then(|(f, rows)| compose(host, Some(app), o, f, data, rows))
     else {
         // Incomplete snapshots can occur while changing account or scene.
         host.release_surface();
@@ -214,6 +215,7 @@ pub(super) fn desktop_avoid(
 
 fn compose(
     host: &mut Host,
+    app: Option<&tauri::AppHandle>,
     o: &FishingOverlayOptions,
     mut f: Capsule,
     data: &serde_json::Value,
@@ -311,6 +313,10 @@ fn compose(
                     drawer.trend_title = source["trendTitle"].as_str().unwrap_or_default().into();
                     drawer.trend_empty = source["trendEmpty"].as_str().unwrap_or_default().into();
                     drawer.unit = source["perHour"].as_str().unwrap_or_default().into();
+                    drawer.count_unit = source["countUnit"]
+                        .as_str()
+                        .unwrap_or(if beach { "只" } else { "条" })
+                        .into();
                     drawer.trend_labels = labels("trendLabels", 4);
                     drawer.trend = numbers(&source["trend"], 0, 10);
                     drawer.hidden = host.input.hidden;
@@ -338,9 +344,17 @@ fn compose(
                             .into_iter()
                             .skip(sp.offset * 2)
                             .take(10)
+                            .map(|mut entry| {
+                                entry.icon = host.icons.resolve(app, &entry.icon_key, &entry.name);
+                                entry
+                            })
                             .collect();
+                        if !sp.latest_name.is_empty() {
+                            sp.latest_icon =
+                                host.icons.resolve(app, &sp.latest_icon_key, &sp.latest_name);
+                        }
                         drawer.species = Some(sp);
-                        f.height = 520;
+                        f.height = 542;
                     } else {
                         f.height += 188;
                     }
@@ -355,7 +369,7 @@ fn compose(
                     drawer.metrics = metrics;
                     if tab == 1 {
                         drawer.history = serde::Deserialize::deserialize(&analysis["history"]).ok();
-                        f.height = if host.input.extra { 594 } else { 520 };
+                        f.height = if host.input.extra { 664 } else { 520 };
                     } else if tab == 2 {
                         let modes = analysis["modes"]
                             .as_array()
@@ -400,10 +414,11 @@ fn session_drawer_uses_exact_logical_height() {
     let mut host = Host::default();
     host.switch_scene("fish");
     host.input.expanded = true;
-    for (extra, expected) in [(false, 520), (true, 594)] {
+    for (extra, expected) in [(false, 520), (true, 664)] {
         host.input.extra = extra;
         let frame = compose(
             &mut host,
+            None,
             &o,
             Capsule {
                 height: 115,

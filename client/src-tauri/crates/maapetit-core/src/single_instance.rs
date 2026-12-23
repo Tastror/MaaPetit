@@ -350,6 +350,11 @@ fn directory_scope_hash_with_salt(data_dir: &Path, salt: &str) -> String {
     hex
 }
 
+#[cfg(windows)]
+pub fn directory_key(data_dir: &Path) -> String {
+    directory_scope_hash_with_salt(data_dir, "webview2-profile")
+}
+
 #[cfg(test)]
 fn directory_scope_hash(data_dir: &Path) -> String {
     let mut warnings = Vec::new();

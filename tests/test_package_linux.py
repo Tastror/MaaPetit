@@ -106,6 +106,7 @@ class TestPackageLinuxHelpers(unittest.TestCase):
             (stage / "debug").mkdir(parents=True)
             (stage / "debug_exports").mkdir(parents=True)
             (stage / "cache").mkdir(parents=True)
+            (stage / "screenshots/fishing").mkdir(parents=True)
             (stage / "maafw").mkdir(parents=True)
 
             (stage / "MaaPetit").write_bytes(b"elf")
@@ -116,6 +117,7 @@ class TestPackageLinuxHelpers(unittest.TestCase):
             (stage / "debug/maa.log").write_text("log", encoding="utf-8")
             (stage / "debug_exports/bundle.zip").write_bytes(b"zip")
             (stage / "cache/tmp.dat").write_text("tmp", encoding="utf-8")
+            (stage / "screenshots/fishing/shot.png").write_bytes(b"png")
             (stage / "maafw/libMaaFramework.so").write_bytes(b"so")
 
             entries = package_linux.collect_tar_entries(stage)

@@ -713,6 +713,8 @@ protected_routes! {
     post "/redeem-codes/status" => account::set_redeem_code_status,
     get "/cuisine-record" => account::get_cuisine_record,
     post "/cuisine-record" => account::update_cuisine_record,
+    get "/fertilizer-timer" => account::get_fertilizer_timer,
+    post "/fertilizer-timer/clear" => account::clear_fertilizer_timer,
     get "/ingredient-groups" => account::get_ingredient_groups,
     post "/ingredient-groups" => account::update_ingredient_groups,
     get "/fishing-stats" => account::get_fishing_stats,

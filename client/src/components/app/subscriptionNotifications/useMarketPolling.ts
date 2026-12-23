@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useAppStore } from '@/stores/appStore';
 import type { AggregatorSource } from '@/types/config';
 import type { SubscriptionResult } from '@/aggregator/subscriptionSettlement';
 import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
@@ -108,8 +109,10 @@ function startCheck<T>(policy: MarketPolicy<T>, input: T, checkedAt: number) {
 }
 
 export function useMarketPolling<T>(policy: MarketPolicy<T>) {
+  // The initial store has a temporary CN source until the host and saved settings load.
+  const ready = useAppStore(state => state.configPersistenceReady);
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!ready || !isTauri()) return;
     const endpoint = endpoints[policy.kind];
     let active = true;
     let running: ReturnType<typeof startCheck> | undefined;
@@ -155,5 +158,5 @@ export function useMarketPolling<T>(policy: MarketPolicy<T>) {
       window.removeEventListener('focus', onWake);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [policy]);
+  }, [policy, ready]);
 }

@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from maapetit import mcp as mcp_server
+from maapetit.mcp import config_store, shared, task_schema
 
 
 def _base_config(tasks: list[dict] | None = None) -> dict:
@@ -46,24 +47,24 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             for key, name in (("a", "日常"), ("b", "日常"), ("c", "a"))
         ]
         with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
-            mcp_server, CONFIG=Path(tmp) / "config.json", BACKUPS=Path(tmp) / "backups",
-            ALLOW_WRITE=True, running=lambda: False,
-        ):
-            mcp_server.CONFIG.write_text(json.dumps(config), encoding="utf-8")
+            shared, CONFIG=Path(tmp) / "config.json", BACKUPS=Path(tmp) / "backups",
+            ALLOW_WRITE=True,
+        ), mock.patch.object(config_store, "running", return_value=False):
+            shared.CONFIG.write_text(json.dumps(config), encoding="utf-8")
             pages = mcp_server.get_setup_status({})["pages"]
             self.assertEqual([page["id"] for page in pages], ["a", "b", "c"])
             for ambiguous in ("日常", "a"):  # duplicate name, then one page's ID and another's name
                 with self.subTest(page=ambiguous), self.assertRaisesRegex(mcp_server.ToolError, "get_setup_status"):
                     mcp_server.set_task_enabled({"page": ambiguous, "task": "claim_mail", "enabled": False})
             self.assertEqual(mcp_server.load_config(), config)
-            self.assertFalse(mcp_server.BACKUPS.exists())
+            self.assertFalse(shared.BACKUPS.exists())
 
             mcp_server.set_task_enabled({"page": pages[1]["id"], "task": "claim_mail", "enabled": False})
             config["instances"][1]["tasks"][0]["enabled"] = False
             self.assertEqual(mcp_server.load_config(), config)
 
     def test_tools_list_exposes_expected_read_and_write_tools_with_strict_schemas(self):
-        with mock.patch.object(mcp_server, "ALLOW_WRITE", False):
+        with mock.patch.object(shared, "ALLOW_WRITE", False):
             ro_tools = mcp_server.handle({"method": "tools/list"})["tools"]
         ro_names = [tool["name"] for tool in ro_tools]
         self.assertEqual(
@@ -71,7 +72,7 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             ["get_setup_status", "list_tasks", "list_presets", "get_task_options", "read_manual"],
         )
 
-        with mock.patch.object(mcp_server, "ALLOW_WRITE", True):
+        with mock.patch.object(shared, "ALLOW_WRITE", True):
             rw_tools = mcp_server.handle({"method": "tools/list"})["tools"]
         rw_by_name = {tool["name"]: tool for tool in rw_tools}
         self.assertEqual(
@@ -113,7 +114,7 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             self.assertIs(schema["properties"]["merge"]["default"], False)
 
     def test_read_only_mode_blocks_new_write_tools(self):
-        with mock.patch.object(mcp_server, "ALLOW_WRITE", False):
+        with mock.patch.object(shared, "ALLOW_WRITE", False):
             for name, args in (
                 ("apply_preset", {"page": "默认配置", "preset": "DailyClaims"}),
                 ("remove_task", {"page": "默认配置", "index": 0}),
@@ -143,8 +144,8 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             ("reorder_tasks", {"page": "默认配置", "from_index": 0, "to_index": "1"}, "to_index"),
         )
         with (
-            mock.patch.object(mcp_server, "ALLOW_WRITE", True),
-            mock.patch.object(mcp_server, "writable_config") as writable,
+            mock.patch.object(shared, "ALLOW_WRITE", True),
+            mock.patch.object(config_store, "writable_config") as writable,
         ):
             for name, arguments, expected_key in bad_calls:
                 with self.subTest(name=name, arguments=arguments):
@@ -168,9 +169,10 @@ class McpTaskEnabledTests(unittest.TestCase):
             "preset": [{"name": "mail", "task": [{"name": "claim_mail"}]}],
         }), encoding="utf-8")
         self.enterContext(mock.patch.multiple(
-            mcp_server, ROOT=root, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.path.parent / "ai-backups",
-            ALLOW_WRITE=True, running=mock.Mock(return_value=False),
+            shared, ROOT=root, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.path.parent / "ai-backups",
+            ALLOW_WRITE=True,
         ))
+        self.enterContext(mock.patch.object(config_store, "running", return_value=False))
 
     def check_toggle(self, controller, enabled, before, after):
         config = _base_config([
@@ -186,7 +188,7 @@ class McpTaskEnabledTests(unittest.TestCase):
 
         result = mcp_server.set_task_enabled({"page": "默认配置", "task": "claim_mail", "enabled": enabled})
         self.assertIs(result["enabled"], enabled)
-        self.assertEqual(mcp_server.read_json(mcp_server.ROOT / result["backup"]), config)
+        self.assertEqual(mcp_server.read_json(shared.ROOT / result["backup"]), config)
         page["tasks"][0] = {"id": "mail", "taskName": "claim_mail", **after}
         self.assertEqual(mcp_server.read_json(self.path), config)
 
@@ -214,7 +216,7 @@ class McpTaskEnabledTests(unittest.TestCase):
             [True, True, True, False, True],
         ])
         self.assertEqual(self.path.read_bytes(), before)
-        self.assertFalse(mcp_server.BACKUPS.exists())
+        self.assertFalse(shared.BACKUPS.exists())
 
     def test_queue_summaries_use_the_selected_controller_without_changing_saved_flags(self):
         tasks = [
@@ -329,7 +331,7 @@ class McpListPresetsTests(unittest.TestCase):
             },
         ]
 
-        with mock.patch.object(mcp_server, "load_interface", return_value=synthetic):
+        with mock.patch.object(task_schema, "load_interface", return_value=synthetic):
             presets = mcp_server.list_presets({})
 
         self.assertEqual([p["name"] for p in presets], ["MixedPreset"])
@@ -371,13 +373,9 @@ class McpApplyPresetTests(unittest.TestCase):
             ])
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 res = mcp_server.handle({
                     "method": "tools/call",
@@ -468,13 +466,9 @@ class McpApplyPresetTests(unittest.TestCase):
             ])
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 reply = mcp_server.apply_preset({
                     "page": "默认配置",
@@ -571,14 +565,10 @@ class McpApplyPresetTests(unittest.TestCase):
             ])
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
-                load_interface=mock.Mock(return_value=synthetic),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
+                mock.patch.object(task_schema, "load_interface", return_value=synthetic),
             ):
                 reply = mcp_server.apply_preset({
                     "page": "默认配置",
@@ -675,19 +665,15 @@ class McpApplyPresetTests(unittest.TestCase):
                 cfg_path.parent.mkdir(parents=True, exist_ok=True)
                 cfg_path.write_text(json.dumps(_base_config(pair), ensure_ascii=False), encoding="utf-8")
 
-                with mock.patch.multiple(
-                    mcp_server,
-                    DATA_DIR=root,
-                    CONFIG=cfg_path,
-                    BACKUPS=backups,
-                    ALLOW_WRITE=True,
-                    running=mock.Mock(return_value=False),
-                    load_interface=mock.Mock(return_value=synthetic),
+                with (
+                    mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                    mock.patch.object(config_store, "running", return_value=False),
+                    mock.patch.object(task_schema, "load_interface", return_value=synthetic),
                 ):
                     # The proposed replacement still prefers the sealed value in either
                     # order. The old file cannot be backed up safely, so the write must stop.
                     before = cfg_path.read_bytes()
-                    with mock.patch.object(mcp_server, "save_config", wraps=mcp_server.save_config) as save:
+                    with mock.patch.object(config_store, "save_config", wraps=config_store.save_config) as save:
                         with self.assertRaisesRegex(mcp_server.ToolError, "桌面端") as error:
                             mcp_server.apply_preset({
                                 "page": "默认配置",
@@ -726,13 +712,9 @@ class McpApplyPresetTests(unittest.TestCase):
             cfg_path.write_text(json.dumps(_base_config(), ensure_ascii=False), encoding="utf-8")
             original_bytes = cfg_path.read_bytes()
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 with self.assertRaisesRegex(mcp_server.ToolError, "没有预设"):
                     mcp_server.apply_preset({"page": "默认配置", "preset": "NonExistentPreset"})
@@ -771,9 +753,10 @@ class McpSavedTaskSelectionTests(unittest.TestCase):
         ])
         self.path.write_text(json.dumps(self.config), encoding="utf-8")
         self.enterContext(mock.patch.multiple(
-            mcp_server, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.backups,
-            ALLOW_WRITE=True, running=mock.Mock(return_value=False),
+            shared, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.backups,
+            ALLOW_WRITE=True,
         ))
+        self.enterContext(mock.patch.object(config_store, "running", return_value=False))
 
     def call(self, name, **args):
         return mcp_server.handle({
@@ -882,7 +865,7 @@ class McpSavedTaskSelectionTests(unittest.TestCase):
         interface = {"global_options": [key], "options": {key: definition}}
         self.config["globalOptionValues"] = {key: {"type": "hotkey", "values": {"first": "x", "obsolete": "z"}}}
         self.path.write_text(json.dumps(self.config), encoding="utf-8")
-        with mock.patch.object(mcp_server, "load_interface", return_value=interface):
+        with mock.patch.object(task_schema, "load_interface", return_value=interface):
             result = mcp_server.set_game_keys({"option": key, "value": None, "values": {"second": "y"}, "merge": True})
         self.assertEqual(result["stored"]["values"], {"first": "x", "second": "y", "third": "c"})
         self.assertEqual(mcp_server.read_json(self.path)["globalOptionValues"][key], result["stored"])
@@ -959,13 +942,9 @@ class McpRemoveTaskTests(unittest.TestCase):
             ])
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 # Remove legacy start_game by canonical name.
                 r1 = mcp_server.remove_task({"page": "默认配置", "task": "start_game"})
@@ -1004,13 +983,9 @@ class McpRemoveTaskTests(unittest.TestCase):
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
             original_bytes = cfg_path.read_bytes()
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 for bad_args in (
                     {"page": "默认配置"},
@@ -1056,13 +1031,9 @@ class McpReorderTasksTests(unittest.TestCase):
             ])
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 # 1. Reorder by 0-based indices.
                 r1 = mcp_server.reorder_tasks({"page": "默认配置", "order": [2, 0, 1]})
@@ -1114,13 +1085,9 @@ class McpReorderTasksTests(unittest.TestCase):
             ])
             cfg_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 with self.assertRaisesRegex(mcp_server.ToolError, "重复任务名"):
                     mcp_server.reorder_tasks({
@@ -1168,13 +1135,9 @@ class McpReorderTasksTests(unittest.TestCase):
                 {"page": "默认配置", "order": ["claim_mail", "claim_events", "auto_cook"]},  # unknown task on page
             )
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 for bad_args in bad_cases:
                     with self.subTest(bad_args=bad_args):

@@ -252,6 +252,13 @@ fn beachcombing_projection_covers_kpis_prices_trend_and_all_analysis_tabs() {
     assert_eq!(tab0["trend"][0][3], 12.0);
     assert_eq!(tab0["trend"][0][4], 1.0);
     assert_eq!(tab0["catchNotice"]["label"], "椰子螺");
+    assert_eq!(tab0["countUnit"], "只");
+    assert_eq!(tab0["speciesPanel"]["latest_icon_key"], "椰子螺");
+    assert!(tab0["speciesPanel"]["gold_total"].is_u64());
+    assert!(tab0["speciesPanel"]["purple_total"].is_u64());
+    assert!(tab0["speciesPanel"]["items"][0]["icon_key"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
     assert!(!tab0.to_string().contains("brun3"));
 
     let today = project_beachcombing(
@@ -285,8 +292,10 @@ fn beachcombing_projection_covers_kpis_prices_trend_and_all_analysis_tabs() {
     let mut cmp = crate::comparison::Cache::default();
     let metrics = cmp.project_for(&tab1["analysis"]["pair"], true).unwrap();
     assert_eq!(metrics[1].label, "捕获率");
-    assert_eq!(metrics[4].label, "收获数");
-    assert!(metrics[4].values[0].ends_with('只'));
+    assert_eq!(metrics[4].label, "出金率");
+    assert_eq!(metrics[5].label, "出紫率");
+    assert_eq!(metrics[6].label, "收获数");
+    assert!(metrics[6].values[0].ends_with('只'));
 
     let tab2 = project_beachcombing(
         &doc,

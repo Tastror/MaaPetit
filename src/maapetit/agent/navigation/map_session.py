@@ -18,6 +18,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from maapetit.agent.daily.catalog import resident_name_candidates
 from maapetit.agent.game_view import (
     click_hud, click_natural, horizontal_scale_of, left_scaled_roi, panel_roi,
 )
@@ -43,9 +44,9 @@ MAP_CLOSE_PT = (1222, 40)
 VK_M = ord("M")
 
 MAP_CATEGORY_TAB_ALIASES: dict[str, tuple[str, ...]] = {
-    "友邻": ("友邻", "Neighbors"),
-    "设施": ("设施", "Facilities"),
-    "房屋": ("房屋", "Houses"),
+    "友邻": ("友邻", "Neighbors", "ご近所さん"),
+    "设施": ("设施", "Facilities", "建築・インフラ"),
+    "房屋": ("房屋", "Houses", "家"),
 }
 MAP_CATEGORY_TRACK_LABELS: dict[str, tuple[str, ...]] = {
     "友邻": ("寻找友邻",),
@@ -64,7 +65,7 @@ MAP_NPC_TEMPLATES: dict[str, str] = {
 }
 
 _DIALOGUE_BUBBLE_ROI = (360, 535, 560, 145)
-_SLOT_NAME_SKIP_KEYWORDS = ("亲密度", "每日", "寻找", "取消", "等级")
+_SLOT_NAME_SKIP_KEYWORDS = ("亲密度", "每日", "寻找", "取消", "等级", "探しにいく", "キャンセル")
 _NAME_STRIP_CHARS = "[]()【】<>《》·•:：,，.。!！?？-_+/\\|"
 _STOP_REASON_LABELS: dict[str, str] = {
     "boundary_unchanged": "列表已到底",
@@ -288,8 +289,9 @@ def dedupe_target_names(target_name: str, aliases: tuple[str, ...] = ()) -> tupl
     ordered: list[str] = []
     for raw in (target_name, *aliases):
         name = str(raw or "").strip()
-        if name and name not in ordered:
-            ordered.append(name)
+        for candidate in resident_name_candidates(name):
+            if candidate not in ordered:
+                ordered.append(candidate)
     return tuple(ordered)
 
 
@@ -298,9 +300,9 @@ def is_map_open(runtime: Any, frame: Frame | None) -> bool:
     # 守卫 frame is None，避免 Runtime.ocr 在空帧时隐式触发二次 capture() 或假桩抛错。
     if frame is None:
         return False
-    if runtime.find_text(("区域负荷显示", "区域负荷"), roi=MAP_HEADER_ROI, frame=frame) is not None:
+    if runtime.find_text(("区域负荷显示", "区域负荷", "エリア負荷表示"), roi=MAP_HEADER_ROI, frame=frame) is not None:
         return True
-    return runtime.find_text(("友邻", "设施", "房屋"), roi=MAP_TABS_ROI, frame=frame) is not None
+    return runtime.find_text(("友邻", "设施", "房屋", "ご近所さん", "建築・インフラ"), roi=MAP_TABS_ROI, frame=frame) is not None
 
 
 def is_map_visible(
@@ -1151,6 +1153,24 @@ def select_map_target(
     return (False, _build_diag(found=False))
 
 
+def japanese_tracking_start(runtime: Any, frame: Frame) -> bool | None:
+    """Start or preserve a tracked target on the Japanese map. Never blind-click."""
+    # Confirm the actual OCR text, not merely the presence of a map hit.
+    header = runtime.find_text("エリア負荷表示", roi=MAP_HEADER_ROI, frame=frame)
+    japanese = "エリア負荷表示" in getattr(header, "text", "")
+    if not japanese:
+        tab = runtime.find_text(("ご近所さん", "建築・インフラ"), roi=MAP_TABS_ROI, frame=frame)
+        japanese = any(label in getattr(tab, "text", "") for label in ("ご近所さん", "建築・インフラ"))
+    if not japanese:
+        return None
+    if runtime.find_text("キャンセル", roi=MAP_TRACK_BTN_ROI, frame=frame, exact=True) is not None:
+        return True
+    if runtime.click_text("探しにいく", roi=MAP_TRACK_BTN_ROI, frame=frame, exact=True, post_delay=0.9) is not None:
+        return True
+    runtime.log("日本語マップの追跡ボタンを確認できませんでした。誤操作防止のため中止します。")
+    return False
+
+
 def start_map_tracking(
     runtime: Any,
     target_name: str,
@@ -1214,7 +1234,11 @@ def start_map_tracking(
 
     # 若目标已在追踪中，按钮文字为「取消寻找」——严禁误点取消。
     btn_frame = runtime.capture()
-    if runtime.find_text(("取消寻找", "取消追踪", "取消"), roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
+    jp_tracking = japanese_tracking_start(runtime, btn_frame)
+    if jp_tracking is False:
+        close_map_safe(runtime, prefer_vk_m=prefer_vk_m_close, is_map_open_fn=open_chk, overlay_fn=overlay_fn)
+        return False
+    if jp_tracking is None and runtime.find_text(("取消寻找", "取消追踪", "取消"), roi=MAP_TRACK_BTN_ROI, frame=btn_frame) is None:
         if (
             runtime.click_text(
                 ("寻找友邻", "寻找设施", "寻找房屋", "寻找", "追踪"),

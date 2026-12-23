@@ -647,7 +647,7 @@ class CatchOcrFilteringTests(unittest.TestCase):
         rt.log = messages.append
         with tempfile.TemporaryDirectory() as tmp, patch.object(fv_mod, "app_root", return_value=Path(tmp)):
             directory = fv_mod.radiant_screenshot_dir("  ")
-            self.assertEqual(directory, Path(tmp) / "config" / "fishing_screenshots")
+            self.assertEqual(directory, Path(tmp) / "screenshots" / "fishing")
             info = fv_mod.recognize_catch_info(rt, toast_frames=(frame,), screenshot_dir=directory)
             paths = list(directory.glob("*.png"))
             self.assertEqual(len(paths), 1)

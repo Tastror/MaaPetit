@@ -48,6 +48,39 @@ def _make_map_frame(
     return frame
 
 
+class TestJapaneseMapTracking(unittest.TestCase):
+    def test_confirmed_labels_and_no_blind_click(self):
+        class Runtime:
+            def __init__(self, *labels):
+                self.labels = set(labels)
+                self.clicks = []
+            def find_text(self, expected, **kwargs):
+                if isinstance(expected, str):
+                    expected = (expected,)
+                return next((_FakeHit(x) for x in expected if x in self.labels), None)
+            def click_text(self, expected, **kwargs):
+                self.clicks.append(expected)
+                return self.find_text(expected, **kwargs)
+            def log(self, _message):
+                pass
+        frame = _make_map_frame()
+        for labels, result, clicks in (
+            (("エリア負荷表示", "探しにいく"), True, ["探しにいく"]),
+            (("ご近所さん", "キャンセル"), True, []),
+            (("建築・インフラ",), False, ["探しにいく"]),
+            (("家",), None, []),
+            (("区域负荷显示",), None, []),
+        ):
+            with self.subTest(labels=labels):
+                rt = Runtime(*labels)
+                self.assertIs(map_session.japanese_tracking_start(rt, frame), result)
+                self.assertEqual(rt.clicks, clicks)
+        self.assertTrue(map_session.is_map_open(Runtime("エリア負荷表示"), frame))
+        self.assertFalse(map_session.is_map_open(Runtime("家"), frame))
+        self.assertIn("エササーニ", map_session.dedupe_target_names("艾莎莎尼"))
+        self.assertIn("エササーニ", beacon_nav._dedupe_target_names("艾莎莎尼"))
+
+
 class _ScriptedMapRuntime:
     """模拟大地图页签状态、分页头像栏、右侧名牌/追踪按钮与滑动行为的可编程 Runtime。"""
 

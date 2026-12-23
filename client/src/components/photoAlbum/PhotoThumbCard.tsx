@@ -39,9 +39,10 @@ export function PhotoThumbCard({
       onEnsureThumb(entry);
       return;
     }
+    let disposed = false;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((item) => item.isIntersecting)) {
+        if (!disposed && entries.some((item) => item.isIntersecting)) {
           onEnsureThumb(entry);
           observer.disconnect();
         }
@@ -49,10 +50,14 @@ export function PhotoThumbCard({
       { rootMargin: '220px' },
     );
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
   }, [entry, thumbUrl, thumbFailed, onEnsureThumb]);
 
   const fullTime = formatPhotoDateTime(entry.timestampMs);
+  const imageFormat = entry.imageFile?.split('.').pop()?.toUpperCase();
   const shortTime = formatShortCardTime(entry.timestampMs, entry.id);
 
   const handleCardClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -149,10 +154,10 @@ export function PhotoThumbCard({
               : 'border-border bg-bg-panel text-text-muted',
           )}
           data-mp-tooltip={
-            entry.cacheFile ? t('photoAlbum.badgeOriginalHint') : t('photoAlbum.badgeCompressedHint')
+            entry.imageFile ?? (entry.cacheFile ? t('photoAlbum.badgeOriginalHint') : t('photoAlbum.badgeCompressedHint'))
           }
         >
-          {entry.cacheFile ? t('photoAlbum.badgeOriginal') : t('photoAlbum.badgeCompressed')}
+          {imageFormat ?? (entry.cacheFile ? t('photoAlbum.badgeOriginal') : t('photoAlbum.badgeCompressed'))}
         </span>
       </div>
     </div>

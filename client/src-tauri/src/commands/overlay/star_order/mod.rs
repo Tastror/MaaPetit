@@ -287,8 +287,8 @@ async fn show_bell(
             .always_on_top(true)
             .skip_taskbar(true)
             .inner_size(36., 36.);
-    if let Ok(data) = maapetit_storage::get_app_data_dir() {
-        builder = builder.data_directory(data.join("cache/webview_data"));
+    if let Some(data_dir) = maapetit_core::webview_data_dir() {
+        builder = builder.data_directory(data_dir.to_path_buf());
     }
     let mut bell = Bell {
         window: builder.build()?,

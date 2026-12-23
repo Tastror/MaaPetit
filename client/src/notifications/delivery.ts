@@ -23,7 +23,7 @@ export function channelKey({ type, id }: DeliveryTarget) {
 }
 
 export type HistorySource = 'completed' | 'failed' | 'stopped' | 'startFailed'
-  | 'treeChoppingProgress' | 'fishingProgress' | 'fishingNoCatch' | 'radiantCatch' | 'shopping' | 'vegetablePrice' | 'starOrder' | 'test';
+  | 'treeChoppingProgress' | 'fishingProgress' | 'fishingNoCatch' | 'radiantCatch' | 'shopping' | 'vegetablePrice' | 'starOrder' | 'fertilizerReady' | 'test';
 
 type Evidence = Omit<ChannelDeliveryResult, 'id' | 'type' | 'success' | 'error'>;
 

@@ -356,7 +356,149 @@ fn draw_fluid_progress(
     Ok(())
 }
 
-fn fill_trend_area(
+macro_rules! d2d_point {
+    ($x:expr, $y:expr) => {{
+        let mut p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default().startPoint;
+        p.X = $x;
+        p.Y = $y;
+        p
+    }};
+}
+
+/// Decodes PNG/JPEG creature icon bytes into a compact 32-bit premultiplied BGRA bitmap
+/// scaled proportionally to fit `max_side × max_side` using Windows WIC.
+pub fn decode_icon_bytes(bytes: &[u8], max_side: u32) -> Option<crate::IconBitmap> {
+    if bytes.is_empty() || bytes.len() > 2_800_000 {
+        return None;
+    }
+    let limit = max_side.clamp(8, 128);
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _apt = if hr == RPC_E_CHANGED_MODE {
+            None
+        } else {
+            hr.ok().ok()?;
+            Some(Apartment)
+        };
+        (|| {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+            let stream = wic.CreateStream().ok()?;
+            stream.InitializeFromMemory(bytes).ok()?;
+            let decoder = wic
+                .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+                .ok()?;
+            let frame = decoder.GetFrame(0).ok()?;
+            let mut src_w = 0u32;
+            let mut src_h = 0u32;
+            frame.GetSize(&mut src_w, &mut src_h).ok()?;
+            if src_w == 0 || src_h == 0 || src_w > 4096 || src_h > 4096 {
+                return None;
+            }
+            let (dst_w, dst_h) = if src_w > limit || src_h > limit {
+                let scale = (limit as f32 / src_w as f32).min(limit as f32 / src_h as f32);
+                (
+                    ((src_w as f32 * scale).round() as u32).max(1),
+                    ((src_h as f32 * scale).round() as u32).max(1),
+                )
+            } else {
+                (src_w, src_h)
+            };
+            let scaler = wic.CreateBitmapScaler().ok()?;
+            scaler
+                .Initialize(&frame, dst_w, dst_h, WICBitmapInterpolationModeFant)
+                .ok()?;
+            let converter = wic.CreateFormatConverter().ok()?;
+            converter
+                .Initialize(
+                    &scaler,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeMedianCut,
+                )
+                .ok()?;
+            let stride = dst_w.checked_mul(4)?;
+            let total = stride.checked_mul(dst_h)? as usize;
+            let mut pixels = vec![0u8; total];
+            converter
+                .CopyPixels(std::ptr::null(), stride, &mut pixels)
+                .ok()?;
+            Some(crate::IconBitmap {
+                width: dst_w,
+                height: dst_h,
+                pixels,
+            })
+        })()
+    }
+}
+
+fn make_dash_style(d2d: &ID2D1Factory, dashes: &[f32]) -> Result<ID2D1StrokeStyle> {
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        dashCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        miterLimit: 4.0,
+        dashStyle: D2D1_DASH_STYLE_CUSTOM,
+        dashOffset: 0.0,
+    };
+    unsafe { d2d.CreateStrokeStyle(&props, Some(dashes)) }
+}
+
+fn make_round_stroke_style(d2d: &ID2D1Factory) -> Result<ID2D1StrokeStyle> {
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        dashCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        miterLimit: 4.0,
+        dashStyle: D2D1_DASH_STYLE_SOLID,
+        dashOffset: 0.0,
+    };
+    unsafe { d2d.CreateStrokeStyle(&props, None) }
+}
+
+fn build_smooth_bezier(
+    d2d: &ID2D1Factory,
+    points: &[(f32, f32)],
+    close_baseline: Option<f32>,
+) -> Result<ID2D1PathGeometry> {
+    unsafe {
+        let geom = d2d.CreatePathGeometry()?;
+        let sink = geom.Open()?;
+        if let Some(&first) = points.first() {
+            if let Some(base_y) = close_baseline {
+                sink.BeginFigure(d2d_point!(first.0, base_y), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(d2d_point!(first.0, first.1));
+            } else {
+                sink.BeginFigure(d2d_point!(first.0, first.1), D2D1_FIGURE_BEGIN_HOLLOW);
+            }
+            for pair in points.windows(2) {
+                let p0 = pair[0];
+                let p1 = pair[1];
+                let mx = (p0.0 + p1.0) * 0.5;
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: d2d_point!(mx, p0.1),
+                    point2: d2d_point!(mx, p1.1),
+                    point3: d2d_point!(p1.0, p1.1),
+                });
+            }
+            if let Some(base_y) = close_baseline {
+                let last = points[points.len() - 1];
+                sink.AddLine(d2d_point!(last.0, base_y));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            } else {
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+        }
+        sink.Close()?;
+        Ok(geom)
+    }
+}
+
+fn fill_smooth_trend_area(
     target: &ID2D1RenderTarget,
     d2d: &ID2D1Factory,
     points: &[(f32, f32)],
@@ -368,30 +510,12 @@ fn fill_trend_area(
     if points.len() < 2 {
         return Ok(());
     }
-    let pt = |x, y| {
-        let mut p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default().startPoint;
-        p.X = x;
-        p.Y = y;
-        p
-    };
+    let geom = build_smooth_bezier(d2d, points, Some(baseline_y))?;
     unsafe {
-        let geom = d2d.CreatePathGeometry()?;
-        let sink = geom.Open()?;
-        let first = points[0];
-        let last = points[points.len() - 1];
-        sink.BeginFigure(pt(first.0, baseline_y), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddLine(pt(first.0, first.1));
-        for &(px, py) in &points[1..] {
-            sink.AddLine(pt(px, py));
-        }
-        sink.AddLine(pt(last.0, baseline_y));
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        let mut axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
-        axis.startPoint.X = first.0;
-        axis.startPoint.Y = top_y;
-        axis.endPoint.X = first.0;
-        axis.endPoint.Y = baseline_y;
+        let axis = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: d2d_point!(points[0].0, top_y),
+            endPoint: d2d_point!(points[0].0, baseline_y),
+        };
         let stops = target.CreateGradientStopCollection(
             &[
                 D2D1_GRADIENT_STOP {
@@ -399,12 +523,12 @@ fn fill_trend_area(
                     color: color(rgb, alpha),
                 },
                 D2D1_GRADIENT_STOP {
-                    position: 0.78,
-                    color: color(rgb, alpha * 0.22),
+                    position: 0.72,
+                    color: color(rgb, alpha * 0.25),
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.,
-                    color: color(rgb, 0.),
+                    color: color(rgb, 0.01),
                 },
             ],
             D2D1_GAMMA_2_2,
@@ -412,6 +536,151 @@ fn fill_trend_area(
         )?;
         let brush = target.CreateLinearGradientBrush(&axis, None, &stops)?;
         target.FillGeometry(&geom, &brush, None);
+    }
+    Ok(())
+}
+
+fn stroke_smooth_trend_line(
+    target: &ID2D1RenderTarget,
+    d2d: &ID2D1Factory,
+    points: &[(f32, f32)],
+    rgb: u32,
+    alpha: f32,
+    stroke_width: f32,
+    dash: Option<&[f32]>,
+) -> Result<()> {
+    if points.len() < 2 {
+        return Ok(());
+    }
+    let geom = build_smooth_bezier(d2d, points, None)?;
+    let style = match dash {
+        Some(pattern) => make_dash_style(d2d, pattern)?,
+        None => make_round_stroke_style(d2d)?,
+    };
+    unsafe {
+        let brush = target.CreateSolidColorBrush(&color(rgb, alpha), None)?;
+        target.DrawGeometry(&geom, &brush, stroke_width, &style);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_creature_avatar(
+    target: &ID2D1RenderTarget,
+    panel: &dyn Fn(D2D_RECT_F, f32, D2D1_COLOR_F, D2D1_COLOR_F),
+    line: &LinePainter<'_>,
+    solid: &dyn Fn(D2D_RECT_F, f32, u32),
+    dst: D2D_RECT_F,
+    icon: Option<&crate::IconBitmap>,
+    accent_rgb: u32,
+    light: bool,
+    radiant: bool,
+    beach: bool,
+) -> Result<()> {
+    let w = dst.right - dst.left;
+    let h = dst.bottom - dst.top;
+    let r = (w * 0.26).clamp(3.0, 5.5);
+    if radiant {
+        fill_radial_glow(
+            target,
+            rect(dst.left - 2.5, dst.top - 2.5, w + 5.0, h + 5.0),
+            r + 2.0,
+            (dst.left + w * 0.5, dst.top + h * 0.5),
+            (w * 0.72, h * 0.72),
+            color(0xe879f9, if light { 0.34 } else { 0.44 }),
+            color(0xe879f9, 0.),
+        )?;
+    }
+    panel(
+        dst,
+        r,
+        color(accent_rgb, if radiant { 0.22 } else if light { 0.13 } else { 0.16 }),
+        color(accent_rgb, if radiant { 0.68 } else if light { 0.38 } else { 0.36 }),
+    );
+    if let Some(bmp) = icon.filter(|b| b.width > 0 && b.height > 0 && b.pixels.len() == (b.width * b.height * 4) as usize) {
+        let pad = (w * 0.08).max(1.2);
+        let avail_w = (w - pad * 2.).max(4.);
+        let avail_h = (h - pad * 2.).max(4.);
+        let scale = (avail_w / bmp.width as f32).min(avail_h / bmp.height as f32);
+        let dw = bmp.width as f32 * scale;
+        let dh = bmp.height as f32 * scale;
+        let img_rect = rect(
+            dst.left + (w - dw) * 0.5,
+            dst.top + (h - dh) * 0.5,
+            dw,
+            dh,
+        );
+        unsafe {
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.,
+                dpiY: 96.,
+            };
+            let d2d_bmp = target.CreateBitmap(
+                D2D_SIZE_U {
+                    width: bmp.width,
+                    height: bmp.height,
+                },
+                Some(bmp.pixels.as_ptr().cast()),
+                bmp.width * 4,
+                &props,
+            )?;
+            target.DrawBitmap(
+                &d2d_bmp,
+                Some(&img_rect),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+    } else {
+        // Minimalist creature vector fallback (shell for beachcombing, fish for fishing).
+        let cx = dst.left + w * 0.5;
+        let cy = dst.top + h * 0.5;
+        let s = (w / 18.0).clamp(0.65, 1.25);
+        if beach {
+            line(
+                &[
+                    (cx - 4.2 * s, cy + 1.0 * s),
+                    (cx - 2.6 * s, cy - 3.2 * s),
+                    (cx, cy - 4.2 * s),
+                    (cx + 2.6 * s, cy - 3.2 * s),
+                    (cx + 4.2 * s, cy + 1.0 * s),
+                    (cx, cy + 3.4 * s),
+                    (cx - 4.2 * s, cy + 1.0 * s),
+                ],
+                accent_rgb,
+            );
+            line(&[(cx, cy - 3.8 * s), (cx, cy + 2.6 * s)], accent_rgb);
+        } else {
+            line(
+                &[
+                    (cx - 4.5 * s, cy),
+                    (cx - 1.2 * s, cy - 3.0 * s),
+                    (cx + 2.2 * s, cy),
+                    (cx - 1.2 * s, cy + 3.0 * s),
+                    (cx - 4.5 * s, cy),
+                ],
+                accent_rgb,
+            );
+            line(
+                &[
+                    (cx + 2.2 * s, cy),
+                    (cx + 4.6 * s, cy - 2.4 * s),
+                    (cx + 4.6 * s, cy + 2.4 * s),
+                    (cx + 2.2 * s, cy),
+                ],
+                accent_rgb,
+            );
+            solid(
+                rect(cx - 2.4 * s, cy - 0.9 * s, 1.6 * s, 1.6 * s),
+                0.8 * s,
+                accent_rgb,
+            );
+        }
     }
     Ok(())
 }
@@ -812,6 +1081,7 @@ fn header(
                 border: color(muted, 0.23),
                 y: drawer.top as f32,
                 fish: !drawer.debug && drawer.controls.len() == 4,
+                beach: f.scene == "beachcombing",
             },
             drawer,
             f,
@@ -1277,6 +1547,7 @@ struct DrawerPaint<'a> {
 
     y: f32,
     fish: bool,
+    beach: bool,
 }
 fn draw_strategy(
     ctx: &DrawerPaint<'_>,
@@ -1483,14 +1754,14 @@ fn draw_strategy(
         muted,
         false,
     )?;
-    text(
-        &drawer.more,
-        rect(427., y + 318., 42., 22.),
-        9.5,
-        bold,
-        sky,
-        true,
-    )?;
+    let more_rect = rect(418., y + 320., 48., 17.);
+    panel(
+        more_rect,
+        8.5,
+        color(sky, if ctx.light { 0.12 } else { 0.14 }),
+        color(sky, 0.30),
+    );
+    text(&drawer.more, more_rect, 9.2, bold, sky, true)?;
 
     Ok(())
 }
@@ -1598,8 +1869,8 @@ fn draw_versions(
         )?;
         text(
             &v.detail,
-            rect(26., top + 39., 356., 25.),
-            10.,
+            rect(26., top + 39., if v.best { 358. } else { 428. }, 25.),
+            9.4,
             medium,
             ink,
             false,
@@ -1615,14 +1886,14 @@ fn draw_versions(
             )?;
         }
     }
-    text(
-        &drawer.more,
-        rect(399., h - 29., 72., 24.),
-        11.,
-        bold,
-        sky,
-        true,
-    )?;
+    let more_rect = rect(418., h - 25., 48., 17.);
+    panel(
+        more_rect,
+        8.5,
+        color(sky, if ctx.light { 0.12 } else { 0.14 }),
+        color(sky, 0.30),
+    );
+    text(&drawer.more, more_rect, 9.2, bold, sky, true)?;
 
     Ok(())
 }
@@ -1648,7 +1919,31 @@ fn draw_history(
         y,
         ..
     } = *ctx;
-    let card = |a| (ctx.panel)(a, 13., color(ctx.surface, 0.45), ctx.border);
+    let card = |a: D2D_RECT_F| -> Result<()> {
+        fill_linear_rect(
+            target,
+            a,
+            13.,
+            &[
+                (0., color(ctx.surface, if ctx.light { 0.56 } else { 0.50 })),
+                (1., color(ctx.surface, if ctx.light { 0.40 } else { 0.36 })),
+            ],
+            true,
+        )?;
+        panel(a, 13., color(0, 0.), ctx.border);
+        fill_linear_rect(
+            target,
+            rect(a.left + 13., a.top + 0.8, (a.right - a.left - 26.).max(20.), 1.0),
+            0.5,
+            &[
+                (0., color(0xffffff, 0.)),
+                (0.5, color(0xffffff, if ctx.light { 0.72 } else { 0.16 })),
+                (1., color(0xffffff, 0.)),
+            ],
+            false,
+        )?;
+        Ok(())
+    };
     let purple = pick(0x9333ea, 0xd8b4fe);
     let red = pick(0xd61b53, 0xff849e);
     let tint = |area, rgb| panel(area, 7., color(rgb, 0.12), color(rgb, 0.18));
@@ -1662,16 +1957,23 @@ fn draw_history(
     )?;
     let extra = h > 555.;
     if !drawer.metrics.is_empty() {
+        let extra_rect = rect(160., y + 45., 86., 18.);
+        panel(
+            extra_rect,
+            9.,
+            color(if extra { sky } else { muted }, if extra { 0.14 } else { 0.08 }),
+            color(if extra { sky } else { muted }, if extra { 0.34 } else { 0.14 }),
+        );
         text(
             if extra {
-                "收起指标  −"
+                "收起指标 −"
             } else {
-                "更多指标  +"
+                "更多指标 +"
             },
-            rect(160., y + 42., 88., 23.),
-            9.,
-            medium,
-            muted,
+            extra_rect,
+            8.8,
+            bold,
+            if extra { sky } else { muted },
             true,
         )?;
     }
@@ -1695,7 +1997,7 @@ fn draw_history(
             true,
         )?;
     }
-    card(rect(15., y + 71., 454., 128.));
+    card(rect(15., y + 71., 454., 128.))?;
     let rate_unit = if history.unit.is_empty() {
         "条/时"
     } else {
@@ -1710,10 +2012,12 @@ fn draw_history(
         false,
     )?;
     if history.average > 0. {
+        let avg_rect = rect(362., y + 78., 96., 16.);
+        panel(avg_rect, 8., color(amber, 0.14), color(amber, 0.28));
         text(
             &format!("均效 {:.1}/时", history.average),
-            rect(355., y + 76., 106., 20.),
-            10.,
+            avg_rect,
+            9.0,
             bold,
             amber,
             true,
@@ -1742,11 +2046,13 @@ fn draw_history(
             "—".into()
         };
         text(&value, rect(x, y + 98., slot, 17.), 9., bold, rgb, true)?;
-        let height = 65. * bar.cph / max;
-        if height > 0. {
-            let width = (slot * 0.6).min(40.);
+        let raw_height = 65. * bar.cph / max;
+        if bar.cph > 0. {
+            let height = raw_height.max(5.0);
+            let width = (slot * 0.6).min(38.);
             let left = x + (slot - width) / 2.;
             let top = y + 180. - height;
+            let bar_rect = rect(left, top, width, height);
             let start = if bar.key == 0 {
                 0x4dc8ff
             } else if bar.selected {
@@ -1756,7 +2062,16 @@ fn draw_history(
             } else {
                 0x94a3b8
             };
-            gradient(target, rect(left, top, width, height), start, rgb, true)?;
+            fill_linear_rect(
+                target,
+                bar_rect,
+                5.0_f32.min(height * 0.5),
+                &[(0., color(start, 0.96)), (1., color(rgb, 0.82))],
+                true,
+            )?;
+            if bar.key == 0 || bar.selected {
+                panel(bar_rect, 5.0_f32.min(height * 0.5), color(0, 0.), color(start, 0.85));
+            }
         }
         let label = if bar.key == 0 {
             "本次 A"
@@ -1781,7 +2096,7 @@ fn draw_history(
             );
         }
     }
-    card(rect(15., y + 207., 454., h - y - 219.));
+    card(rect(15., y + 207., 454., (h - y - 237.).max(80.)))?;
     if drawer.metrics.is_empty() {
         if let Some((label, _)) = drawer.rows.first() {
             text(
@@ -1840,10 +2155,10 @@ fn draw_history(
     for (i, m) in drawer
         .metrics
         .iter()
-        .take(if extra { 6 } else { 4 })
+        .take(if extra { 8 } else { 4 })
         .enumerate()
     {
-        let cy = y + 255. + i as f32 * 36.;
+        let cy = y + 251. + i as f32 * 34.5;
         text(
             m.label,
             rect(25., cy - 10., 52., 20.),
@@ -1897,14 +2212,14 @@ fn draw_history(
         };
         text(&format!("{arrow}{}", m.delta), area, 9., bold, rgb, true)?;
     }
-    text(
-        &drawer.more,
-        rect(401., h - 29., 55., 16.),
-        9.,
-        medium,
-        sky,
-        true,
-    )?;
+    let more_rect = rect(418., h - 25., 48., 17.);
+    panel(
+        more_rect,
+        8.5,
+        color(sky, if ctx.light { 0.12 } else { 0.14 }),
+        color(sky, 0.30),
+    );
+    text(&drawer.more, more_rect, 9.2, bold, sky, true)?;
 
     Ok(())
 }
@@ -1915,7 +2230,6 @@ fn draw_species_panel(
 ) -> Result<()> {
     let DrawerPaint {
         target,
-        h,
         light,
         pick,
         panel,
@@ -1943,7 +2257,7 @@ fn draw_species_panel(
     let purple_ink = pick(0x6b21a8, 0xe9d5ff);
 
     // Main frosted glass species card with subtle top glass specular edge
-    let card_rect = rect(15., y + 190., 454., 180.);
+    let card_rect = rect(15., y + 190., 454., 202.);
     fill_linear_rect(
         target,
         card_rect,
@@ -2061,14 +2375,14 @@ fn draw_species_panel(
         }
     }
 
-    // Fluid 4-segment rarity proportion bar (6px luminous gradient segments + glass sheen)
+    // Fluid 4-segment rarity proportion bar (5.5px luminous gradient segments + glass sheen)
     let bar_x = 25.;
-    let bar_y = y + 221.;
+    let bar_y = y + 220.;
     let bar_w = 434.;
-    let bar_h = 6.;
+    let bar_h = 5.5;
     panel(
         rect(bar_x, bar_y, bar_w, bar_h),
-        3.,
+        2.75,
         color(muted, 0.14),
         color(muted, 0.10),
     );
@@ -2109,14 +2423,14 @@ fn draw_species_panel(
             fill_linear_rect(
                 target,
                 rect(cursor, bar_y, w, bar_h),
-                3.,
+                2.75,
                 &[(0., color(c0, alpha)), (1., color(c1, alpha))],
                 false,
             )?;
             fill_linear_rect(
                 target,
-                rect(cursor + 1., bar_y + 0.5, (w - 2.).max(1.), 1.2),
-                0.6,
+                rect(cursor + 1., bar_y + 0.5, (w - 2.).max(1.), 1.1),
+                0.55,
                 &[(0., color(0xffffff, 0.34)), (1., color(0xffffff, 0.14))],
                 false,
             )?;
@@ -2124,24 +2438,35 @@ fn draw_species_panel(
         }
     }
 
-    // 2-column structured species cards (5 visible rows × 2 columns = 10 items)
+    // Gold / Purple / Radiant drop-rate metrics strip
+    draw_species_rarity_rates(
+        ctx,
+        sp,
+        total_count,
+        fuchsia,
+        fuchsia_ink,
+        gold_ink,
+        purple,
+        purple_ink,
+    )?;
+
+    // 2-column structured species cards (5 visible rows × 2 columns = 10 items) with creature icons
     if sp.items.is_empty() {
         let msg = if total_count == 0 {
             &sp.empty
         } else {
             &sp.empty_filter
         };
-        text(msg, rect(25., y + 274., 434., 42.), 10.5, medium, muted, true)?;
+        text(msg, rect(25., y + 292., 434., 42.), 10.5, medium, muted, true)?;
     } else {
         let col_x = [25., 246.];
         let cell_w = 213.;
-        let cell_h = 22.8;
+        let cell_h = 24.0;
         for (idx, item) in sp.items.iter().take(10).enumerate() {
             let row_idx = idx / 2;
             let col_idx = idx % 2;
             let cx = col_x[col_idx];
-            let ry = y + 234. + row_idx as f32 * 25.4;
-            let cy = ry + cell_h * 0.5;
+            let ry = y + 249. + row_idx as f32 * 26.8;
             let cell = rect(cx, ry, cell_w, cell_h);
 
             let (accent_bar, dot_rgb, name_rgb, bg_left, bg_right, edge_col, count_bg) =
@@ -2189,7 +2514,6 @@ fn draw_species_panel(
 
             fill_linear_rect(target, cell, 7.5, &[(0., bg_left), (1., bg_right)], false)?;
             if item.radiant {
-                // Iridescent holographic border for radiant catches
                 draw_linear_border(
                     target,
                     cell,
@@ -2208,8 +2532,8 @@ fn draw_species_panel(
             // Left 2.5px vertical rarity accent bar
             fill_linear_rect(
                 target,
-                rect(cx + 3.5, ry + 4.5, 2.5, cell_h - 9.),
-                1.25,
+                rect(cx + 3.2, ry + 4.2, 2.4, cell_h - 8.4),
+                1.2,
                 &[
                     (0., color(accent_bar, 0.95)),
                     (1., color(if item.radiant { 0x38bdf8 } else { accent_bar }, 0.65)),
@@ -2217,24 +2541,25 @@ fn draw_species_panel(
                 true,
             )?;
 
-            if item.radiant {
-                fill_radial_glow(
-                    target,
-                    rect(cx + 7., cy - 6., 12., 12.),
-                    6.,
-                    (cx + 13., cy),
-                    (5.5, 5.5),
-                    color(fuchsia, 0.45),
-                    color(fuchsia, 0.),
-                )?;
-            }
-            solid(rect(cx + 10., cy - 2.6, 5.2, 5.2), 2.6, dot_rgb);
+            // Creature icon avatar (19×19 rounded rarity-framed sprite with vector fallback)
+            draw_creature_avatar(
+                target,
+                panel,
+                ctx.line,
+                solid,
+                rect(cx + 8.5, ry + 2.5, 19., 19.),
+                item.icon.as_deref(),
+                dot_rgb,
+                light,
+                item.radiant,
+                ctx.beach,
+            )?;
 
             let badge_width = |tag: &str, min_w: f32, max_w: f32| {
                 (tag.chars()
-                    .map(|c| if c.is_ascii() { 5.2 } else { 9.5 })
+                    .map(|c| if c.is_ascii() { 5.0 } else { 8.6 })
                     .sum::<f32>()
-                    + 8.)
+                    + 7.)
                     .clamp(min_w, max_w)
             };
             let name_left = if item.radiant {
@@ -2243,43 +2568,43 @@ fn draw_species_panel(
                 } else {
                     sp.radiant_badge.as_str()
                 };
-                let badge_w = badge_width(tag, 26., 44.);
-                let badge_rect = rect(cx + 18.5, ry + 4.2, badge_w, 14.4);
+                let badge_w = badge_width(tag, 24., 40.);
+                let badge_rect = rect(cx + 30.5, ry + 4.8, badge_w, 14.4);
                 fill_linear_rect(
                     target,
                     badge_rect,
-                    4.5,
+                    4.2,
                     &[
                         (0., color(0xd946ef, if light { 0.24 } else { 0.34 })),
                         (1., color(0x8b5cf6, if light { 0.18 } else { 0.26 })),
                     ],
                     false,
                 )?;
-                panel(badge_rect, 4.5, color(0, 0.), color(fuchsia_hi, 0.55));
-                text(tag, badge_rect, 7.6, bold, fuchsia_ink, true)?;
-                cx + 21.5 + badge_w
+                panel(badge_rect, 4.2, color(0, 0.), color(fuchsia_hi, 0.55));
+                text(tag, badge_rect, 7.4, bold, fuchsia_ink, true)?;
+                cx + 33.5 + badge_w
             } else {
-                cx + 18.5
+                cx + 31.0
             };
 
-            let chip_x = cx + 127.;
-            let chip_w = 29.;
+            let chip_x = cx + 131.;
+            let chip_w = 27.;
             text(
                 &item.name,
-                rect(name_left, ry, (chip_x - name_left - 3.).max(32.), cell_h),
-                9.6,
+                rect(name_left, ry, (chip_x - name_left - 3.).max(28.), cell_h),
+                9.5,
                 bold,
                 name_rgb,
                 false,
             )?;
 
             // Subtle structured count chip
-            let chip_rect = rect(chip_x, ry + 3.8, chip_w, 15.2);
+            let chip_rect = rect(chip_x, ry + 4.4, chip_w, 15.2);
             panel(chip_rect, 4.8, count_bg, color(0, 0.));
             text(
                 &format!("×{}", item.count),
                 chip_rect,
-                8.8,
+                8.6,
                 bold,
                 if item.radiant { fuchsia_ink } else { ink },
                 true,
@@ -2288,15 +2613,196 @@ fn draw_species_panel(
             let priced = item.revenue.starts_with('≈');
             text_right(
                 &item.revenue,
-                rect(cx + 158., ry, 49., cell_h),
-                9.2,
+                rect(cx + 159., ry, 48., cell_h),
+                9.0,
                 bold,
                 if priced { amber } else { muted },
             )?;
         }
     }
 
-    // Subtle horizontal gradient hairline divider above bottom summary bar
+    // Subtle horizontal gradient hairline divider + bottom summary bar
+    draw_species_latest_footer(
+        ctx,
+        drawer,
+        sp,
+        fuchsia,
+        fuchsia_hi,
+        fuchsia_ink,
+        gold_hi,
+        gold_ink,
+        purple,
+        purple_ink,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_species_rarity_rates(
+    ctx: &DrawerPaint<'_>,
+    sp: &crate::SpeciesPanel,
+    total_count: u64,
+    fuchsia: u32,
+    fuchsia_ink: u32,
+    gold_ink: u32,
+    purple: u32,
+    purple_ink: u32,
+) -> Result<()> {
+    let DrawerPaint {
+        light,
+        panel,
+        solid,
+        text,
+        text_right,
+        bold,
+        medium,
+        muted,
+        amber,
+        y,
+        ..
+    } = *ctx;
+    let rate_y = y + 229.;
+    let gold_n = if sp.gold_total > 0 {
+        sp.gold_total
+    } else {
+        sp.counts[1]
+    };
+    let purple_n = if sp.purple_total > 0 {
+        sp.purple_total
+    } else {
+        sp.counts[2]
+    };
+    let radiant_n = sp.counts[0];
+    let pct_str = |n: u64| -> String {
+        if total_count > 0 {
+            format!("{:.1}%", ((n as f64 / total_count as f64) * 100.).min(100.))
+        } else {
+            "—".into()
+        }
+    };
+    let mut rx = 25.;
+    let rate_chips: Vec<(String, u32, u32, bool)> = vec![
+        (format!("出金 {}", pct_str(gold_n)), amber, gold_ink, gold_n > 0),
+        (
+            format!("出紫 {}", pct_str(purple_n)),
+            purple,
+            purple_ink,
+            purple_n > 0,
+        ),
+    ];
+    for (label, dot_col, ink_col, active_val) in rate_chips {
+        let cw = (label
+            .chars()
+            .map(|c| if c.is_ascii() { 5.2 } else { 9.0 })
+            .sum::<f32>()
+            + 18.)
+            .clamp(66., 112.);
+        let cr = rect(rx, rate_y, cw, 15.);
+        panel(
+            cr,
+            7.5,
+            color(
+                if active_val { dot_col } else { muted },
+                if active_val {
+                    if light { 0.11 } else { 0.14 }
+                } else {
+                    0.07
+                },
+            ),
+            color(
+                if active_val { dot_col } else { muted },
+                if active_val { 0.30 } else { 0.12 },
+            ),
+        );
+        solid(
+            rect(rx + 5.5, rate_y + 5.2, 4.6, 4.6),
+            2.3,
+            if active_val { dot_col } else { muted },
+        );
+        text(
+            &label,
+            rect(rx + 12., rate_y, cw - 15., 15.),
+            8.4,
+            bold,
+            if active_val { ink_col } else { muted },
+            false,
+        )?;
+        rx += cw + 6.;
+    }
+    if radiant_n > 0 {
+        let label = format!(
+            "{} {}",
+            if sp.radiant_badge.is_empty() {
+                "焕彩"
+            } else {
+                sp.radiant_badge.as_str()
+            },
+            pct_str(radiant_n)
+        );
+        let cw = (label
+            .chars()
+            .map(|c| if c.is_ascii() { 5.2 } else { 9.0 })
+            .sum::<f32>()
+            + 18.)
+            .clamp(68., 118.);
+        let cr = rect(rx, rate_y, cw, 15.);
+        panel(
+            cr,
+            7.5,
+            color(fuchsia, if light { 0.14 } else { 0.18 }),
+            color(fuchsia, 0.42),
+        );
+        solid(rect(rx + 5.5, rate_y + 5.2, 4.6, 4.6), 2.3, fuchsia);
+        text(
+            &label,
+            rect(rx + 12., rate_y, cw - 15., 15.),
+            8.4,
+            bold,
+            fuchsia_ink,
+            false,
+        )?;
+    }
+    if total_count > 0 {
+        let combined = (gold_n + purple_n).min(total_count);
+        text_right(
+            &format!("金紫合计 {:.1}%", (combined as f64 / total_count as f64) * 100.),
+            rect(340., rate_y, 119., 15.),
+            8.4,
+            medium,
+            muted,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_species_latest_footer(
+    ctx: &DrawerPaint<'_>,
+    drawer: &crate::Drawer,
+    sp: &crate::SpeciesPanel,
+    fuchsia: u32,
+    fuchsia_hi: u32,
+    fuchsia_ink: u32,
+    gold_hi: u32,
+    gold_ink: u32,
+    purple: u32,
+    purple_ink: u32,
+) -> Result<()> {
+    let DrawerPaint {
+        target,
+        h,
+        light,
+        panel,
+        solid,
+        text,
+        text_right,
+        bold,
+        medium,
+        ink,
+        muted,
+        sky,
+        amber,
+        ..
+    } = *ctx;
     let badge_width = |tag: &str, min_w: f32, max_w: f32| {
         (tag.chars()
             .map(|c| if c.is_ascii() { 5.2 } else { 9.5 })
@@ -2318,7 +2824,7 @@ fn draw_species_panel(
         false,
     )?;
 
-    // Bottom summary bar: [最新] time [焕彩] name   |   catchRate summary   |   [更多]
+    // Bottom summary bar: [最新] time [avatar] [焕彩] name   |   catchRate summary   |   [更多]
     if !sp.latest_name.is_empty() {
         let latest_tag = if sp.latest_badge.is_empty() {
             "最新"
@@ -2344,6 +2850,28 @@ fn draw_species_panel(
             text(&sp.latest_time, rect(nx, fy, 33., 21.), 9.0, medium, muted, false)?;
             nx += 35.;
         }
+        let latest_accent = if sp.latest_radiant {
+            fuchsia
+        } else if sp.latest_rarity == "gold" {
+            amber
+        } else if sp.latest_rarity == "purple" {
+            purple
+        } else {
+            sky
+        };
+        draw_creature_avatar(
+            target,
+            panel,
+            ctx.line,
+            solid,
+            rect(nx, fy + 2.5, 16., 16.),
+            sp.latest_icon.as_deref(),
+            latest_accent,
+            light,
+            sp.latest_radiant,
+            ctx.beach,
+        )?;
+        nx += 20.;
         if sp.latest_radiant {
             let tag = if sp.radiant_badge.is_empty() {
                 "焕彩"
@@ -2412,7 +2940,6 @@ fn draw_trend_and_rows(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer) -> Result<
         light,
         panel,
         solid,
-        line,
         text,
         bold,
         medium,
@@ -2479,14 +3006,14 @@ fn draw_trend_and_rows(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer) -> Result<
                 rect(x, y + 49., 79., 17.),
                 8.5,
                 if active {
-                    color(palette[i], if light { 0.10 } else { 0.12 })
+                    color(palette[i], if light { 0.11 } else { 0.13 })
                 } else {
-                    color(surface, 0.5)
+                    color(surface, 0.35)
                 },
                 if active {
-                    color(palette[i], 0.34)
+                    color(palette[i], 0.36)
                 } else {
-                    border
+                    color(muted, 0.16)
                 },
             );
             solid(
@@ -2502,6 +3029,14 @@ fn draw_trend_and_rows(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer) -> Result<
                 if active { ink } else { muted },
                 true,
             )?;
+            if !active {
+                panel(
+                    rect(x + 21., y + 57.2, 46., 1.0),
+                    0.5,
+                    color(muted, 0.58),
+                    color(0, 0.),
+                );
+            }
         }
         let pts = &drawer.trend;
         if pts.is_empty() {
@@ -2518,20 +3053,58 @@ fn draw_trend_and_rows(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer) -> Result<
                 (pts.iter().fold(10_f32, |m, p| m.max(p[1]).max(p[2])) * 1.15 / 10.).ceil() * 10.;
             let count =
                 (pts.iter().fold(6_f32, |m, p| m.max(p[3]).max(p[4])) * 1.18 / 5.).ceil() * 5.;
+            // Dual Y-axis unit micro-labels (matching v0.3.0-beta.2 IslandTrendChart)
+            if !drawer.unit.is_empty() {
+                text(
+                    &drawer.unit,
+                    rect(18., y + 66., 40., 12.),
+                    7.8,
+                    medium,
+                    muted,
+                    true,
+                )?;
+            }
+            let right_unit = if drawer.count_unit.is_empty() {
+                if ctx.beach { "只" } else { "条" }
+            } else {
+                drawer.count_unit.as_str()
+            };
+            text(
+                right_unit,
+                rect(424., y + 66., 38., 12.),
+                7.8,
+                medium,
+                muted,
+                true,
+            )?;
+            let grid_dash = make_dash_style(d2d, &[3.0, 3.0])?;
             for n in 0..=2 {
                 let a = n as f32 / 2.;
-                let gy = y + 153. - a * 75.;
-                panel(
-                    rect(61., gy, 362., 1.),
-                    0.,
-                    color(muted, if n == 0 { 0.24 } else { 0.13 }),
-                    color(0, 0.),
-                );
-                for (x, peak) in [(20., rate), (424., count)] {
+                let gy = y + 155. - a * 73.;
+                if n == 0 {
+                    panel(
+                        rect(58., gy, 368., 1.),
+                        0.,
+                        color(muted, 0.24),
+                        color(0, 0.),
+                    );
+                } else {
+                    unsafe {
+                        let gbrush = target.CreateSolidColorBrush(&color(muted, 0.16), None)?;
+                        target.DrawLine(
+                            d2d_point!(58., gy),
+                            d2d_point!(426., gy),
+                            &gbrush,
+                            1.0,
+                            &grid_dash,
+                        );
+                    }
+                }
+                for (x, peak) in [(18., rate), (426., count)] {
                     text(
                         &format!("{:.0}", a * peak),
-                        rect(x, gy - 8., 38., 16.),
-                        9.,
+                        rect(x, gy - 7.5, 38., 15.),
+                        8.6,
                         medium,
                         muted,
                         true,
@@ -2542,87 +3115,109 @@ fn draw_trend_and_rows(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer) -> Result<
                 if pts.len() == 1 {
                     242.
                 } else {
-                    61. + 362. * i as f32 / (pts.len() - 1) as f32
+                    58. + 368. * i as f32 / (pts.len() - 1) as f32
                 }
             };
             for (i, p) in pts.iter().enumerate() {
+                let is_hovered = drawer.point == Some(i);
                 text(
                     &format!("{:02}:00", p[0] as u32),
-                    rect(px(i) - 18., y + 156., 36., 17.),
-                    9.,
-                    medium,
-                    muted,
+                    rect(px(i) - 18., y + 158., 36., 16.),
+                    8.6,
+                    if is_hovered { bold } else { medium },
+                    if is_hovered { ink } else { muted },
                     true,
                 )?;
             }
+            let series_styles: [(f32, Option<&[f32]>); 4] = [
+                (2.0, None),
+                (1.6, Some(&[4.0, 3.0])),
+                (1.5, None),
+                (1.35, Some(&[3.0, 2.5])),
+            ];
             for (k, &rgb) in palette.iter().enumerate() {
                 if drawer.hidden & (1 << k) != 0 {
                     continue;
                 }
-                let mut curve = Vec::new();
-                let mut prev = None;
-                for (i, p) in pts.iter().enumerate() {
-                    let x = px(i);
-                    let v = y + 153. - 75. * p[k + 1] / if k < 2 { rate } else { count };
-                    if let Some((a, b)) = prev {
-                        for j in 1..=12 {
-                            let t = j as f32 / 12.;
-                            curve.push((a + (x - a) * t, b + (v - b) * t * t * (3. - 2. * t)));
-                        }
-                    } else {
-                        curve.push((x, v));
-                    }
-                    prev = Some((x, v));
-                }
-                if k < 2 && curve.len() >= 2 {
-                    fill_trend_area(
+                let coords: Vec<(f32, f32)> = pts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let x = px(i);
+                        let denom = if k < 2 { rate } else { count };
+                        let v = y + 155. - 73. * (p[k + 1] / denom).clamp(0., 1.);
+                        (x, v)
+                    })
+                    .collect();
+                if k < 2 && coords.len() >= 2 {
+                    fill_smooth_trend_area(
                         target,
                         d2d,
-                        &curve,
-                        y + 153.,
-                        y + 78.,
+                        &coords,
+                        y + 155.,
+                        y + 82.,
                         rgb,
                         if k == 0 {
-                            if light { 0.16 } else { 0.18 }
+                            if light { 0.22 } else { 0.24 }
                         } else if light {
-                            0.11
+                            0.09
                         } else {
-                            0.12
+                            0.10
                         },
                     )?;
                 }
-                if curve.len() >= 2 {
-                    line(&curve, rgb);
+                let (stroke_w, dash) = series_styles[k];
+                if coords.len() >= 2 {
+                    stroke_smooth_trend_line(target, d2d, &coords, rgb, 0.96, stroke_w, dash)?;
                 }
-                for (i, p) in pts.iter().enumerate() {
-                    let x = px(i);
-                    let v = y + 153. - 75. * p[k + 1] / if k < 2 { rate } else { count };
+                let last_idx = coords.len().saturating_sub(1);
+                for (i, &(x, v)) in coords.iter().enumerate() {
+                    let emphasized = drawer.point == Some(i) || (drawer.point.is_none() && i == last_idx && k == 0);
+                    let halo = if emphasized { 5.4 } else { 3.6 };
+                    let dot = if emphasized { 2.7 } else { 2.0 };
                     panel(
-                        rect(x - 4., v - 4., 8., 8.),
-                        4.,
-                        color(rgb, 0.24),
+                        rect(x - halo, v - halo, halo * 2., halo * 2.),
+                        halo,
+                        color(rgb, if emphasized { 0.34 } else { 0.20 }),
                         color(0, 0.),
                     );
-                    solid(rect(x - 2.2, v - 2.2, 4.4, 4.4), 2.2, rgb);
-                    solid(rect(x - 0.9, v - 0.9, 1.8, 1.8), 0.9, 0xffffff);
+                    solid(rect(x - dot, v - dot, dot * 2., dot * 2.), dot, rgb);
+                    solid(rect(x - 0.85, v - 0.85, 1.7, 1.7), 0.85, 0xffffff);
                 }
             }
             if let Some(i) = drawer.point.filter(|i| *i < pts.len()) {
                 let p = pts[i];
-                line(&[(px(i), y + 72.), (px(i), y + 155.)], muted);
-                let left = if px(i) < 242. { 164. } else { 20. };
+                let guide_dash = make_dash_style(d2d, &[3.0, 2.5])?;
+                unsafe {
+                    let gbrush = target.CreateSolidColorBrush(&color(sky, 0.55), None)?;
+                    target.DrawLine(
+                        d2d_point!(px(i), y + 74.),
+                        d2d_point!(px(i), y + 157.),
+                        &gbrush,
+                        1.1,
+                        &guide_dash,
+                    );
+                }
+                let left = if px(i) < 242. { 158. } else { 60. };
+                let tip_rect = rect(left, y + 76., 264., 46.);
                 panel(
-                    rect(left, y + 76., 300., 46.),
-                    8.,
-                    color(surface, 0.98),
-                    border,
+                    tip_rect,
+                    9.,
+                    color(if light { 0xffffff } else { 0x0c1424 }, 0.96),
+                    color(sky, if light { 0.32 } else { 0.42 }),
+                );
+                panel(
+                    rect(left + 6., y + 82., 36., 34.),
+                    6.,
+                    color(sky, 0.14),
+                    color(sky, 0.28),
                 );
                 text(
                     &format!("{:02}:00", p[0] as u32),
-                    rect(left + 2., y + 77., 42., 44.),
-                    10.,
+                    rect(left + 6., y + 82., 36., 34.),
+                    9.2,
                     bold,
-                    ink,
+                    sky,
                     true,
                 )?;
                 for k in 0..4 {
@@ -2630,20 +3225,26 @@ fn draw_trend_and_rows(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer) -> Result<
                     let value = if k < 2 {
                         format!("{:.1}{}", p[k + 1], drawer.unit)
                     } else {
-                        p[k + 1].to_string()
+                        format!("{:.0}", p[k + 1])
                     };
+                    let kx = left + 47. + (k % 2) as f32 * 106.;
+                    let ky = y + 79. + (k / 2) as f32 * 20.;
+                    solid(rect(kx, ky + 7., 4.2, 4.2), 2.1, palette[k]);
                     text(
-                        &format!("{label} {value}"),
-                        rect(
-                            left + 45. + (k % 2) as f32 * 126.,
-                            y + 77. + (k / 2) as f32 * 22.,
-                            125.,
-                            21.,
-                        ),
-                        9.,
+                        label,
+                        rect(kx + 7., ky, 44., 18.),
+                        8.2,
+                        medium,
+                        muted,
+                        false,
+                    )?;
+                    text(
+                        &value,
+                        rect(kx + 50., ky, 54., 18.),
+                        8.8,
                         bold,
-                        ink,
-                        true,
+                        palette[k],
+                        false,
                     )?;
                 }
             }
@@ -2872,18 +3473,37 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
         draw_trend_and_rows(ctx, drawer)?;
     }
     if drawer.menu {
-        panel(
-            rect(18., y + 4., 448., 36.),
-            12.,
-            color(surface, 1.),
-            border,
-        );
+        // Sleek floating glass quick-action pill anchored at bottom-right above "更多"
+        // so the top 4-tab switcher is never obscured.
+        let menu_rect = rect(152., ctx.h - 66., 314., 32.);
+        fill_linear_rect(
+            ctx.target,
+            menu_rect,
+            10.,
+            &[
+                (0., color(surface, if ctx.light { 0.97 } else { 0.96 })),
+                (1., color(pick(0xf1f5f9, 0x0f172a), 0.96)),
+            ],
+            true,
+        )?;
+        panel(menu_rect, 10., color(0, 0.), color(sky, if ctx.light { 0.34 } else { 0.40 }));
+        fill_linear_rect(
+            ctx.target,
+            rect(164., ctx.h - 65.2, 290., 1.0),
+            0.5,
+            &[
+                (0., color(0xffffff, 0.)),
+                (0.5, color(0xffffff, if ctx.light { 0.80 } else { 0.22 })),
+                (1., color(0xffffff, 0.)),
+            ],
+            false,
+        )?;
         let labels = if drawer.more.chars().any(|c| ('一'..='鿿').contains(&c)) {
             [
                 "返回顶部",
                 if f.locked { "解锁" } else { "锁定" },
                 "收起",
-                "关闭菜单",
+                "关闭",
             ]
         } else {
             [
@@ -2893,13 +3513,22 @@ fn draw_drawer(ctx: &DrawerPaint<'_>, drawer: &crate::Drawer, f: &Capsule) -> Re
                 "Close",
             ]
         };
+        let seg_w = 314. / 4.;
         for (i, label) in labels.iter().enumerate() {
+            if i > 0 {
+                panel(
+                    rect(152. + i as f32 * seg_w, ctx.h - 58., 1., 16.),
+                    0.5,
+                    color(muted, 0.22),
+                    color(0, 0.),
+                );
+            }
             text(
                 label,
-                rect(18. + i as f32 * 112., y + 4., 112., 36.),
-                11.,
+                rect(152. + i as f32 * seg_w, ctx.h - 66., seg_w, 32.),
+                9.8,
                 bold,
-                ink,
+                if i == 3 { muted } else { ink },
                 true,
             )?;
         }

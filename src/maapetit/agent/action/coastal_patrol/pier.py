@@ -1,26 +1,36 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import math
+
 import numpy as np
-from maapetit.agent.img_types import Frame
-from maapetit.agent.coastal_ai import PierDetected
+
+from maapetit.agent.coastal_ai import PierDetected, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     CoastalPierLocalizer,
     PierPose,
     PierVoAnchor,
+    get_coastal_pier_localizer,
     is_pose_on_pier_deck,
     pier_world_delta_to_keys,
     pier_yaw_align_dx,
     plan_pier_bypass_waypoints,
 )
-from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+from maapetit.agent.coastal_vision import (
+    CoastalAdaptiveTracker,
+    analyze_coastline,
+    coastal_scene_motion,
+    extend_ocean_with_surf,
+    segment_coastal_scene,
+)
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.game_view import horizontal_scale_of
 from maapetit.agent.game_keys import Binding
+from maapetit.agent.game_view import horizontal_scale_of
+from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.navigation.controller import ForegroundInput
+from maapetit.agent.task_control import task_time
+
+from .host import CoastalPatrolHost
 from .steering import (
     _hs_kwargs,
     _tracker_px_per_deg_kwargs,
@@ -28,12 +38,9 @@ from .steering import (
     _pier_return_shoreline_reacquired,
 )
 
-if TYPE_CHECKING:
-    from ..coastal_fishing import CoastalFishingAction
-
 
 def _bypass_pier_with_pose(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -57,8 +64,6 @@ def _bypass_pier_with_pose(
 
         Returns `"ok" | "blocked" | "lost" | "stopped"`.
         """
-    from .. import coastal_fishing as action
-
     fwd_b = adapter.bindings.get("forward")
     inland_key = "right" if ocean_side == "left" else "left"
     seaward_key = "left" if ocean_side == "left" else "right"
@@ -83,7 +88,7 @@ def _bypass_pier_with_pose(
     held_set: set[Binding] = set()
     last_valid_keys: set[Binding] = set()
     prev_f = runtime.capture()
-    t_start = action.task_time.monotonic()
+    t_start = task_time.monotonic()
     last_pose_at = t_start
     player_feet_y = 420.0
 
@@ -138,31 +143,31 @@ def _bypass_pier_with_pose(
             runtime.sleep(0.09)
             if runtime.stopped:
                 return "stopped"
-            now_t = action.task_time.monotonic()
+            now_t = task_time.monotonic()
             if (now_t - t_start) >= 11.0:
                 break
 
             cur_f = runtime.capture()
-            oc_c, pr_c = action.segment_coastal_scene(
+            oc_c, pr_c = segment_coastal_scene(
                 cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
-            p_st = action.analyze_pier_obstacle(pr_c)
+            p_st = analyze_pier_obstacle(pr_c)
             # Use surf-extended ocean for shoreline-lane reacquisition once the pier has
             # scrolled off screen so wide daytime surf foam never delays return exit.
             coast_oc = (
-                action.extend_ocean_with_surf(
+                extend_ocean_with_surf(
                     cur_f, oc_c, pier_mask=pr_c, **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
                 if p_st.total_px < 3500
                 else oc_c
             )
-            coast_c = action.analyze_coastline(
+            coast_c = analyze_coastline(
                 cur_f,
                 ocean_side,
                 desired_offset_px=desired_offset_px,
                 ocean_mask=coast_oc,
             )
-            mot = action.coastal_scene_motion(
+            mot = coastal_scene_motion(
                 prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c,
                 **_hs_kwargs(horizontal_scale_of(runtime)),
             )
@@ -426,7 +431,7 @@ def _bypass_pier_with_pose(
         vo_note = f", vo={vo_hits}" if vo_hits > 0 else ""
         runtime.log(
             f"码头 3-DOF 位姿中途丢失（最后位姿=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
-                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}{vo_note}, 耗时={action.task_time.monotonic() - t_start:.2f}s）。",
+                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}{vo_note}, 耗时={task_time.monotonic() - t_start:.2f}s）。",
             detail=True,
         )
         return "lost"
@@ -434,25 +439,25 @@ def _bypass_pier_with_pose(
         runtime.log(
             f"码头 3-DOF 绕行受阻退出（pos=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
                 f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}, mot={last_mot:.1f}, "
-                f"耗时={action.task_time.monotonic() - t_start:.2f}s）。",
+                f"耗时={task_time.monotonic() - t_start:.2f}s）。",
             detail=True,
         )
         return "blocked"
     if reacquired:
         return "ok"
     final_f = runtime.capture()
-    final_oc, final_pr = action.segment_coastal_scene(
+    final_oc, final_pr = segment_coastal_scene(
         final_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
     )
-    final_p = action.analyze_pier_obstacle(final_pr)
+    final_p = analyze_pier_obstacle(final_pr)
     final_coast_oc = (
-        action.extend_ocean_with_surf(
+        extend_ocean_with_surf(
             final_f, final_oc, pier_mask=final_pr, **_hs_kwargs(horizontal_scale_of(runtime)),
         )
         if final_p.total_px < 3500
         else final_oc
     )
-    final_coast = action.analyze_coastline(
+    final_coast = analyze_coastline(
         final_f,
         ocean_side,
         desired_offset_px=desired_offset_px,
@@ -463,14 +468,14 @@ def _bypass_pier_with_pose(
         runtime.log(
             f"码头 3-DOF 绕行超时退出（pos=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
                 f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}, "
-                f"oc={final_coast.ocean_ratio:.2f}, pier={final_p.total_px}, 耗时={action.task_time.monotonic() - t_start:.2f}s）。",
+                f"oc={final_coast.ocean_ratio:.2f}, pier={final_p.total_px}, 耗时={task_time.monotonic() - t_start:.2f}s）。",
             detail=True,
         )
     return "ok" if ok_timeout else "blocked"
 
 
 def _bypass_pier_obstacle(
-    self: CoastalFishingAction,
+    self: CoastalPatrolHost,
     runtime: Runtime,
     adapter: ForegroundInput,
     ocean_side: str,
@@ -493,8 +498,6 @@ def _bypass_pier_obstacle(
         Returns True when the pier is cleared and the shoreline is re-acquired; returns False
         if physically blocked so the caller falls back to `_turn_around`.
         """
-    from .. import coastal_fishing as action
-
     adapter.release()
     fwd_b = adapter.bindings.get("forward")
     inland_key = "right" if ocean_side == "left" else "left"
@@ -505,7 +508,7 @@ def _bypass_pier_obstacle(
     # Prefer metric 3-DOF Bird's-Eye SIFT pier pose bypass when available and locked.
     self._last_pier_bypass_mode = "blocked"
     pose_lost_midway = False
-    pier_loc = action.get_coastal_pier_localizer()
+    pier_loc = get_coastal_pier_localizer()
 
     def _probe_pier_pose(frame: Frame, ocean_mask: Frame) -> tuple[PierPose | None, PierVoAnchor | None]:
         if pier_loc is None:
@@ -545,10 +548,10 @@ def _bypass_pier_obstacle(
             # Refresh live feet-on-pier state after 3-DOF motion so Step 0 never backs up on stale data.
             fresh_f = runtime.capture()
             if fresh_f.size > 0:
-                _, fresh_pr = action.segment_coastal_scene(
+                _, fresh_pr = segment_coastal_scene(
                     fresh_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
-                fresh_p = action.analyze_pier_obstacle(fresh_pr)
+                fresh_p = analyze_pier_obstacle(fresh_pr)
                 near_feet_px = fresh_p.near_feet_px if isinstance(fresh_p, PierDetected) else 0
 
     player_x = 640.0
@@ -568,22 +571,22 @@ def _bypass_pier_obstacle(
     if near_feet_px >= 12000:
         back_b = adapter.bindings.get("backward")
         prev_b = runtime.capture()
-        t_b0 = action.task_time.monotonic()
+        t_b0 = task_time.monotonic()
         back_stalls = 0
         adapter._down(back_b)
         try:
-            while not runtime.stopped and (action.task_time.monotonic() - t_b0) < 1.4:
+            while not runtime.stopped and (task_time.monotonic() - t_b0) < 1.4:
                 runtime.sleep(0.14)
                 if runtime.stopped:
                     break
                 cur_b = runtime.capture()
-                oc_b, pr_b = action.segment_coastal_scene(
+                oc_b, pr_b = segment_coastal_scene(
                     cur_b, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
-                p_b = action.analyze_pier_obstacle(pr_b)
+                p_b = analyze_pier_obstacle(pr_b)
                 if not isinstance(p_b, PierDetected) or p_b.near_feet_px < 4000:
                     break
-                if action.coastal_scene_motion(
+                if coastal_scene_motion(
                     prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b,
                     **_hs_kwargs(horizontal_scale_of(runtime)),
                 ) < 1.1:
@@ -620,7 +623,7 @@ def _bypass_pier_obstacle(
     inland_moved_s = 1.0 if pose_lost_midway else 0.0
     prev_f = runtime.capture()
     stall_ticks = 0
-    t_last = action.task_time.monotonic()
+    t_last = task_time.monotonic()
     t_start = t_last
     # If frame 0 triggered slightly far away (e.g. 38k-48k px at sunset/night on ocean_side="right")
     # and missed the cold entry threshold, re-probe 3-DOF periodically throughout Phase 1 as the
@@ -632,17 +635,17 @@ def _bypass_pier_obstacle(
     try:
         while not runtime.stopped:
             cur_f = runtime.capture()
-            now_t = action.task_time.monotonic()
+            now_t = task_time.monotonic()
             dt = max(0.0, now_t - t_last)
             t_last = now_t
             if fwd_b in held_set:
                 forward_s += dt
 
-            oc_c, pr_c = action.segment_coastal_scene(
+            oc_c, pr_c = segment_coastal_scene(
                 cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
-            p_st = action.analyze_pier_obstacle(pr_c)
-            mot = action.coastal_scene_motion(
+            p_st = analyze_pier_obstacle(pr_c)
+            mot = coastal_scene_motion(
                 prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c,
                 **_hs_kwargs(horizontal_scale_of(runtime)),
             )
@@ -705,7 +708,7 @@ def _bypass_pier_obstacle(
                     inland_moved_s = max(inland_moved_s, 1.0)
                     stall_ticks = 0
                     runtime.log("码头 3-DOF 位姿中途丢失，平滑切回分割轮廓绕行兜底。", detail=True)
-                    t_last = action.task_time.monotonic()
+                    t_last = task_time.monotonic()
                     t_start = t_last
                     prev_f = runtime.capture()
                     continue
@@ -796,28 +799,28 @@ def _bypass_pier_obstacle(
         reacquired = False
         ret_stall = 0
         ret_budget_s = max(3.0, min(4.5, inland_moved_s + 1.2))
-        t_ret = action.task_time.monotonic()
+        t_ret = task_time.monotonic()
         while not runtime.stopped:
             cur_f = runtime.capture()
-            now_t = action.task_time.monotonic()
-            oc_c, pr_c = action.segment_coastal_scene(
+            now_t = task_time.monotonic()
+            oc_c, pr_c = segment_coastal_scene(
                 cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
             )
-            p_st = action.analyze_pier_obstacle(pr_c)
+            p_st = analyze_pier_obstacle(pr_c)
             coast_oc = (
-                action.extend_ocean_with_surf(
+                extend_ocean_with_surf(
                     cur_f, oc_c, pier_mask=pr_c, **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
                 if p_st.total_px < 3500
                 else oc_c
             )
-            coast_c = action.analyze_coastline(
+            coast_c = analyze_coastline(
                 cur_f,
                 ocean_side,
                 desired_offset_px=desired_offset_px,
                 ocean_mask=coast_oc,
             )
-            mot = action.coastal_scene_motion(
+            mot = coastal_scene_motion(
                 prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c,
                 **_hs_kwargs(horizontal_scale_of(runtime)),
             )
@@ -858,10 +861,10 @@ def _bypass_pier_obstacle(
         return False
 
     final_f = runtime.capture()
-    final_oc, _ = action.segment_coastal_scene(
+    final_oc, _ = segment_coastal_scene(
         final_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
     )
-    final_coast = action.analyze_coastline(
+    final_coast = analyze_coastline(
         final_f,
         ocean_side,
         desired_offset_px=desired_offset_px,

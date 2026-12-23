@@ -1,7 +1,7 @@
 import re
 
-from maapetit import mcp
-from . import ToolError, read_json
+import maapetit.mcp.shared as shared
+from .shared import ToolError, read_json
 
 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -52,13 +52,13 @@ def _slug_from_manual_path(path, docs_zh):
 
 
 def _load_structured_manual_pages():
-    docs_zh = mcp.ROOT / "docs" / "zh-cn"
+    docs_zh = shared.ROOT / "docs" / "zh-cn"
     manual_dir = docs_zh / "manual"
     if not manual_dir.is_dir():
         return []
     ordered = []
     seen = set()
-    nav_path = mcp.ROOT / "docs" / "nav.json"
+    nav_path = shared.ROOT / "docs" / "nav.json"
     if nav_path.is_file():
         nav = read_json(nav_path)
         for group in nav.get("sections", []):
@@ -89,7 +89,7 @@ def _load_structured_manual_pages():
         seen.add(resolved)
         ordered.append((resolved, _slug_from_manual_path(path, docs_zh), None))
     pages = []
-    root_resolved = mcp.ROOT.resolve()
+    root_resolved = shared.ROOT.resolve()
     for path, slug, nav_title in ordered:
         text = path.read_text(encoding="utf-8-sig")
         h1, h2_sections = _parse_markdown_headings(text)
@@ -121,7 +121,7 @@ def _match_text(candidates, key, *, prefix):
 
 def _read_legacy_manual(wanted):
     # 同时兼容单测只 patch ROOT 或只 patch MANUAL 两种方式
-    manual_path = mcp.MANUAL if mcp.MANUAL != mcp._DEFAULT_MANUAL else mcp.ROOT / "docs" / "manual.md"
+    manual_path = shared.MANUAL if shared.MANUAL != shared._DEFAULT_MANUAL else shared.ROOT / "docs" / "manual.md"
     if not manual_path.is_file():
         raise ToolError(f"未找到用户手册文件：{manual_path}")
     text = manual_path.read_text(encoding="utf-8-sig")

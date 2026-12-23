@@ -1,9 +1,9 @@
 import type { OptionValue } from './interface';
-import { isTauri, isWindowsOS } from '@/utils/paths';
+import { isLinuxOS, isTauri, isWindowsOS } from '@/utils/paths';
 
 export type ExplorationCategory = 'explore' | 'activity' | 'claim';
 
-export const agentExplorationFeatures = [
+const allAgentFeatures = [
   {
     key: 'AssistDialogue',
     category: 'explore' as ExplorationCategory,
@@ -89,6 +89,13 @@ export const agentExplorationFeatures = [
     defaultValue: false,
   },
   {
+    key: 'AssistFertilizerReminder',
+    category: 'activity' as ExplorationCategory,
+    label: '配肥提醒',
+    description: '手动点击「开始配肥」后自动计时，在肥料桶查看进度，到期通过已配置的渠道提醒。',
+    defaultValue: false,
+  },
+  {
     key: 'AssistFootprints',
     category: 'claim' as ExplorationCategory,
     label: '络米足迹自动领取',
@@ -104,11 +111,18 @@ export const agentExplorationFeatures = [
   },
 ] as const;
 
+// Wayland controllers cannot verify a foreground mouse click. Preserve the saved
+// preference when a configuration is opened on a different platform.
+export const canObserveFertilizer = typeof window === 'undefined' || !isTauri() || !isLinuxOS();
+export const agentExplorationFeatures = allAgentFeatures.filter(
+  feature => feature.key !== 'AssistFertilizerReminder' || canObserveFertilizer,
+);
+
 // Desktop-only preference. Do not send a timer or a mute flag to the MaaFramework pipeline.
 export const canRemindStarOrder = typeof window !== 'undefined' && isTauri() && isWindowsOS();
 // All clients round-trip the same preferences. Only Windows desktop exposes the timer.
 const allExplorationFeatures = [
-  ...agentExplorationFeatures,
+  ...allAgentFeatures,
   {
     key: 'AssistStarOrder', category: 'claim', defaultValue: false,
     label: '星订单整点提醒', description: '整点显示铃铛，可单独静音。',

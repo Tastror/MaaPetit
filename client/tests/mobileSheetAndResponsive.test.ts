@@ -66,6 +66,73 @@ it('keeps local schedule edits without undoing other fields synced while the edi
   }
 });
 
+it('merges local cutoff edits with added, removed and updated slots from another client', async () => {
+  const { instances, activeInstanceId } = useAppStore.getState();
+  const policy = {
+    id: 'p', name: 'Daily', enabled: true, weekdays: [1],
+    times: ['08:00', '12:00', '16:00', '20:00'],
+    endTimes: { '12:00': '13:00', '16:00': '17:00', '20:00': '21:00' },
+  };
+  const flow = { id: 'a', name: 'A', selectedTasks: [], isRunning: false, schedulePolicies: [policy] };
+  useAppStore.setState({ instances: [flow], activeInstanceId: flow.id });
+  try {
+    await render(React.createElement(SchedulePanel, {
+      target: { instanceId: flow.id, editingPolicyId: policy.id }, onClose: vi.fn(),
+    }));
+    const click = (label: string) => React.act(async () => {
+      dom.document.body.elements('button').find(b =>
+        b.textContent === label || b.getAttribute('aria-label') === label,
+      )!.click();
+    });
+    await click(en.schedule.addEndTime);
+    await click(en.common.delete + ' 13:00');
+    await click(en.common.delete + ' 17:00');
+    const latest = {
+      ...policy, times: ['08:00', '10:00', '12:00', '20:00'],
+      endTimes: { '10:00': '11:30', '12:00': '13:00', '20:00': '22:30' },
+    };
+    await React.act(async () => {
+      useAppStore.getState().updateInstance(flow.id, { schedulePolicies: [latest] });
+    });
+    await click(en.schedule.savePolicyBtn);
+    expect(useAppStore.getState().getActiveInstance()?.schedulePolicies).toStrictEqual([{
+      ...latest, endTimes: { '08:00': '09:00', '10:00': '11:30', '20:00': '22:30' },
+    }]);
+  } finally {
+    await React.act(async () => { useAppStore.setState({ instances, activeInstanceId }); });
+  }
+});
+
+it('adds and removes an overnight cutoff in the schedule editor', async () => {
+  const { instances, activeInstanceId } = useAppStore.getState();
+  const policy = { id: 'p', name: 'Night', enabled: true, weekdays: [1], times: ['23:00'] };
+  const flow = { id: 'a', name: 'A', selectedTasks: [], isRunning: false, schedulePolicies: [policy] };
+  useAppStore.setState({ instances: [flow], activeInstanceId: flow.id });
+  try {
+    await render(React.createElement(SchedulePanel, {
+      target: { instanceId: flow.id, editingPolicyId: policy.id }, onClose: vi.fn(),
+    }));
+    const buttons = () => dom.document.body.elements('button');
+    const click = (title: string) => React.act(async () => {
+      buttons().find(b => b.textContent === title || b.getAttribute('aria-label') === title)!.click();
+    });
+    const saved = () => useAppStore.getState().getActiveInstance()?.schedulePolicies?.[0];
+    await click(en.schedule.addEndTime);
+    expect(dom.document.body.textContent).toContain(en.schedule.nextDay);
+    await click(en.schedule.savePolicyBtn);
+    expect(saved()?.endTimes).toEqual({ '23:00': '00:00' });
+    await click(en.common.delete + ' 00:00');
+    await click(en.schedule.savePolicyBtn);
+    expect(saved()).toStrictEqual(policy);
+    await click(en.schedule.addEndTime);
+    await click(en.common.delete + ' 23:00');
+    await click(en.schedule.savePolicyBtn);
+    expect(saved()).toStrictEqual({ ...policy, times: [] });
+  } finally {
+    await React.act(async () => { useAppStore.setState({ instances, activeInstanceId }); });
+  }
+});
+
 it('keeps keyboard selection when the dropdown opens under a stationary mouse', async () => {
   const onChange = vi.fn();
   Object.assign(dom.document.defaultView, { innerWidth: 800, innerHeight: 600 });

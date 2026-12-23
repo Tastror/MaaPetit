@@ -1,6 +1,7 @@
-from maapetit import mcp
-from . import ToolError
-from .config_store import config_in_use
+import maapetit.mcp.config_store as config_store
+import maapetit.mcp.shared as shared
+import maapetit.mcp.task_schema as task_schema
+from .shared import ToolError
 from .task_schema import (
     visible,
     canonical_task_name,
@@ -18,13 +19,13 @@ from .task_schema import (
 
 
 def get_setup_status(_):
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     definitions = task_definitions(interface)
-    config = mcp.load_config()
-    is_running = mcp.running() or config_in_use()
+    config = config_store.load_config()
+    is_running = config_store.running() or config_store.config_in_use()
     status = {
         "version": interface["version"], "app_running": is_running, "config_exists": config is not None,
-        "can_write": mcp.ALLOW_WRITE and not is_running and config is not None, "write_enabled": mcp.ALLOW_WRITE,
+        "can_write": shared.ALLOW_WRITE and not is_running and config is not None, "write_enabled": shared.ALLOW_WRITE,
         "first_run_notice_confirmed": False, "pages": [],
         "requirements": ["游戏画面为 16:9 窗口模式（推荐 1920×1080 或 1280×720）、16:10 全屏或 21:9 超宽屏；画面配置会按窗口分辨率自动识别",
                          "若游戏以管理员权限运行，请同样以管理员权限启动 MaaPetit",
@@ -43,7 +44,7 @@ def get_setup_status(_):
 
 
 def list_tasks(_):
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     definitions = task_definitions(interface)
     return [{"name": name, "label": task.get("label"), "description": task.get("description"),
              "group": task.get("group", []), "default_enabled": task.get("default_check", False),
@@ -52,7 +53,7 @@ def list_tasks(_):
 
 
 def list_presets(_):
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     definitions = task_definitions(interface)
     return [
         {
@@ -74,7 +75,7 @@ def list_presets(_):
 
 
 def get_task_options(args):
-    interface = mcp.load_interface()
+    interface = task_schema.load_interface()
     task_name = canonical_task_name(args["task"])
     definitions = task_definitions(interface)
     task = definitions.get(task_name)
@@ -89,7 +90,7 @@ def get_task_options(args):
     if not page and (task_id is not None or index is not None):
         raise ToolError("使用 task_id 或 index 查询当前值时需要提供 page。")
     if page:
-        instance = page_of(mcp.load_config(), page)
+        instance = page_of(config_store.load_config(), page)
         saved = task_of(instance, task_name, definitions, task_id=task_id, index=index).get("optionValues", {})
         result["current"] = {
             key: _redact_option_value(interface["options"][key], saved[key])

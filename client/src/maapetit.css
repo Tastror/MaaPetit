@@ -346,7 +346,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   --mp-sidebar-collapsed-width: 80px;
 }
 [data-window-platform='macos'] .mp-sidebar-caption {
-  height: 36px;
+  height: var(--mp-header-height, 56px);
   flex-shrink: 0;
 }
 [data-window-platform='macos'] #desktop-sidebar[data-collapsed='true'] > .mp-sidebar-content {
@@ -993,16 +993,12 @@ table.mp-table.mp-table-compact td {
   width: min(340px, 100%);
   flex-shrink: 0;
 }
-.mp-s-ctrl, .mp-s-times {
+.mp-s-ctrl {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-.mp-s-times {
-  min-width: 0;
-  max-width: 340px;
 }
 .mp-time-picker {
   display: inline-flex;
@@ -1040,10 +1036,6 @@ table.mp-table.mp-table-compact td {
   }
   .mp-s-row > .mp-weekdays, .mp-s-ctrl {
     width: 100%;
-  }
-  .mp-s-times {
-    max-width: none;
-    justify-content: flex-start;
   }
 }
 .mp-s-label {
@@ -1630,6 +1622,19 @@ html.dark .mp-conn-pill-connecting {
 .mp-nav-shell[data-nav-collapsed='true'] .mp-nav-row {
   padding-inline: 7px 0;
   gap: 0;
+}
+
+/* 「自动流」与右侧页头同高并垂直居中：文字和页签对齐，选中底色不压过页头的分隔线。 */
+.mp-nav-primary {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: var(--mp-header-height, 56px);
+}
+/* macOS 的窗口按钮占着侧栏顶部，入口放到分隔线下面。 */
+[data-window-platform='macos'] .mp-nav-primary {
+  height: auto;
+  padding-top: 8px;
 }
 
 /* 固定的「自动流」入口展开时高 36px，收起时回到与其它入口一致的 32px 方格。 */

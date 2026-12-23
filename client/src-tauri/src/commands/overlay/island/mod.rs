@@ -14,6 +14,7 @@ pub(super) mod business;
 use maapetit_island::{self as native, comparison, window::Popup, Capsule};
 pub(super) mod diagnostics;
 mod filters;
+mod icons;
 pub(crate) mod resident;
 pub(crate) mod feed;
 mod input;
@@ -30,6 +31,7 @@ pub(super) struct Host {
     input: input::Input,
     comparison: comparison::Cache,
     versions: comparison::Versions,
+    icons: icons::IconCache,
     z_order: super::z_order::Tracker,
     scale: f64,
 }

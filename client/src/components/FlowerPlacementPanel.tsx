@@ -32,19 +32,21 @@ const usePlacement = create<{
 }>(() => ({ active: null, message: '', scan: null }));
 
 // Apply the completed scan to the latest board, even if the user switched tabs during the task.
-export function useFlowerScan(open: boolean, inventory: FlowerInventory, apply: (next: FlowerInventory) => void) {
+export function useFlowerScan(
+  open: boolean, inventory: FlowerInventory, apply: (next: FlowerInventory, seen: string[]) => void,
+) {
   const { t, i18n } = useTranslation();
   const scan = usePlacement(state => state.scan);
   useEffect(() => {
     if (!open || !scan) return;
-    const { next, matched, capped } = mergeFlowerScan(inventory, scan);
+    const { next, seen, capped } = mergeFlowerScan(inventory, scan);
     usePlacement.setState({ scan: null });
-    if (!matched) {
+    if (!seen.length) {
       toast.error(t('flowerWorkbench.placement.noResult'));
       return;
     }
-    apply(next);
-    const message = t('flowerWorkbench.placement.synced', { count: matched });
+    apply(next, seen);
+    const message = t('flowerWorkbench.placement.synced', { count: seen.length });
     usePlacement.setState({ message });
     toast.success(message);
     if (capped.length) {

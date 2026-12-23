@@ -131,6 +131,15 @@
               }
             },
             {
+              "slug": "manual/features/minigames",
+              "file": "manual/features/minigames.md",
+              "title": { "zh-cn": "星空街市", "en-us": "Galactic Bazaar" },
+              "description": {
+                "zh-cn": "使用梗力收购助手手动导入故事、逐条复制或按发言阶段自动发送。",
+                "en-us": "Paste your stories, then copy individually or auto-send by speech phase."
+              }
+            },
+            {
               "slug": "manual/features/workbenches",
               "file": "manual/features/workbenches.md",
               "title": { "zh-cn": "内置规划工作台", "en-us": "Planning Workbenches" },
@@ -175,6 +184,33 @@
           "description": {
             "zh-cn": "框架加载、黑屏连接、模拟输入、钓鱼识别、HDR、杀软误报与日志反馈。",
             "en-us": "Fixes for runtime errors, black capture, blocked input, fishing accuracy, HDR, antivirus alerts, and bug reports."
+          }
+        },
+        {
+          "slug": "manual/user-agreement",
+          "file": "manual/user-agreement.md",
+          "title": { "zh-cn": "MaaPetit 用户协议", "en-us": "MaaPetit User Agreement" },
+          "description": {
+            "zh-cn": "官方客户端使用条件、开源许可边界、功能授权、自动更新与社区规则。",
+            "en-us": "Terms for official builds, AGPL-3.0-only license boundaries, local operation scope, automatic updates, and community conduct."
+          }
+        },
+        {
+          "slug": "manual/risk-disclaimer",
+          "file": "manual/risk-disclaimer.md",
+          "title": { "zh-cn": "MaaPetit 风险声明与免责协议", "en-us": "MaaPetit Risk Disclaimer" },
+          "description": {
+            "zh-cn": "游戏账号处罚风险、自动操作不可逆后果、紧急停止说明、第三方工具警示与责任边界。",
+            "en-us": "Game account penalty risks, irreversible automated actions, emergency stop shortcuts, third-party tool warnings, and liability boundaries."
+          }
+        },
+        {
+          "slug": "manual/privacy-policy",
+          "file": "manual/privacy-policy.md",
+          "title": { "zh-cn": "MaaPetit 隐私与遥测信息采集政策", "en-us": "MaaPetit Privacy and Telemetry Policy" },
+          "description": {
+            "zh-cn": "本机数据处理、三项可选遥测的实际范围与上限、联网接收方清单、境内留存期限及撤回删除途径。",
+            "en-us": "Local data processing, scope and caps for the three optional telemetry channels, network recipient list, retention in mainland China, and deletion rights."
           }
         }
       ]
@@ -241,6 +277,15 @@
           "description": {
             "zh-cn": "桌面端 Tauri/React/Rust、HDR CustomController、Python Agent、Web 服务与遥测边界。",
             "en-us": "Tauri/React/Rust client, HDR CustomController, Python Agent, web server, and telemetry boundaries."
+          }
+        },
+        {
+          "slug": "develop/crop-planning-data",
+          "file": "develop/crop-planning-data.md",
+          "title": { "zh-cn": "种植规划数据与待核实规则", "en-us": "Crop Planning Data and Open Questions" },
+          "description": {
+            "zh-cn": "社区共享的作物数据、库存快照、成熟与重试日切、三项暂估概率、样本校准和焕彩保底。",
+            "en-us": "Crop data shared with the community, inventory snapshots, maturity and retry dates, provisional rates, sample calibration and Radiant pity."
           }
         },
         {
@@ -363,6 +408,7 @@
       "自动做菜": "manual/features/cooking",
       "安全自动做菜": "manual/features/cooking",
       "常驻辅助": "manual/features/resident-assist",
+      "星空街市": "manual/features/minigames",
       "内置规划工作台": "manual/features/workbenches",
       "农作物与堆肥规划工作台": "manual/features/workbenches",
       "花朵杂交工作台": "manual/features/workbenches",
@@ -384,6 +430,7 @@
       "auto-cooking": "manual/features/cooking",
       "safe-auto-cooking": "manual/features/cooking",
       "resident-assist": "manual/features/resident-assist",
+      "minigames": "manual/features/minigames",
       "built-in-planning-workbenches": "manual/features/workbenches",
       "settings-personalization": "manual/settings",
       "settings--personalization": "manual/settings",

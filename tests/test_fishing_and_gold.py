@@ -10,6 +10,14 @@ import numpy as np
 import pytest
 
 from maapetit.agent.action import coastal_fishing as cf_mod
+from maapetit.agent.action.coastal_patrol import (
+    casting as casting_mod,
+    movement as movement_mod,
+    recovery as recovery_mod,
+    scan as scan_mod,
+    steering as steering_mod,
+    turn as turn_mod,
+)
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.coastal_vision import (
     COASTAL_CAST_STRATEGY_SPECS,
@@ -605,7 +613,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         moves: list[tuple[int, int]] = []
         with patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]):
             # gold_only: frame1 has gold, both frame2 & transient retry frame2b only have ordinary fish -> reject & restore yaw.
-            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [n1], [n1]]):
+            with patch.object(casting_mod, "detect_fish_shadows", side_effect=[[g1], [n1], [n1]]):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="gold_only", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNone(fish)
             self.assertEqual(yaw, 0)
@@ -613,7 +621,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
 
             # Transient surf-shimmer retry: frame2 misses once, frame2b recovers -> confirms without restoring yaw.
             moves.clear()
-            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [], [g1]]):
+            with patch.object(casting_mod, "detect_fish_shadows", side_effect=[[g1], [], [g1]]):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="gold_only", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNotNone(fish)
             self.assertTrue(fish.is_gold)
@@ -621,7 +629,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
             self.assertEqual(moves, [(-65, 0)])
 
             moves.clear()
-            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[n1, g1], [n1, g1]]):
+            with patch.object(casting_mod, "detect_fish_shadows", side_effect=[[n1, g1], [n1, g1]]):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "right", g1, target_quality="gold_priority", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNotNone(fish)
             self.assertTrue(fish.is_gold)
@@ -629,7 +637,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
 
             moves.clear()
             distant = _fish(810, 305, dist=206, is_gold=True)
-            with patch.object(cf_mod, "detect_fish_shadows", side_effect=[[g1], [distant], [distant]]):
+            with patch.object(casting_mod, "detect_fish_shadows", side_effect=[[g1], [distant], [distant]]):
                 fish, yaw = action._verify_fish_multi_angle(rt, adapter, "left", g1, target_quality="all", tracker=cf_mod.CoastalAdaptiveTracker())
             self.assertIsNone(fish)
             self.assertEqual(yaw, 0)
@@ -1998,8 +2006,9 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
 
         with (
             patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (yaw_moves.append(dx) if dy == 0 else None, True)[1]),
-            patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
-            patch.object(cf_mod, "analyze_coastline", side_effect=lambda *a, **kw: next(states)),
+            patch.object(turn_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)) as segment_ocean,
+            patch.object(movement_mod, "segment_open_ocean", segment_ocean),
+            patch.object(turn_mod, "analyze_coastline", side_effect=lambda *a, **kw: next(states)),
         ):
             new_side = action._turn_around(
                 rt,
@@ -2061,8 +2070,9 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
 
         with (
             patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (yaw_moves.append(dx) if dy == 0 else None, True)[1]),
-            patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
-            patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
+            patch.object(turn_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)) as segment_ocean,
+            patch.object(movement_mod, "segment_open_ocean", segment_ocean),
+            patch.object(turn_mod, "analyze_coastline", side_effect=_fake_analyze),
         ):
             new_side = action._turn_around(rt, _TurnAdapter(), "right", desired_offset_px=140.0, recovery_level=0, tracker=cf_mod.CoastalAdaptiveTracker())
 
@@ -2075,8 +2085,9 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         ok_state = cv_mod.CoastlineState(0.35, 780.0, 780.0, 0.0, True, front_ocean_ratio=0.15, inland_ocean_ratio=0.02)
         with (
             patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (yaw_moves.append(dx) if dy == 0 else None, True)[1]),
-            patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
-            patch.object(cf_mod, "analyze_coastline", return_value=ok_state),
+            patch.object(turn_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)) as segment_ocean,
+            patch.object(movement_mod, "segment_open_ocean", segment_ocean),
+            patch.object(turn_mod, "analyze_coastline", return_value=ok_state),
         ):
             action._turn_around(rt, _TurnAdapter(), "left", desired_offset_px=140.0, recovery_level=2, tracker=cf_mod.CoastalAdaptiveTracker())
 
@@ -2135,8 +2146,8 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
 
         with (
             patch.object(nav_ctrl, "relative_camera", return_value=True),
-            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_scan),
-            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(scan_mod, "segment_coastal_scene", side_effect=_seg_scan),
+            patch.object(scan_mod, "detect_ocean_side", return_value="left"),
         ):
             side, ok = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side, ok), ("left", True))
@@ -2165,8 +2176,8 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
 
         with (
             patch.object(nav_ctrl, "relative_camera", return_value=True),
-            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_case2),
-            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(scan_mod, "segment_coastal_scene", side_effect=_seg_case2),
+            patch.object(scan_mod, "detect_ocean_side", return_value="left"),
             patch.object(action, "_walk_guarded", side_effect=_fake_walk),
         ):
             side2, ok2 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
@@ -2177,8 +2188,9 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         key_events.clear()
         with (
             patch.object(nav_ctrl, "relative_camera", return_value=True),
-            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, empty_pr)),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
+            patch.object(scan_mod, "segment_coastal_scene", return_value=(empty_oc, empty_pr)),
+            patch.object(movement_mod, "segment_coastal_scene", return_value=(empty_oc, empty_pr)),
+            patch.object(movement_mod, "coastal_scene_motion", return_value=0.0),
         ):
             side3, ok3 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual((side3, ok3), (None, False))
@@ -2191,7 +2203,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         # Case 4: _walk_guarded with stop_if_ocean_lost aborts immediately if an inland sidestep
         # would push the ocean out of view (preventing snow-cliff / boulder-crack wedging).
         key_events.clear()
-        with patch.object(cf_mod, "segment_open_ocean", return_value=empty_oc):
+        with patch.object(movement_mod, "segment_open_ocean", return_value=empty_oc):
             res_lost = action._walk_guarded(
                 rt,
                 _WalkAdapter(),
@@ -2208,7 +2220,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         # (2 zero-motion startup steps followed by normal motion -> completes cleanly as "done").
         key_events.clear()
         mot_seq = iter([0.0, 0.2, 0.4, 3.5, 4.0, 3.8, 3.6, 3.9])
-        with patch.object(cf_mod, "coastal_scene_motion", side_effect=lambda *_a, **_kw: next(mot_seq, 3.5)):
+        with patch.object(movement_mod, "coastal_scene_motion", side_effect=lambda *_a, **_kw: next(mot_seq, 3.5)):
             res_turn = action._walk_guarded(rt, _WalkAdapter(), ("backward",), 0.95, ocean_side="left", tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual(res_turn, "done")
         self.assertEqual(key_events, [("down", "S"), ("up", "S")])
@@ -2218,8 +2230,8 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         key_events.clear()
         seg_steps = iter([(empty_oc, empty_pr), (found_oc, empty_pr)])
         with (
-            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_steps, (found_oc, empty_pr))),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=3.5),
+            patch.object(movement_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_steps, (found_oc, empty_pr))),
+            patch.object(movement_mod, "coastal_scene_motion", return_value=3.5),
         ):
             res_sea = action._walk_guarded(rt, _WalkAdapter(), ("forward",), 0.85, ocean_side=None, stop_on_ocean=True, tracker=cf_mod.CoastalAdaptiveTracker())
         self.assertEqual(res_sea, "ocean")
@@ -3262,8 +3274,8 @@ def test_walk_guarded_ocean_boundaries(shape, regions, duration, step, flags, ex
     runtime = SimpleNamespace(stopped=False, capture=capture, sleep=sleep)
     adapter = SimpleNamespace(bindings={"forward": forward}, _down=pressed.add, _up=pressed.remove)
     with (
-        patch.object(cf_mod, "segment_coastal_scene", side_effect=masks),
-        patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+        patch.object(movement_mod, "segment_coastal_scene", side_effect=masks),
+        patch.object(movement_mod, "coastal_scene_motion", return_value=8.0),
     ):
         result = cf_mod.CoastalFishingAction._walk_guarded(
             runtime, adapter, ("forward",), duration, ocean_side="right",
@@ -3300,9 +3312,9 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             with (
                 patch.object(action, "_walk_guarded", side_effect=_fake_walk),
                 patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: yaws.append((dx, dy))),
-                patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_m, empty_m)),
-                patch.object(cf_mod, "extend_ocean_with_surf", return_value=empty_m),
-                patch.object(cf_mod, "analyze_coastline", return_value=SimpleNamespace(ocean_ratio=0.30, steer_err_x=0.0)),
+                patch.object(recovery_mod, "segment_coastal_scene", return_value=(empty_m, empty_m)),
+                patch.object(recovery_mod, "extend_ocean_with_surf", return_value=empty_m),
+                patch.object(recovery_mod, "analyze_coastline", return_value=SimpleNamespace(ocean_ratio=0.30, steer_err_x=0.0)),
             ):
                 stage = action._try_inland_edge_nudge(runtime, adapter, ocean_side, tracker=cf_mod.CoastalAdaptiveTracker())
 
@@ -3671,10 +3683,10 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
 
         rt = SimpleNamespace(stopped=False, capture=lambda: frame, sleep=lambda _s: None)
         with (
-            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
-            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
-            patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
-            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(recovery_mod, "segment_coastal_scene", return_value=(empty, empty)),
+            patch.object(recovery_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(recovery_mod, "analyze_coastline", side_effect=_fake_analyze),
+            patch.object(recovery_mod, "coastal_scene_motion", return_value=8.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
             action._return_seaward_after_bypass(rt, _FakeAdapter(), "right", desired_offset_px=140.0, tracker=cf_mod.CoastalAdaptiveTracker())
@@ -3701,10 +3713,10 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             with (
                 patch.object(action, "_walk_guarded", return_value="done"),
                 patch.object(nav_ctrl, "relative_camera"),
-                patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
-                patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+                patch.object(recovery_mod, "segment_coastal_scene", return_value=(empty, empty)),
+                patch.object(recovery_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
                 patch.object(
-                    cf_mod,
+                    recovery_mod,
                     "analyze_coastline",
                     return_value=SimpleNamespace(ocean_ratio=ocean_ratio, steer_err_x=steer_err_x),
                 ),
@@ -3814,8 +3826,8 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         ad = SimpleNamespace(release=lambda: None)
         with (
             patch.object(nav_ctrl, "relative_camera"),
-            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq)),
-            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(scan_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq)),
+            patch.object(scan_mod, "detect_ocean_side", return_value="left"),
             patch.object(
                 action,
                 "_walk_guarded",
@@ -3919,7 +3931,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 ),
                 patch.object(cf_mod, "ensure_fishing_rod_equipped", side_effect=AssertionError("must not equip rod")),
                 patch.object(cf_mod, "detect_fish_shadows", side_effect=AssertionError("must not scan fish")),
-                patch.object(cf_mod, "_ensure_patrol_sprint", side_effect=AssertionError("sprint must stay disabled")),
+                patch.object(steering_mod, "_ensure_patrol_sprint", side_effect=AssertionError("sprint must stay disabled")),
                 patch.object(cf_mod, "segment_open_ocean", return_value=ocean),
                 patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean, empty)),
                 patch.object(cf_mod, "detect_ocean_side", return_value="left"),

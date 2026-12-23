@@ -1175,6 +1175,37 @@ mod update_activity_tests {
     }
 
     #[test]
+    fn scheduled_stop_respects_final_results_during_agent_cleanup() {
+        use crate::StopOutcome::{NoLongerActive, Requested};
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        for status in ["Succeeded", "Failed", "Running"] {
+            let run = crate::ActiveRun {
+                id: "current".into(),
+                trigger: crate::RunTrigger::Schedule,
+                started_at: 0,
+                policy: Some("night".into()),
+            };
+            let permit = Reservation::acquire(&state, "a", run, &events).unwrap();
+            {
+                let mut instances = state.instances.lock().unwrap();
+                let runtime = instances.get_mut("a").unwrap();
+                runtime.task_run_state.overall_status = Some(status.into());
+            }
+            let outcome = crate::stop_scheduled_task(&state, "a", "current").unwrap();
+            if status == "Running" {
+                assert_eq!(outcome, Requested);
+                assert!(permit.signal().requested());
+            } else {
+                assert_eq!(outcome, NoLongerActive);
+                assert!(!permit.signal().requested());
+                let snapshot = crate::get_instance_state(&state, "a").unwrap();
+                assert_eq!(snapshot.task_run_state.overall_status.as_deref(), Some(status));
+            }
+        }
+    }
+
+    #[test]
     fn exploration_restart_only_stops_the_observed_running_assist() {
         use crate::StopOutcome::{NoLongerActive, Requested};
         let state = Arc::new(MaaState::default());

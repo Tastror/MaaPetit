@@ -382,7 +382,7 @@ End-to-end replay: the real `run_rhythm_session` and audio runtime replay 40 ses
 
 ## Limitations and Troubleshooting
 
-- Only the game process is recorded where possible. Without process loopback (builds before 20348) or a game process, the whole default playback device is recorded: the game must then play on the default device, and other programs are recorded too. A muted game records no sound, and the session uses vision.
+- Only the game process is recorded where possible. Without process loopback (builds before 19041) or a game process, the whole default playback device is recorded: the game must then play on the default device, and other programs are recorded too. A muted game records no sound, and the session uses vision.
 - `AUDIO_REPLAY_BIAS` was measured on one machine in one easy-song session. Process loopback stamps run 9–19 ms behind system loopback, differently for each stream, and key input latency depends on the frame rate, so another machine may be off by about ±10 ms. Calibrating each session from the round trip of a key press to the player's PERFECT sound would remove that; it is not done yet.
 - `VISION_CAPTURE_LAG` was measured on one machine, on two hard songs (vision sampled about 26 frames a second). The capture pipeline's delay and the sampling rate vary between machines, so another machine may differ. Calibrating each session from the round trip of a key press to the key icon lighting up at the bottom of the screen would remove that; it is not done yet.
 - The A offset of -136.3 ms was calibrated on the current sound set and one hard song; if the game changes its sounds, regenerate the templates and re-check that offset.

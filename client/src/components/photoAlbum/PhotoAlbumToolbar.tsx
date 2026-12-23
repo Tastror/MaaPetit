@@ -3,13 +3,15 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { AlertCircle, Calendar, Check, CheckCircle2, FolderOpen, Loader2, X } from 'lucide-react';
 import { formatByteSize, type PhotoExportQuality } from '@/utils/photoAlbum';
-import { openExportDirectory, type PhotoAlbumExportResult } from '@/services/photoAlbumService';
+import type { PhotoAlbumExportResult } from '@/services/photoAlbumService';
 import { Segmented } from '@/components/ui/Segmented';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { PageToolbar } from '@/components/ui/PageFrame';
 import type { ExportProgressState } from './usePhotoAlbum';
 
 export interface PhotoAlbumToolbarProps {
+  isScreenshot: boolean;
+  onOpenExportDir: (existingDir?: string) => void;
   visibleCount: number;
   selectedCount: number;
   totalCount: number;
@@ -37,6 +39,8 @@ export interface PhotoAlbumToolbarProps {
 }
 
 export function PhotoAlbumToolbar({
+  isScreenshot,
+  onOpenExportDir,
   visibleCount,
   selectedCount,
   totalCount,
@@ -142,37 +146,45 @@ export function PhotoAlbumToolbar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Segmented
-            semantic="toggle"
-            size="sm"
-            ariaLabel={t('photoAlbum.qualityLabel')}
-            value={quality}
-            onChange={onQualityChange}
-            options={[
-              {
-                value: 'original',
-                label: t('photoAlbum.qualityOriginal'),
-                title: t('photoAlbum.qualityOriginalHint'),
-              },
-              {
-                value: 'compressed',
-                label: t('photoAlbum.qualityCompressed'),
-                title: t('photoAlbum.qualityCompressedHint'),
-              },
-            ]}
-          />
+          {!isScreenshot && (
+            <Segmented
+              semantic="toggle"
+              size="sm"
+              ariaLabel={t('photoAlbum.qualityLabel')}
+              value={quality}
+              onChange={onQualityChange}
+              options={[
+                {
+                  value: 'original',
+                  label: t('photoAlbum.qualityOriginal'),
+                  disabled: exporting,
+                  title: t('photoAlbum.qualityOriginalHint'),
+                },
+                {
+                  value: 'compressed',
+                  label: t('photoAlbum.qualityCompressed'),
+                  disabled: exporting,
+                  title: t('photoAlbum.qualityCompressedHint'),
+                },
+              ]}
+            />
+          )}
 
           <ExportToggle
+            disabled={exporting}
             checked={incremental}
             onToggle={onToggleIncremental}
             hint={t('photoAlbum.incrementalHint')}
             label={t('photoAlbum.incrementalLabel')}
           />
-          <ExportToggle
-            checked={createUidSubfolder}
-            onToggle={onToggleUidSubfolder}
-            label={t('photoAlbum.uidSubfolderLabel')}
-          />
+          {!isScreenshot && (
+            <ExportToggle
+              disabled={exporting}
+              checked={createUidSubfolder}
+              onToggle={onToggleUidSubfolder}
+              label={t('photoAlbum.uidSubfolderLabel')}
+            />
+          )}
 
           <div className="inline-flex items-center gap-1">
             <button
@@ -193,7 +205,7 @@ export function PhotoAlbumToolbar({
               <button
                 type="button"
                 className="mp-icon-btn"
-                onClick={() => void openExportDirectory(exportDir, true)}
+                onClick={() => onOpenExportDir()}
                 data-mp-tooltip={t('photoAlbum.openExportDir')}
                 aria-label={t('photoAlbum.openExportDir')}
               >
@@ -266,7 +278,7 @@ export function PhotoAlbumToolbar({
             <button
               type="button"
               className="mp-btn mp-btn-xs"
-              onClick={() => void openExportDirectory(lastExportResult.targetDir, false)}
+              onClick={() => onOpenExportDir(lastExportResult.targetDir)}
             >
               <FolderOpen className="h-3.5 w-3.5" />
               <span>{t('photoAlbum.openExportDir')}</span>
@@ -286,7 +298,8 @@ export function PhotoAlbumToolbar({
   );
 }
 
-function ExportToggle({ checked, onToggle, hint, label }: {
+function ExportToggle({ disabled, checked, onToggle, hint, label }: {
+  disabled: boolean;
   checked: boolean;
   onToggle: () => void;
   hint?: string;
@@ -296,6 +309,7 @@ function ExportToggle({ checked, onToggle, hint, label }: {
     <button
       type="button"
       role="checkbox"
+      disabled={disabled}
       aria-checked={checked}
       onClick={onToggle}
       data-mp-tooltip={hint}

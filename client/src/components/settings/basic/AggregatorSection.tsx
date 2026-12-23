@@ -3,7 +3,9 @@ import { Globe, Check, ExternalLink } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
-import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
+import { AGGREGATOR_SOURCES, type AggregatorSource, type AggregatorSourcePreference } from '@/types/config';
+
+const choices: readonly AggregatorSourcePreference[] = ['auto', ...AGGREGATOR_SOURCES];
 
 const SOURCE_META: Readonly<
   Record<
@@ -24,17 +26,19 @@ const SOURCE_META: Readonly<
 
 export function AggregatorSection({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation();
-  const { aggregatorSource, setAggregatorSource } = useAppStore(
+  const { preference, aggregatorSource, setAggregatorSource, reason } = useAppStore(
     useShallow((state) => ({
+      preference: state.aggregatorSourcePreference,
+      reason: state.gameServer ? 'gameServer' : state.aggregatorRecommendation.reason,
       aggregatorSource: state.aggregatorSource,
       setAggregatorSource: state.setAggregatorSource,
     })),
   );
 
-  const handleSelect = (source: AggregatorSource) => {
-    if (source === aggregatorSource) return;
-    setAggregatorSource(source);
-  };
+  const autoStatus = t('settings.aggregatorSource.autoStatus', {
+    server: t(`settings.aggregatorSource.short.${aggregatorSource}`),
+    reason: t(`settings.aggregatorSource.reason.${reason}`),
+  });
 
   const content = (
     <div id="card-aggregator-source" className="mp-card divide-y divide-border">
@@ -57,16 +61,16 @@ export function AggregatorSection({ embedded = false }: { embedded?: boolean } =
           aria-label={t('settings.aggregatorSource.serverLabel')}
           className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
         >
-          {AGGREGATOR_SOURCES.map((source) => {
-            const selected = aggregatorSource === source;
-            const meta = SOURCE_META[source];
+          {choices.map((source) => {
+            const selected = preference === source;
+            const meta = source === 'auto' ? undefined : SOURCE_META[source];
             return (
               <button
                 key={source}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                onClick={() => handleSelect(source)}
+                onClick={() => setAggregatorSource(source)}
                 className={clsx(
                   'flex items-start justify-between gap-3 rounded-panel border p-3 text-left transition-all',
                   selected
@@ -75,7 +79,7 @@ export function AggregatorSection({ embedded = false }: { embedded?: boolean } =
                 )}
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-text-primary">
                       {t(`settings.aggregatorSource.options.${source}.name`)}
                     </span>
@@ -87,20 +91,24 @@ export function AggregatorSection({ embedded = false }: { embedded?: boolean } =
                           : 'bg-bg-tertiary text-text-secondary',
                       )}
                     >
-                      {meta.badge}
+                      {meta?.badge ?? t('settings.aggregatorSource.recommended')}
                     </span>
                   </div>
                   <p className="text-xs text-text-secondary leading-relaxed">
                     {t(`settings.aggregatorSource.options.${source}.desc`)}
                   </p>
-                  <div className="flex items-center gap-1.5 text-caption font-mono text-text-muted">
-                    <span>{meta.host}</span>
-                    {meta.externalPublish && (
-                      <span className="inline-flex items-center gap-0.5 text-accent">
-                        · <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      </span>
-                    )}
-                  </div>
+                  {meta ? (
+                    <div className="flex items-center gap-1.5 text-caption font-mono text-text-muted">
+                      <span>{meta.host}</span>
+                      {meta.externalPublish && (
+                        <span className="inline-flex items-center gap-0.5 text-accent">
+                          · <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </span>
+                      )}
+                    </div>
+                  ) : selected && (
+                    <p className="text-caption font-medium text-accent">{autoStatus}</p>
+                  )}
                 </div>
                 <span
                   className={clsx(

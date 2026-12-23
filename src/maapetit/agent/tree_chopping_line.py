@@ -15,7 +15,6 @@ rest of the tree-chopping vision. Screen `y` grows downward; "ahead" is up the s
 from __future__ import annotations
 
 import math
-import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -25,6 +24,7 @@ from typing import Any
 import cv2
 import numpy as np
 from maapetit.agent import video_annotations
+from maapetit.agent.frame_cache import FrameCache, freeze_masks
 from maapetit.agent.img_types import Frame, MaskBool
 
 from .tree_chopping_vision import (
@@ -44,21 +44,21 @@ LINE_SHADE_V_MIN = 125
 LINE_WHITE_S_MAX = 70  # Daylight: white.
 LINE_BLUE_H = (96, 116)  # Night: pale blue.
 LINE_BLUE_S_MAX = 185
-# At dusk (`LineLight.dusk`) the line in shade is already that pale blue but dimmer (12-12 17:01: H 114-118,
-# S 68-75, V 120-157, on soil at V ~45): the whole leg was lost. So is it under crowns early in the night
-# (12-12 19:34: V 126-147), so the lower floor holds from sunset to sunrise. The striped beach lounger that once
+# At dusk (`LineLight.dusk`) the shaded line is pale blue (17:01, H 114-118, S 68-75, V 120-157 on soil at V ~45).
+# The usual brightness floor misses the whole leg. The line stays dim under crowns early in the night
+# (19:34, V 126-147), so the lower floor holds from sunset to sunrise. The striped beach lounger that once
 # passed for the line reads brighter than 160 anyway (80% of its blue): this floor never kept it out.
 LINE_DUSK_BLUE_V_MIN = 110
 # Thin: at least this much brighter than the darkest-bright surroundings (white top-hat) over a window wider
 # than the line (~20 px across in the top-down view) but narrower than a road tile.
 LINE_TOPHAT_KERNEL_PX = 41
 LINE_TOPHAT_MIN = 60
-# 耕种土路: dark and unsaturated at night (12-11 21:04 run: V 25-64, S 0-54), brown (H 10-20) by day. Grass
+# 耕种土路: dark and unsaturated at night (21:04, V 25-64, S 0-54), brown (H 10-20) by day. Grass
 # (teal / yellow-green) is neither. The lavender beach sand is unsaturated too but far brighter at night
 # (V 140-161) and purple (H 131-143), so neither rule takes it: read as soil, it let the white-and-blue deck
 # chair standing on it pass as the line, and the walk left the route onto the beach. In its shade the sand is
 # dark (V ~100) but still purple (H ~132, S ~90): purple with some saturation is never soil.
-# In full sun the far road turns a pale grey (12-11 23:57 run: V 99-113, S mostly 15-36, hue all round): too
+# In full sun the far road turns a pale grey (23:57, V 99-113, S mostly 15-36, hue all round): too
 # bright for the dark rule and too grey for the brown one, so unsaturated up to V 125 is soil too (shaded grass
 # keeps S 69 and more). The night beach sand by the deck chair is just as grey and bright (V 109-121) but keeps
 # one hue (H 140-160) at S 40 and more: that is never grey soil.
@@ -75,7 +75,7 @@ SOIL_BROWN_S_MIN = 60
 SOIL_BROWN_H_MAX = 25
 SOIL_RED_H_MIN = 165
 # Soil must show within this many px on both sides of a line pixel (across the line). In a crown's shade the
-# line reads ~18 px wide with a blue glow along each edge, soil ~42 px apart (12-12 00:13 run): at 18 px
+# line reads ~18 px wide with a blue glow along each edge, soil ~42 px apart (00:13). With an 18 px search
 # no line pixel had soil on both sides and the leg under the feet went unread (steps back, blind walks).
 LINE_FLANK_PX = 24
 LINE_MIN_EXTENT_PX = 50
@@ -102,7 +102,7 @@ BRANCH_MIN_REACH_PX = 40  # A sideways stretch must leave the leg by this much.
 BRANCH_TOUCH_PX = 16  # ...and start at the leg (or at the sprite edge hiding the joint).
 BRANCH_MIN_ROWS = 4
 BRANCH_AT_SPRITE_MIN_W = 28  # A leg's line is ~14-20 px wide on a row.
-# A Z bend: the line steps one tile sideways and runs on up the screen beside the leg it left (12-12 12:00 run).
+# In a Z bend (noon, 12:00), the line steps one tile sideways and continues up the screen beside the first leg.
 # Its sideways stretch is about a tile (~80 px far up the screen, ~105 px at the feet with the line's width).
 JOG_MAX_REACH_PX = 150
 JOG_ONWARD_TOL_PX = 22  # The next leg starts this close to the stretch's far end (inside its line width).
@@ -111,8 +111,8 @@ UNDER_FEET_ROWS = 22  # Rows right below the sprite that show the line while sta
 # middle). A tree crown cuts line and soil alike, so nothing but foliage shows there.
 END_CAP_SOIL_MIN_RATIO = 0.45
 # ...and past that last tile is grass. Soil further on (0.6-1.1 tile past the line's end) means the road goes on
-# and only the line is covered: leaves of a crown hanging over it (12-12 11:48, ginkgo: 0.19-0.31; a real end
-# reads 0.0).
+# and only the line is covered. Under ginkgo leaves near noon (11:48) the soil fraction is 0.19-0.31, compared
+# with 0.0 at a real end.
 END_BEYOND_SOIL_MAX = 0.15
 RESUME_MIN_ROWS = 8  # Rows of line seen again past a gap (a crown) for the leg to count as going on.
 RESUME_LOOSE_BELOW_PX = 150  # A leg stopping this close ahead is also looked for with soil on one side only.
@@ -124,10 +124,10 @@ TASK_DAY_S = (70, 155)  # Sand S 113-149 (10th-90th); sunlit soil runs S 150-180
 TASK_DAY_V_MIN = 130  # Sand reads V ~150 in weaker sunlight, ~175 in full sun.
 TASK_NIGHT_S_MAX = 40
 TASK_NIGHT_V = (96, 175)
-# Night sand keeps some warmth early in the night or near a lamp (12-12 21:03: H 9-21, S 35-70, V 100-140)...
+# Sand keeps some warmth early in the night or near a lamp (21:03, H 9-21, S 35-70, V 100-140)...
 TASK_NIGHT_WARM_H_MAX = 30
 TASK_NIGHT_WARM_S_MAX = 70
-# ...and under a crown it is a dim teal-grey (12-12 19:34: H 87-101, S 26-50, V 45-80) that night grass and
+# ...and under a crown it is a dim teal-grey (19:34, H 87-101, S 26-50, V 45-80) that night grass and
 # leaves never are (S 170 and more).
 TASK_NIGHT_SHADE_H = (75, 104)
 TASK_NIGHT_SHADE_S_MAX = 55
@@ -138,15 +138,15 @@ TASK_NIGHT_SHADE_V = (42, 96)
 TASK_NIGHT_COOL_H = (106, 160)
 TASK_NIGHT_HUE_S_MIN = 20
 # At dusk the dark cobbles down the middle of a stone path (石板路) beside the road read as warm and grey as sand in
-# a crown's shade (12-13 16:32: H 5-15, S 45-80, V 64-99), but as a strip along the road: 24-38 px wide and
+# a crown's shade (16:32, H 5-15, S 45-80, V 64-99), but as a strip along the road: 24-38 px wide and
 # 1.8-3.4 times as tall, and mostly taken by that grey-pink rule alone (`SAND_DUSK_SOIL_S_RATIO`). A tile seen at
 # dusk was never narrower than 36 px or taller than 1.64 times its width, except a sliver of one in a crown's
-# shade (12-12 18:38, 32x66 px), and that one the sand windows took most of.
+# shade (18:38, 32x66 px), and that one the sand windows took most of.
 TASK_DUSK_STRIP_MAX_W = 40
 TASK_DUSK_STRIP_RATIO = 1.75
 TASK_MIN_AREA_PX = 1200
-# A crown drawn over a tile beside the road leaves only part of it (12-15 01:45 night run: four rows walked past with
-# 460-1060 px pieces showing, 28-56 px wide and 31-47 px tall). Beside the road such a piece still counts, flagged
+# A crown can hide most of a tile beside the road. At night (01:45), four rows showed only 460-1060 px pieces,
+# 28-56 px wide and 31-47 px tall. Beside the road such a piece still counts, flagged
 # partial (`area_px` under `TASK_MIN_AREA_PX`): the route waits for a second sight before stepping off for one.
 # Not at dusk: there the grey-pink rule relative to the road also takes stone-path cobbles, yellow grass and shaded
 # soil in pieces this size (case library: 57 such pieces across the dusk cases, no tile among them).
@@ -154,7 +154,7 @@ TASK_PARTIAL_MIN_AREA_PX = 450
 TASK_PARTIAL_MIN_SIDE_PX = 22  # Narrower or flatter is a sliver of grass edge or flower, not a tile's corner.
 TASK_PARTIAL_MIN_FILL = 0.45  # Of its box: a tile's piece is a solid patch, not a ragged speckle.
 # Only ahead of and at the feet row, where the route still looks for tiles; further behind the pieces are lit
-# plaza stones and the like (12-12 21:03: two such ~670 px pieces 250 px behind the feet).
+# plaza stones and the like (at 21:03, two such ~670 px pieces 250 px behind the feet).
 TASK_PARTIAL_MAX_DY = 80.0
 # One tile shows at most ~90x70 px: a bigger blob is sunlit bare ground or sky the weaker-sun floor lets in.
 TASK_MAX_BOX_PX = (130, 100)
@@ -163,11 +163,10 @@ TASK_INLINE_DX = 40.0
 
 # --- Light through the game's day (server time, UTC+8) ------------------------------------------------
 # Sunrise and sunset are each player's own setting (气象钟 → 日照; a change takes effect the next
-# day at 06:00), 07:00 and 16:00 unless changed. Every hour in this section is on that default clock: the
-# frames they were measured on (12-11, 12-12) came from players on the default. `model_hour` moves another
-# setting onto it: the day between sunrise and sunset stretched onto 07:00-16:00, the evening shifted with the
-# sunset (a player on 06:00-18:00 at 18:38 saw the dusk a default player sees at 16:38), the hours before
-# sunrise with the sunrise.
+# day at 06:00), 07:00 and 16:00 unless changed. All lighting thresholds below use the default clock.
+# `model_hour` maps other settings onto it by scaling daylight to 07:00-16:00, shifting evening with sunset
+# and shifting the hours before dawn with sunrise. For a player on 06:00-18:00, dusk at 18:38 corresponds to
+# 16:38 on the default clock.
 GAME_DEFAULT_SUNRISE_H = 7.0
 GAME_DEFAULT_SUNSET_H = 16.0
 # The game keeps day and night each at least this long, so a setting outside it is a typo (with a shorter
@@ -177,7 +176,7 @@ GAME_MIN_DAY_PART_H = 6.0
 # sunrise, so a setting other than the default jumps at that hour, from one dark hour to another.
 EVENING_SPAN_H = 6.0
 # The sun follows the clock: `sun_level` is the height of its arc, 0 from SUNSET_H to SUNRISE_H, 1 midway.
-# On the default clock it is down by about 17:00 (12-12 frames, 16:57-17:06), an hour after the set sunset;
+# On the default clock it is down by about 17:00 (dusk, 16:57-17:06), an hour after the set sunset;
 # sunrise is not measured (no frames between 01:00 and 09:00): taken as an hour before the set sunrise.
 GAME_UTC_OFFSET_H = 8
 SUNRISE_H = 6.0
@@ -194,14 +193,14 @@ SOIL_SUNLIT_S_MIN = 150
 # slides from `TASK_DAY_V_MIN` down to `TASK_TWILIGHT_V_MIN` at the horizon.
 SUN_FULL = 0.75
 TASK_TWILIGHT_V_MIN = 100
-# ...and turns a deeper orange: 12-12 16:07 (sun 0.25) the sand read S 143-174 (10th-90th, H 16-19), up from
+# ...and turns a deeper orange: at 16:07 (sun 0.25) the sand read S 143-174 (10th-90th, H 16-19), up from
 # 113-149 at noon, so every tile fell over the noon cap and none was chopped. The soil beside it rose as well
 # (S 176-197 in the sun, H 13-15). Below `SUN_FULL` the cap climbs with the same dimming: +18 at 16:07, the
 # hour this was measured at (from there `SAND_AFTERNOON` takes over).
 TASK_LOW_SUN_S_RISE = 27
 # Toward the evening the sand's hue drops as well (16:07 H 16-19, 16:57 H 8-11): between the rows of
 # `SAND_AFTERNOON` (`hour, H lo, H hi, S max, V min`) each limit runs on a straight line. In between it is at
-# its deepest: 12-13 16:32 the sand read H 12-18, S 161-188, V 103-198 (lower down in a crown's shade), the
+# its deepest: at 16:32 the sand read H 12-18, S 161-188, V 103-198 (lower down in a crown's shade), the
 # soil beside it S 198-218, so the cap peaks there.
 SAND_AFTERNOON: tuple[tuple[float, int, int, int, int], ...] = (
     (16.10, 7, 25, 173, 119),
@@ -209,7 +208,7 @@ SAND_AFTERNOON: tuple[tuple[float, int, int, int, int], ...] = (
     (16.95, 6, 13, 160, 122),
 )
 # Dusk (from the sun's setting, `SUNSET_H`): the yellow flower grass (H 15-24,
-# S 128-172) is what the day window then catches, while the sand turns red-pink, two ways (12-12, server time):
+# S 128-172) is what the day window then catches, while the sand turns red-pink, two ways (server time):
 #   still lit    16:57 H 8-11 S 147-157 V 133-172;  17:04 H 7-10 S 130-146 V 113-178
 #   in shade     17:01 H 4-6  S 102-110 V 112-126;  17:06 H 4-7  S 89-101  V 82-122
 # The road beside it: lit H 3-8 S 124-169 V 85-136, in shade H 1-4 S 114-180 V 55-96. Lit sand is less
@@ -238,7 +237,7 @@ SAND_DUSK_SOIL_BAND = (6, 40)  # Soil this far beside the line (px) is the road 
 SAND_DUSK_SOIL_ROWS = (-260, 220)  # ...over these rows around the feet...
 SAND_DUSK_SOIL_MIN_PX = 400  # ...enough of it to trust its median.
 # From the sun's setting the line in shade reads pale blue like at night, but the sand is the dusk pink, not
-# the night grey: tasks follow the clock (`lighting = "dusk"`), not the line's color. At 18:25 (12-12) the line
+# the night grey: tasks follow the clock (`lighting = "dusk"`), not the line's color. At 18:25 the line
 # read night blue (V 120-154) and the sand still dusk grey-pink (S 72-77, V 70-92 beside soil at V ~33). Where
 # dusk turns into night is not measured on the default clock: until `DUSK_END_H` the night's sand (every night
 # window) counts too, so reading dusk a little too long misses nothing. A 06:00-18:00 player at 19:34 (17:34 on
@@ -450,7 +449,7 @@ class _LineScene:
         return _observe_line_route(*self.masks, self.light, tile_line=self.tile_line, tile_mask=self.tile_mask)
 
 
-_LINE_CACHE: list[tuple[object, _LineScene]] = []
+_LINE_CACHE = FrameCache[_LineScene](capacity=4)
 _ai_segmenter: Any | None = None
 _ai_tile_segmenter: Any | None = None
 
@@ -462,6 +461,7 @@ def set_line_segmenter(segmenter: Any | None) -> None:
     """
     global _ai_segmenter
     _ai_segmenter = segmenter
+    _LINE_CACHE.clear()
 
 
 def set_tile_segmenter(segmenter: Any | None) -> None:
@@ -471,6 +471,7 @@ def set_tile_segmenter(segmenter: Any | None) -> None:
     """
     global _ai_tile_segmenter
     _ai_tile_segmenter = segmenter
+    _LINE_CACHE.clear()
 
 
 def _filter_line_components(mask: Frame) -> Frame:
@@ -513,14 +514,14 @@ def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
     tile_seg = _ai_tile_segmenter
     seg_tag = 0 if seg is None else id(seg)
     tile_seg_tag = 0 if tile_seg is None else id(tile_seg)
-    try:
-        key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)), eff_light, seg_tag, tile_seg_tag)
-    except Exception:
-        key = None
-    if key is not None:
-        for cached_key, cached in _LINE_CACHE:
-            if cached_key == key:
-                return cached
+    return _LINE_CACHE.get_or_compute(
+        frame,
+        (eff_light, seg_tag, tile_seg_tag),
+        lambda: _build_line_scene(frame, eff_light, seg, tile_seg),
+    )
+
+
+def _build_line_scene(frame: Frame, eff_light: LineLight, seg: Any | None, tile_seg: Any | None) -> _LineScene:
     tile_line: Frame | None = None
     if seg is not None:
         masks, tile_line = _segment_line_route_with_ai(frame, eff_light, seg)
@@ -531,17 +532,8 @@ def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
         tile_res = tile_seg.segment(frame)
         if tile_res is not None:
             tile_mask = tile_res.tile_mask.copy()
-    for m in (
-        *masks,
-        *(() if tile_line is None else (tile_line,)),
-        *(() if tile_mask is None else (tile_mask,)),
-    ):
-        m.flags.writeable = False
-    out = _LineScene(masks, eff_light, tile_line, tile_mask)
-    if key is not None:
-        _LINE_CACHE.insert(0, (key, out))
-        del _LINE_CACHE[4:]
-    return out
+    freeze_masks(*masks, tile_line, tile_mask)
+    return _LineScene(masks, eff_light, tile_line, tile_mask)
 
 
 def detect_route_line(frame: Frame) -> Frame:
@@ -565,7 +557,7 @@ def _line_beside_soil(hsv: Frame, soil: Frame, light: LineLight) -> Frame:
     """`uint8` mask of line-colored stretches with soil on at least one side (left or right).
 
     Between two crowns only a sliver of the road shows: the line in it has soil on one side and leaves on the
-    other (12-12 19:34, a ginkgo), so the main mask (soil on both sides) drops it. Only good for telling whether
+    other (ginkgo at 19:34), so the main mask (soil on both sides) drops it. Only good for telling whether
     a hidden leg goes on, along the leg's own column.
     """
     h, w = soil.shape[:2]
@@ -647,7 +639,7 @@ def line_lighting(hsv: Frame, line: Frame) -> str:
 def _night_sand(hue: Frame, sat: Frame, val: Frame, *, warm: bool = True) -> MaskBool:
     """Night sand: pale grey, warm early in the night or by a lamp (`warm`), dim teal-grey under a crown.
 
-    At dusk the warm window would take the shaded edge of a ginkgo crown (12-12 17:22: H ~14, S ~65, V ~100).
+    At dusk the warm window would take the shaded edge of a ginkgo crown (17:22, H ~14, S ~65, V ~100).
     """
     lit = (val >= TASK_NIGHT_V[0]) & (val <= TASK_NIGHT_V[1])
     pale = sat <= TASK_NIGHT_S_MAX

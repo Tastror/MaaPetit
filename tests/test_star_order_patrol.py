@@ -285,3 +285,86 @@ def test_button_crop_retries_only_a_partial_label_on_a_dark_button(monkeypatch):
     read.side_effect = ["已接單", "接", "接單"]
     assert not so._can_accept(frame,card)
     assert so._can_accept(frame,card)
+
+
+def test_footprints_wait_for_a_real_order_request_then_resume(tmp_path, monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from maapetit.agent import claim_assist as fp
+    from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+    monkeypatch.setattr(so, "_mailbox", lambda: tmp_path)
+    clock = [3602.0]
+    monkeypatch.setattr(so.time, "time", lambda: clock[0])
+    (tmp_path / "patrol").write_text("pond")
+    (tmp_path / "pond").write_text("1")
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    vision = SimpleNamespace(ready=True, badge_template=None)
+    session = so.Patrol("pond")
+    token = so.ACTIVE.set(session)
+    try:
+        for mode in ("periodic", "scheduled", "realtime"):
+            session.done = -1
+            clock[0] = 3602.0
+            state = fp.HudFootprintsClaimState(mode=mode, scheduled_time="09:00")
+            runtime = Mock(stopped=False)
+            state.periodic_started_at = datetime(1970, 1, 1, 8, 56, tzinfo=SERVER_TIMEZONE)
+            batch = Mock(return_value=("ok", 1, 0, True))
+            monkeypatch.setattr(fp, "_open_and_claim_batch_footprints", batch)
+            badge = Mock(return_value=None)
+            monkeypatch.setattr(fp, "find_hud_footprints_badge", badge)
+            def timing():
+                return dict(server_now_fn=lambda: datetime.fromtimestamp(clock[0], SERVER_TIMEZONE),
+                            state_root=tmp_path / mode, account_key="CN:123456")
+            def collect():
+                return fp.maybe_claim_hud_footprints(runtime, frame, vision, state, **timing())
+            assert collect().reason == "order_pending"
+            clock[0] = 3614.0
+            session.retry = 3618.0
+            assert collect().reason == "order_pending"
+            assert state.attempts == 0
+            batch.assert_not_called()
+            badge.assert_not_called()
+            session.done = 1
+            assert fp.is_scheduled_footprints_claim_due(state, **timing())
+            collect()
+            if mode == "realtime":
+                badge.assert_called_once()
+            else:
+                batch.assert_called_once()
+            assert not fp.is_scheduled_footprints_claim_due(state, **timing())
+    finally:
+        so.ACTIVE.reset(token)
+
+
+def test_priority_is_bounded_and_released_on_cancel_or_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(so, "_mailbox", lambda: tmp_path)
+    clock = [3600.2]
+    monkeypatch.setattr(so.time, "time", lambda: clock[0])
+    assert not so.precedes_footprints()
+    session = so.Patrol("ocean")
+    token = so.ACTIVE.set(session)
+    try:
+        assert so.precedes_footprints()  # first second: desktop dispatch race
+        clock[0] = 3601.
+        assert not so.precedes_footprints()  # disabled / quiet
+        (tmp_path / "patrol").write_text("ocean")
+        request = tmp_path / "ocean"
+        request.write_text("0")
+        assert not so.precedes_footprints()  # stale request
+        request.write_text("1")
+        assert so.precedes_footprints()
+        assert not so.pending()  # game has not refreshed yet
+        clock[0] = 3604.
+        assert so.precedes_footprints() and so.pending()
+        assert not so.pending() and so.precedes_footprints()  # probe throttled
+        request.unlink()
+        assert not so.precedes_footprints()
+        request.write_text("1")
+        clock[0] = 3638.
+        assert not so.precedes_footprints()
+        clock[0] = 5400.
+        assert not so.precedes_footprints()  # half-hour
+    finally:
+        so.ACTIVE.reset(token)

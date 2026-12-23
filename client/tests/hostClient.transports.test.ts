@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadConfig } from '@/services/configService';
+import { configChange, importConfiguration, loadConfig } from '@/services/configService';
+import type { MxuConfig } from '@/types/config';
 import { commitConfig, importHostConfig, query } from '@/services/hostClient';
 import { getCredentialStatus, setCredential, deleteCredential } from '@/services/credentialService';
 
@@ -33,6 +34,17 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
     return fetch;
   }
 
+  it('identifies intentional CN selections on Web saves without changing the disk config', () => {
+    connect();
+    const config: MxuConfig = {
+      version: '1.0', instances: [], settings: { theme: 'system', language: 'system', aggregatorSource: 'cn' },
+    };
+    const payload = configChange(config);
+    expect(payload.config.settings.aggregatorSource).toBe('cn');
+    expect('supportsAutoMarket' in payload.config).toBe(!desktop);
+    expect(config).not.toHaveProperty('supportsAutoMarket');
+  });
+
   it('preserves config validation errors across both transports', async () => {
     const error = { kind: 'invalid', detail: 'mixedKeyRejected' };
     const fetch = connect();
@@ -62,6 +74,21 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
       }));
       expect(host.invoke).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    [{}, 'auto'],
+    [{ aggregatorSource: 'invalid' }, 'auto'],
+    [{ aggregatorSource: null }, 'auto'],
+    [{ aggregatorSource: 'cn' }, 'cn'],
+    [{ aggregatorSource: 'gameta_eu' }, 'gameta_eu'],
+  ] as const)('normalizes the market preference when restoring %j', async (settings, expected) => {
+    const fetch = connect(desktop ? 6 : { revision: 6 });
+    const config = { version: '1.0', instances: [], settings: { ...settings, gameServer: 'asia' } };
+    await importConfiguration(config);
+    const payload = desktop ? host.invoke.mock.calls[0][1].payload : JSON.parse(fetch.mock.calls[0][1].body);
+    expect(payload.config.settings).toEqual({ aggregatorSource: expected, gameServer: 'asia' });
+    expect(config.settings).toEqual({ ...settings, gameServer: 'asia' });
   });
 
   it('passes credential values only on replacement and returns status on deletion', async () => {

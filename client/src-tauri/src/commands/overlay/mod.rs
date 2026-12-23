@@ -16,9 +16,13 @@ pub(super) mod fishing;
 pub(super) mod radiant;
 pub(super) mod star_order;
 #[cfg(windows)]
+pub(super) mod story_auction;
+#[cfg(windows)]
 pub(in crate::commands) mod z_order;
 
 pub(crate) fn close(app: &AppHandle) {
+    #[cfg(windows)]
+    story_auction::close(app);
     radiant::close(app);
     star_order::close(app);
     destroy_fishing_overlay(app);

@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from maapetit import mcp as mcp_server
+from maapetit.mcp import config_store, shared
 
 
 class McpPasswordAndBackupPathTests(unittest.TestCase):
@@ -22,7 +23,7 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             option = {"type": "input", "values": fields, "encryptedValues": {"star_code": "enc:v2:kept"}}
             options = {"ShopItemScan_PublishIdentity": option}
             instance = {"tasks": [{"optionValues": options}]}
-            with mock.patch.multiple(mcp_server, DATA_DIR=root, CONFIG=path, BACKUPS=backups, MAX_BACKUPS=1):
+            with mock.patch.multiple(shared, DATA_DIR=root, CONFIG=path, BACKUPS=backups, MAX_BACKUPS=1):
                 for original in (
                     {"globalOptionValues": options},
                     {"globalOptionValues": {"StarVisit_Code": {"values": {"star_code": "legacy"}}}},
@@ -94,7 +95,7 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             }
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.object(mcp_server, "CONFIG", cfg_path):
+            with mock.patch.object(shared, "CONFIG", cfg_path):
                 shop_res = mcp_server.get_task_options({"task": "shop_item_scan", "page": "默认配置"})
                 visit_res = mcp_server.get_task_options({"task": "star_visit", "page": "默认配置"})
 
@@ -140,7 +141,7 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             }
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.object(mcp_server, "CONFIG", cfg_path):
+            with mock.patch.object(shared, "CONFIG", cfg_path):
                 res = mcp_server.get_task_options({"task": "shop_item_scan", "page": "默认配置"})
 
             current = res["current"]["ShopItemScan_PublishIdentity"]
@@ -194,13 +195,9 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             }
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=root,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 original_bytes = cfg_path.read_bytes()
 
@@ -271,7 +268,7 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             backups = root / "ai-backups"
             channel = {"type": "serverChanMax", "id": "max"}
             previous = {"settings": {"externalNotification": {"configs": [channel]}}}
-            with mock.patch.multiple(mcp_server, DATA_DIR=root, CONFIG=cfg, BACKUPS=backups):
+            with mock.patch.multiple(shared, DATA_DIR=root, CONFIG=cfg, BACKUPS=backups):
                 for key in ("scx-475415-AbCdEfGhIjKlMnOpQrStUvWx", "enc:v1:legacy"):
                     channel["sendKey"] = key
                     cfg.write_text(json.dumps(previous), encoding="utf-8")
@@ -313,7 +310,7 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
 
             with mock.patch.multiple(
-                mcp_server,
+                shared,
                 ROOT=fake_root,
                 DATA_DIR=fake_data_dir,
                 CONFIG=cfg_path,
@@ -327,7 +324,7 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as external_tmp:
                 external_backups = Path(external_tmp) / "custom-backups"
                 with mock.patch.multiple(
-                    mcp_server,
+                    shared,
                     ROOT=fake_root,
                     DATA_DIR=fake_data_dir,
                     CONFIG=cfg_path,
@@ -353,13 +350,9 @@ class McpPasswordAndBackupPathTests(unittest.TestCase):
             }
             cfg_path.write_text(json.dumps(cfg_data, ensure_ascii=False), encoding="utf-8")
 
-            with mock.patch.multiple(
-                mcp_server,
-                DATA_DIR=fake_data_dir,
-                CONFIG=cfg_path,
-                BACKUPS=backups,
-                ALLOW_WRITE=True,
-                running=mock.Mock(return_value=False),
+            with (
+                mock.patch.multiple(shared, DATA_DIR=fake_data_dir, CONFIG=cfg_path, BACKUPS=backups, ALLOW_WRITE=True),
+                mock.patch.object(config_store, "running", return_value=False),
             ):
                 res = mcp_server.handle({
                     "method": "tools/call",

@@ -162,6 +162,22 @@ pub async fn update_cuisine_record(
 }
 
 #[tauri::command]
+pub fn get_fertilizer_timer(
+    config: State<'_, Arc<AppConfigState>>,
+) -> Result<Option<maapetit_app::fertilizer::TimerView>, String> {
+    maapetit_app::fertilizer::get(&config)
+}
+
+#[tauri::command]
+pub fn clear_fertilizer_timer(
+    config: State<'_, Arc<AppConfigState>>,
+    events: State<'_, Arc<EventBus>>,
+    id: String,
+) -> Result<(), String> {
+    maapetit_app::fertilizer::clear(&config, &events, &id)
+}
+
+#[tauri::command]
 pub async fn get_ingredient_groups() -> Result<Value, String> {
     maapetit_account::get_ingredient_groups().await
 }

@@ -77,6 +77,27 @@ const WEBVIEW_LAST_CLEANUP_MARKER: &str = ".webview_cache_last_cleanup";
 const WEBVIEW_PURGE_NEXT_LAUNCH_MARKER: &str = ".webview_cache_purge_on_next_launch";
 const ETAG_INDEX_FILE: &str = "etag-index.json";
 
+#[cfg(windows)]
+static WEBVIEW_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+#[cfg(windows)]
+pub fn set_webview_data_dir(path: PathBuf) {
+    let _ = WEBVIEW_DATA_DIR.set(path);
+}
+
+#[cfg(windows)]
+pub fn webview_data_dir() -> Option<&'static Path> {
+    WEBVIEW_DATA_DIR.get().map(PathBuf::as_path)
+}
+
+fn main_webview_dir(cache_dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(path) = webview_data_dir() {
+        return path.to_path_buf();
+    }
+    cache_dir.join(WEBVIEW_DATA_SUBDIR)
+}
+
 /// WebView2 数据目录内可安全删除并自动重建的无状态缓存子目录白名单。
 /// 明确排除 Local Storage / IndexedDB / Cookies / Network / Preferences / Session Storage。
 const WEBVIEW_REBUILDABLE_CACHE_DIRS: &[&str] = &[
@@ -614,23 +635,32 @@ pub fn run_pre_window_cleanup(data_dir: &Path) -> CleanupStats {
 }
 
 pub fn run_pre_window_cleanup_at(data_dir: &Path, now: SystemTime) -> CleanupStats {
-    let mut total = CleanupStats::default();
     let cache_dir = data_dir.join(CACHE_DIR);
-    if !cache_dir.is_dir() || is_symlink(&cache_dir) {
+    let main_webview_dir = main_webview_dir(&cache_dir);
+    prune_startup_webview_cache(&cache_dir, &main_webview_dir, now)
+}
+
+fn prune_startup_webview_cache(
+    cache_dir: &Path,
+    main_webview_dir: &Path,
+    now: SystemTime,
+) -> CleanupStats {
+    let mut total = CleanupStats::default();
+    let marker_dir = main_webview_dir.parent().unwrap_or(cache_dir);
+    if !marker_dir.is_dir() || is_symlink(marker_dir) {
         return total;
     }
 
-    let purge_marker = cache_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
+    let purge_marker = marker_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
     let force_purge = purge_marker.is_file();
 
-    let last_marker = cache_dir.join(WEBVIEW_LAST_CLEANUP_MARKER);
+    let last_marker = marker_dir.join(WEBVIEW_LAST_CLEANUP_MARKER);
     let now_secs = now
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
     let last_secs = read_unix_timestamp(&last_marker);
 
-    let main_webview_dir = cache_dir.join(WEBVIEW_DATA_SUBDIR);
     let interval_expired = match last_secs {
         Some(ts) => now_secs.saturating_sub(ts) >= WEBVIEW_AUTO_PRUNE_INTERVAL_SECS,
         None => {
@@ -645,7 +675,7 @@ pub fn run_pre_window_cleanup_at(data_dir: &Path, now: SystemTime) -> CleanupSta
     };
 
     let main_stats = prune_webview_cache_dir(
-        &main_webview_dir,
+        main_webview_dir,
         WEBVIEW_AUTO_PRUNE_THRESHOLD_BYTES,
         interval_expired,
         force_purge,
@@ -654,17 +684,19 @@ pub fn run_pre_window_cleanup_at(data_dir: &Path, now: SystemTime) -> CleanupSta
     total.deleted_files = total.deleted_files.saturating_add(main_stats.deleted_files);
     total.freed_bytes = total.freed_bytes.saturating_add(main_stats.freed_bytes);
 
-    let pearpal_stats = prune_webview_cache_dir(
-        &cache_dir.join(PEARPAL_WEBVIEW_SUBDIR),
-        PEARPAL_WEBVIEW_PRUNE_THRESHOLD_BYTES,
-        interval_expired,
-        force_purge,
-        now,
-    );
-    total.deleted_files = total
-        .deleted_files
-        .saturating_add(pearpal_stats.deleted_files);
-    total.freed_bytes = total.freed_bytes.saturating_add(pearpal_stats.freed_bytes);
+    if marker_dir == cache_dir {
+        let pearpal_stats = prune_webview_cache_dir(
+            &cache_dir.join(PEARPAL_WEBVIEW_SUBDIR),
+            PEARPAL_WEBVIEW_PRUNE_THRESHOLD_BYTES,
+            interval_expired,
+            force_purge,
+            now,
+        );
+        total.deleted_files = total
+            .deleted_files
+            .saturating_add(pearpal_stats.deleted_files);
+        total.freed_bytes = total.freed_bytes.saturating_add(pearpal_stats.freed_bytes);
+    }
 
     if force_purge {
         let _ = std::fs::remove_file(&purge_marker);
@@ -1123,8 +1155,24 @@ pub fn cleanup_cache_artifacts_at(
 ) -> CacheCleanupResult {
     let mut stats = CleanupStats::default();
     let cache_dir = data_dir.join(CACHE_DIR);
+    let main_webview_dir = main_webview_dir(&cache_dir);
+    let marker_dir = main_webview_dir.parent().unwrap_or(&cache_dir);
+    let webview_cleanup_scheduled = if force_manual
+        && marker_dir.is_dir()
+        && !is_symlink(marker_dir)
+        && webview_cache_bytes_in(&main_webview_dir) > 0
+    {
+        let marker = marker_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
+        write_unix_timestamp(&marker, now);
+        marker.is_file()
+    } else {
+        false
+    };
     if !cache_dir.is_dir() || is_symlink(&cache_dir) {
-        return CacheCleanupResult::default();
+        return CacheCleanupResult {
+            webview_cleanup_scheduled,
+            ..Default::default()
+        };
     }
 
     // 1. 兜底清理 cache/old/
@@ -1209,17 +1257,6 @@ pub fn cleanup_cache_artifacts_at(
             .deleted_files
             .saturating_add(pearpal_stats.deleted_files);
         stats.freed_bytes = stats.freed_bytes.saturating_add(pearpal_stats.freed_bytes);
-    }
-
-    // 6. 手动清理时预约下次启动在窗口创建前清空 WebView2 缓存
-    let mut webview_cleanup_scheduled = false;
-    if force_manual {
-        let webview_cache = webview_cache_bytes_in(&cache_dir.join(WEBVIEW_DATA_SUBDIR));
-        if webview_cache > 0 {
-            let marker = cache_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
-            write_unix_timestamp(&marker, now);
-            webview_cleanup_scheduled = marker.is_file();
-        }
     }
 
     CacheCleanupResult {
@@ -1313,7 +1350,7 @@ pub fn compute_storage_usage(
         .saturating_add(dir_size_bytes(&logs_dir))
         .saturating_add(dir_size_bytes(&exports_dir));
 
-    let main_webview_dir = cache_dir.join(WEBVIEW_DATA_SUBDIR);
+    let main_webview_dir = main_webview_dir(&cache_dir);
     let pearpal_webview_dir = cache_dir.join(PEARPAL_WEBVIEW_SUBDIR);
     let webview_total_bytes = dir_size_bytes(&main_webview_dir)
         .saturating_add(dir_size_bytes(&pearpal_webview_dir));
@@ -1324,7 +1361,11 @@ pub fn compute_storage_usage(
 
     let webview_runtime_bytes = dir_size_bytes(&cache_dir.join(WEBVIEW_RUNTIME_SUBDIR));
     let webview_runtime_in_use = is_local_webview2_runtime_in_use(data_dir);
-    let webview_cleanup_scheduled = cache_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER).is_file();
+    let webview_cleanup_scheduled = main_webview_dir
+        .parent()
+        .unwrap_or(&cache_dir)
+        .join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER)
+        .is_file();
 
     StorageUsageReport {
         logs_bytes,
@@ -1500,6 +1541,38 @@ mod tests {
         // 预约标记已被消费，时间戳标记已更新
         assert!(!root.join("cache").join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER).exists());
         assert!(root.join("cache").join(WEBVIEW_LAST_CLEANUP_MARKER).exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fallback_webview_cleanup_leaves_portable_cache_and_marker_alone() {
+        let root = temp_root("webview_fallback");
+        let now = SystemTime::now();
+        let cache_dir = root.join("cache");
+        let fallback_dir = root.join("local");
+        let main_webview_dir = fallback_dir.join(WEBVIEW_DATA_SUBDIR);
+        let cache_file = "EBWebView/Default/Cache/data_0";
+        let fallback_cache = main_webview_dir.join(cache_file);
+        let portable_cache = cache_dir.join(WEBVIEW_DATA_SUBDIR).join(cache_file);
+        let pearpal_cache = cache_dir.join(PEARPAL_WEBVIEW_SUBDIR).join(cache_file);
+        let cookies = main_webview_dir.join("EBWebView/Default/Network/Cookies");
+        for path in [&fallback_cache, &portable_cache, &pearpal_cache, &cookies] {
+            write_sized_file(path, 1, 0, now);
+        }
+        let fallback_marker = fallback_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
+        let portable_marker = cache_dir.join(WEBVIEW_PURGE_NEXT_LAUNCH_MARKER);
+        write_unix_timestamp(&fallback_marker, now);
+        write_unix_timestamp(&portable_marker, now);
+
+        let stats = prune_startup_webview_cache(&cache_dir, &main_webview_dir, now);
+        assert_eq!(stats.deleted_files, 1);
+        assert!(!fallback_cache.exists());
+        assert!(!fallback_marker.exists());
+        assert!(cookies.exists());
+        assert!(portable_cache.exists());
+        assert!(pearpal_cache.exists());
+        assert!(portable_marker.exists());
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 maapetit-account.workspace = true
+maapetit-aggregator.workspace = true
 maapetit-config.workspace = true
 maapetit-core.workspace = true
 maapetit-maa.workspace = true
@@ -19,8 +20,12 @@ serde_json.workspace = true
 futures-util.workspace = true
 tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
 sys-locale = "0.3"
+iana-time-zone = "0.1"
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Globalization"] }
 
 [dev-dependencies]
 tempfile = "3"

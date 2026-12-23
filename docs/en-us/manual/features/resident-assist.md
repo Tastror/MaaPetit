@@ -1,4 +1,4 @@
-# Resident Assist (12 Items)
+# Resident Assist
 
 When you are playing *Petit Planet* manually instead of running a task queue, switch on **Resident Assist** on the right-hand **Petit Planet · Quick Assist** card to let lightweight helpers handle repetitive prompts in the background.
 
@@ -8,9 +8,9 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 
 - **Instant Hotkey Control**: Toggle all selected helpers at once with the master switch on the card or the global hotkey (default **`F9`**). Under **Settings → Runtime & Hotkeys -> Toggle Resident Assist**, you can rebind it to any keyboard key, modifier combination, or mouse button (`Mouse Side 1 (MouseX1)`, `Mouse Side 2 (MouseX2)`, or `Middle Click (MouseMiddle)`).
 - **Automatic Queue Yielding**: Resident Assist pauses automatically whenever you start a task queue and resumes as soon as the queue stops.
-- **Coalesced Low-Overhead Polling**: Click **Manage** on the Resident Assist card to open **Resident Assist Manager**. All **12** switches are grouped into **Exploration & Interaction**, **Gathering & Activities**, and **UI Auto-Claim**, sharing a single capture loop so idle CPU overhead stays minimal. Toggling any item saves immediately.
+- **Coalesced Low-Overhead Polling**: Click **Manage** on the Resident Assist card to open **Resident Assist Manager**. The switches are grouped into **Exploration & Interaction**, **Gathering & Activities**, and **UI Auto-Claim**, sharing a single capture loop so idle CPU overhead stays minimal. Toggling any item saves immediately.
 
-## All 12 Resident Assist Features
+## Resident Assist Features
 
 | Feature | Group | Default | Behavior |
 | --- | --- | --- | --- |
@@ -23,6 +23,7 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 | **Auto-Clamming** | Gathering & Activities | Disabled | Left-clicks automatically when holding Clamming Tongs and the yellow capture icon pops up |
 | **Auto-Bug Catching** | Gathering & Activities | Disabled | Left-clicks automatically when holding a Bug Net and the yellow butterfly capture icon pops up |
 | **Auto-Rhythm Challenge** | Gathering & Activities | Disabled | Recognizes host moves during the Galactic Bazaar *Alai Stage Rhythm Challenge* and replays `A` / `W` / `D` on beat (including rapid bursts and same-key repeats). **Audio recognition** is on by default and listens to the game sound, so keep the game unmuted; you can switch to visual recognition (see below) |
+| **Fertilizer reminder** | Gathering & Activities | Disabled | In the Simplified or Traditional Chinese game UI, click Start Mixing with the mouse. When the panel closes, check or cancel the timer under [Crop & Compost → Fertilizer](workbenches.md) |
 | **Cooking Assist** | Gathering & Activities | Disabled | Activates only after starting cooking at a stove: presses `Esc` in stage 1 to skip the cutscene, rapidly clears stage 2 dish/mastery screens (including Great Success and Failed), and clicks a safe bottom blank area with cursor restoration on stage 3 *Item Obtained* so `Esc` never exits the stove menu |
 | **Footprints Auto-Claim** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Loomix Footprints manually, flips through and claims completed *Permanent* milestones and *Daily* lap rewards, then leaves the page open |
 | **Auto-Claim Omnidex Rewards** | UI Auto-Claim | Disabled | Runs zero OCR during normal gameplay; when you open Omnidex manually, switches tabs marked with orange gift badges and claims completed rewards and milestones, then leaves the page open |

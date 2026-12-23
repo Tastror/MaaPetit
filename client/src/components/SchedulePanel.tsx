@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import {
   Clock,
   Plus,
-  X,
   Trash2,
   ToggleLeft,
   ToggleRight,
@@ -22,7 +21,8 @@ import { SwitchButton } from './FormControls';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ScheduleReset } from './ScheduleReset';
 import { resolveSchedulePanel, type SchedulePanelTarget } from './toolbar/schedule';
-import { SelectDropdown, isTargetInsideOwnedSelectMenu } from './ui/SelectDropdown';
+import { applyRangeEdits, ScheduleTimeRanges, type RangeEdit } from './ScheduleTimeRanges';
+import { isTargetInsideOwnedSelectMenu } from './ui/SelectDropdown';
 import { MobileSheet } from './shell/MobileSheet';
 
 const generateId = () => Math.random().toString(36).substring(2, 9);
@@ -42,9 +42,15 @@ function formatPolicyWeekdays(
   return weekdays.map((d) => weekdayLabels[d]).join(sep);
 }
 
-function formatPolicyTimes(times: string[], t: (k: string) => string): string {
+function formatPolicyTimes({ times, endTimes }: SchedulePolicy, t: (k: string) => string): string {
   if (times.length === 0) return t('schedule.noTimes');
-  if (times.length <= 3) return times.join(', ');
+  if (times.length <= 3) {
+    return times.map((start) => {
+      const end = endTimes?.[start];
+      if (!end) return start;
+      return start + ' → ' + (end < start ? t('schedule.nextDay') + ' ' : '') + end;
+    }).join(', ');
+  }
   return `${times.length} ${t('schedule.timesSelected')}`;
 }
 
@@ -81,70 +87,6 @@ function WeekdayPicker({ value, onChange }: { value: number[]; onChange: (days: 
             </SegmentedButton>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
-const minutes = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-
-function ScheduleTimes({ times, onChange }: { times: string[]; onChange: (times: string[]) => void }) {
-  const { t } = useTranslation();
-  const taken = new Set(times);
-  const addTime = () => {
-    // Prefer whole hours starting at 08:00, then fill unused minutes.
-    for (const minute of minutes) {
-      for (let i = 0; i < 24; i++) {
-        const time = hours[(8 + i) % 24] + ':' + minute;
-        if (!taken.has(time)) {
-          onChange([...times, time]);
-          return;
-        }
-      }
-    }
-  };
-
-  return (
-    <div className="mp-s-row">
-      <div>
-        <div className="mp-s-label">{t('schedule.startTime')}</div>
-        <p className="mp-s-desc">{t('schedule.localTimeHint')}</p>
-      </div>
-      <div className="mp-s-times">
-        {times.map((time, index) => {
-          const [hour, minute] = time.split(':');
-          const segment = (label: string, value: string, values: string[], format: (v: string) => string) => (
-            <SelectDropdown
-              ariaLabel={label}
-              value={value}
-              compactTrigger={{ content: value }}
-              options={values.map((v) => ({ value: v, label: v, disabled: v !== value && taken.has(format(v)) }))}
-              minMenuWidth={80}
-              maxMenuHeight={224}
-              onChange={(v) => onChange(times.map((tm, i) => i === index ? format(v) : tm))}
-            />
-          );
-          return (
-            <div key={index} role="group" aria-label={time} className="mp-time-picker">
-              {segment(t('schedule.hour'), hour, hours, (v) => v + ':' + minute)}
-              <span aria-hidden>:</span>
-              {segment(t('schedule.minute'), minute, minutes, (v) => hour + ':' + v)}
-              <button
-                type="button"
-                className="mp-chip-close grid size-6 place-items-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text-primary"
-                onClick={() => onChange(times.filter((_, i) => i !== index))}
-                aria-label={t('common.delete') + ' ' + time}
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-          );
-        })}
-        <button type="button" onClick={addTime} disabled={taken.size >= 1440} className="mp-btn mp-btn-sm">
-          <Plus className="size-3.5" />
-          {t('schedule.addTime')}
-        </button>
       </div>
     </div>
   );
@@ -252,7 +194,7 @@ export function ScheduleQuickPopover({
               </div>
               <div className="text-body text-text-muted truncate mt-0.5 tabular-nums">
                 {formatPolicyWeekdays(policy.weekdays, weekdayLabels, t, i18n.language)} ·{' '}
-                {formatPolicyTimes(policy.times, t)}
+                {formatPolicyTimes(policy, t)}
               </div>
             </button>
             <SwitchButton
@@ -350,9 +292,11 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
     times: ['06:15'],
   }));
   // Only locally edited fields override updates synced while the dialog is open.
-  const [edits, setEdits] = useState<Partial<typeof defaults>>({});
-  const edit = (patch: Partial<typeof defaults>) => setEdits(prev => ({ ...prev, ...patch }));
-  const { name, weekdays, times } = { ...(existing ?? defaults), ...edits };
+  const [edits, setEdits] = useState<Partial<Pick<SchedulePolicy, 'name' | 'weekdays'>>>({});
+  const edit = (patch: typeof edits) => setEdits(prev => ({ ...prev, ...patch }));
+  const [rangeEdits, setRangeEdits] = useState<RangeEdit[]>([]);
+  const { name, weekdays } = { ...(existing ?? defaults), ...edits };
+  const ranges = applyRangeEdits(existing ?? defaults, rangeEdits);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   if (!panel) return null;
 
@@ -362,12 +306,14 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
     if (!current) return onClose();
     const { policies, existing } = current;
     const latest = existing ?? defaults;
+    const { times, endTimes } = applyRangeEdits(latest, rangeEdits);
     const nextPolicy: SchedulePolicy = {
       id: existing ? existing.id : generateId(),
       name: edits.name === undefined ? latest.name : edits.name.trim() || t('schedule.defaultPolicyName'),
       enabled: existing?.enabled ?? true,
       weekdays: edits.weekdays ?? latest.weekdays,
-      times: edits.times ? [...edits.times].sort() : latest.times,
+      times: rangeEdits.some((change) => change.type !== 'end') ? times.sort() : latest.times,
+      ...(endTimes && { endTimes }),
     };
     const nextList = existing
       ? policies.map((p) => (p.id === existing.id ? nextPolicy : p))
@@ -446,7 +392,10 @@ function SinglePolicyEditorModal({ target, onClose }: SchedulePanelProps) {
             <WeekdayPicker value={weekdays} onChange={(weekdays) => edit({ weekdays })} />
           </div>
 
-          <ScheduleTimes times={times} onChange={(times) => edit({ times })} />
+          <ScheduleTimeRanges
+            {...ranges}
+            onChange={(change) => setRangeEdits((prev) => [...prev, change])}
+          />
         </div>
       </DialogFrame>
 
@@ -544,14 +493,21 @@ function PolicyCard({
             <WeekdayPicker value={policy.weekdays} onChange={(weekdays) => onUpdate({ weekdays })} />
           </div>
           <div className="mp-schedule-form">
-            <ScheduleTimes times={policy.times} onChange={(times) => onUpdate({ times: times.sort() })} />
+            <ScheduleTimeRanges
+              times={policy.times}
+              endTimes={policy.endTimes}
+              onChange={(change) => {
+                const ranges = applyRangeEdits(policy, [change]);
+                onUpdate({ ...ranges, times: ranges.times.sort() });
+              }}
+            />
           </div>
         </div>
       ) : (
         <div className="px-3 pb-2">
           <p className="text-xs text-text-muted truncate">
             {formatPolicyWeekdays(policy.weekdays, weekdayLabels, t, i18n.language)} ·{' '}
-            {formatPolicyTimes(policy.times, t)}
+            {formatPolicyTimes(policy, t)}
           </p>
         </div>
       )}

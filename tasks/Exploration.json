@@ -625,6 +625,36 @@
         }
       ]
     },
+    "AssistFertilizerReminder": {
+      "type": "switch",
+      "label": "$option.AssistFertilizerReminder.label",
+      "description": "$option.AssistFertilizerReminder.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_Assist_FertilizerReminder": {
+              "custom_action_param": {
+                "value": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_Assist_FertilizerReminder": {
+              "custom_action_param": {
+                "value": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "AssistFootprints": {
       "type": "switch",
       "label": "$option.AssistFootprints.label",

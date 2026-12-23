@@ -315,47 +315,6 @@ def finish_scope(outcome: str, detail: str | None = None) -> None:
     session.emit(force=True)
 
 
-def set_stage(
-    phase: str,
-    phase_label: str,
-    detail: str = "",
-    *,
-    category: str | None = None,
-    mode: str | None = None,
-    timer_label: str | None = None,
-    elapsed_s: float | None = None,
-    timeout_s: float | None = None,
-    clear_timer: bool = False,
-    extra: dict[str, Any] | None = None,
-    force: bool = False,
-) -> None:
-    """Update the current action's stage and optional timeout progress bar."""
-    session = _CURRENT_SESSION.get()
-    if session is None or not is_active(session.root):
-        return
-    try:
-        if category is not None:
-            session.category = str(category)
-        if mode is not None:
-            session.mode = str(mode)
-        session.phase = str(phase)
-        session.phase_label = str(phase_label)
-        session.detail = str(detail or "")[:240]
-        if clear_timer:
-            session.timer = None
-        elif elapsed_s is not None or timeout_s is not None or timer_label is not None:
-            session.timer = {
-                "label": str(timer_label or phase_label)[:48],
-                "elapsed_s": round(max(0.0, float(elapsed_s or 0.0)), 2),
-                "timeout_s": round(max(0.0, float(timeout_s or 0.0)), 2) if timeout_s is not None else None,
-            }
-        if extra:
-            session.extra.update(_clean_value(extra))
-        session.emit(force=force)
-    except Exception:
-        pass
-
-
 def update_fishing(
     *,
     mode: str | None = None,

@@ -7,30 +7,39 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { FileInput } from '@/components/FormControls';
 import { openScreenshotFolder, screenshotDirectories } from '@/utils/screenshotFolder';
 
-const mock = vi.hoisted(() => ({ desktop: true, windows: false, mkdir: vi.fn(), open: vi.fn() }));
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => mock.desktop, invoke: async () => mock.windows ? 'C:\\app' : '/app' }));
+const mock = vi.hoisted(() => ({ desktop: true, windows: false, unavailable: false, mkdir: vi.fn(), open: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => mock.desktop }));
 vi.mock('@tauri-apps/api/path', () => ({
   homeDir: async () => mock.windows ? 'C:\\Users\\test' : '/home/test',
+  isAbsolute: (path: string) => (mock.windows ? win32 : posix).isAbsolute(path),
   resolve: (...parts: string[]) => (mock.windows ? win32 : posix).resolve(...parts),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({ mkdir: mock.mkdir }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
-vi.mock('@/utils/paths', () => ({ openDirectory: mock.open }));
+vi.mock('@/utils/paths', () => ({
+  openDirectory: mock.open,
+  getDataPath: async () => {
+    if (mock.unavailable) return '.';
+    return mock.windows ? 'C:\\app' : '/app';
+  },
+}));
 
 beforeEach(() => {
   mock.desktop = true;
   mock.windows = false;
+  mock.unavailable = false;
   vi.clearAllMocks();
 });
 
 it.each([
-  ['Cooking', 'AutoCook_MiracleFeastScreenshotDir', 'config/cooking_screenshots/miracle_feast'],
-  ['Fishing', 'CoastalFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
-  ['Fishing', 'InlandLakeFishing_RadiantScreenshotDir', 'config/fishing_screenshots'],
+  ['Cooking', 'AutoCook_MiracleFeastScreenshotDir', 'screenshots/cooking/miracle_feast'],
+  ['Fishing', 'CoastalFishing_RadiantScreenshotDir', 'screenshots/fishing'],
+  ['Fishing', 'InlandLakeFishing_RadiantScreenshotDir', 'screenshots/fishing'],
 ])('opens the default %s screenshot folder when blank', async (file, key, folder) => {
   const data = JSON.parse(readFileSync(new URL(`../../tasks/${file}.json`, import.meta.url), 'utf8'));
   const input = data.option[key].inputs[0];
   expect(input.input_type).toBe('directory');
+  expect(input.placeholder).toBe(folder);
   const fallback = screenshotDirectories.get(key);
   expect(fallback).toBe(folder);
   await openScreenshotFolder('   ', fallback!);
@@ -84,4 +93,12 @@ it('keeps Open available while editing and browsing are disabled', () => {
   const open = buttons.find(tag => tag.includes(`aria-label="${i18n.t('silentUpdate.openDirectory')}"`));
   expect(open).toBeDefined();
   expect(open).not.toContain(' disabled=');
+});
+
+it('does not create a relative directory when the desktop data path is unavailable', async () => {
+  mock.unavailable = true;
+  await expect(openScreenshotFolder('', 'config/fishing_screenshots')).rejects.toThrow('PHOTO_ALBUM_FOLDER_UNAVAILABLE');
+  expect(mock.mkdir).not.toHaveBeenCalled();
+  await openScreenshotFolder('/photos', 'unused');
+  expect(mock.open).toHaveBeenCalledWith('/photos');
 });

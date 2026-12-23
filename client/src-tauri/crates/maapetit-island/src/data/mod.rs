@@ -393,6 +393,7 @@ pub fn project(
         "latest_badge": word_or("latest", "最新"),
         "latest_time": last_time,
         "latest_name": name,
+        "latest_icon_key": prices::canonical_key(c, raw),
         "latest_rarity": last_rarity,
         "latest_radiant": last["radiant"] == true,
         "summary": summary_text,
@@ -403,6 +404,8 @@ pub fn project(
             word_or("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
+        "gold_total": sp.gold_total,
+        "purple_total": sp.purple_total,
         "filter": 0,
         "items": sp.entries,
     });
@@ -414,7 +417,7 @@ pub fn project(
  "tabs":[{"title":l(if today{"speciesToday"}else{"speciesSession"}),"rows":rows}],
  "speciesPanel": species_panel,
  "catchNotice":{"owner":format!("{}:{}",today,s(row,"started_at")),"count":hits,"label":if rare{name}else{""},"rarity":last["rarity"].as_str().or(item["rarity"].as_str()).unwrap_or("normal"),"radiant":last["radiant"]==true},
- "trendTitle":l("trendTitle"),"trendEmpty":l("trendEmpty"),"perHour":l("perHour"),"trend":trend,"trendLabels":[l("seriesActual"),l("seriesEst"),l("seriesCatches"),l("seriesFails")],"analysis":analysis::panel(days,c,sel)})
+ "trendTitle":l("trendTitle"),"trendEmpty":l("trendEmpty"),"perHour":l("perHour"),"countUnit":word_or("countUnit", "条"),"trend":trend,"trendLabels":[l("seriesActual"),l("seriesEst"),l("seriesCatches"),l("seriesFails")],"analysis":analysis::panel(days,c,sel)})
 }
 
 fn pick_shore<'a>(days: &'a Value, day: &str, run: Option<&str>) -> Option<(&'a str, &'a Value)> {
@@ -683,6 +686,7 @@ pub fn project_beachcombing(
         "latest_badge": or_word("latest", "最新"),
         "latest_time": last_time,
         "latest_name": name,
+        "latest_icon_key": prices::canonical_key(c, raw),
         "latest_rarity": last_rarity,
         "latest_radiant": last["radiant"] == true,
         "summary": summary_text,
@@ -693,6 +697,8 @@ pub fn project_beachcombing(
             or_word("filterPurple", "紫 {{count}}").replace("{{count}}", &sp.counts[2].to_string()),
         ],
         "counts": sp.counts,
+        "gold_total": sp.gold_total,
+        "purple_total": sp.purple_total,
         "filter": 0,
         "items": sp.entries,
     });
@@ -742,6 +748,7 @@ pub fn project_beachcombing(
         "trendTitle": or_word("trendTitle", "每小时走势"),
         "trendEmpty": or_word("beachTrendEmpty", "开始自动赶海后，会画出每小时效率与收获曲线。"),
         "perHour": per_hour,
+        "countUnit": unit,
         "trend": trend,
         "trendLabels": [
             or_word("seriesActual", "实际效率"),

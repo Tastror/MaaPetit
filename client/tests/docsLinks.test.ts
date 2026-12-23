@@ -70,6 +70,7 @@ describe('docsLinks URL builder and contextual mapping', () => {
     expect(getPageDocsPath('flower')).toBe('manual/features/workbenches/');
     expect(getPageDocsPath('cooking')).toBe('manual/features/workbenches/');
     expect(getPageDocsPath('assist')).toBe('manual/features/resident-assist/');
+    expect(getPageDocsPath('minigames')).toBe('manual/features/minigames/');
     expect(getPageDocsPath('settings')).toBe('manual/settings/');
     expect(getPageDocsPath('main')).toBe('');
   });

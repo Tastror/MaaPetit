@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { AggregatorRecommendation } from '@/types/config';
 import type {
   ProjectInterface,
   TaskItem,
@@ -43,6 +44,7 @@ export interface LoadResult {
   webServerPort?: number; // 后端 Web 服务器实际监听端口（浏览器模式下用于 WS 直连）
   backendOS?: string; // 后端真实 OS（用于控制器过滤、更新匹配等；Tauri/HTTP 路径填充，dev 预览为空）
   backendArch?: string; // 后端真实架构
+  aggregatorRecommendation?: AggregatorRecommendation;
 }
 
 /**
@@ -455,9 +457,10 @@ export async function autoLoadInterface(): Promise<LoadResult> {
     await processImports(pi, relativeBasePath, true);
 
     // 获取后端真实 OS/架构（Tauri 环境），用于平台过滤与下游消费
-    const [backendOS, backendArch] = await Promise.all([
+    const [backendOS, backendArch, aggregatorRecommendation] = await Promise.all([
       invoke<string>('get_os'),
       invoke<string>('get_arch'),
+      invoke<AggregatorRecommendation>('get_aggregator_recommendation').catch(() => undefined),
     ]);
 
     // 过滤掉当前平台不支持的控制器（以后端 OS 为准，而非浏览器 OS）
@@ -476,31 +479,21 @@ export async function autoLoadInterface(): Promise<LoadResult> {
       setBackendPort(12701);
     }
 
-    return { interface: pi, translations, basePath, dataPath, backendOS, backendArch };
+    return { interface: pi, translations, basePath, dataPath, backendOS, backendArch, aggregatorRecommendation };
   }
 
   // 浏览器环境：尝试后端 HTTP API（先走 Vite proxy，失败则探测端口直连）
   {
-    type InterfaceApiResult = {
-      interface: ProjectInterface;
-      translations: Record<string, Record<string, string>>;
-      basePath: string;
-      dataPath: string;
-      webServerPort?: number;
-      backendOS?: string;
-      backendArch?: string;
-    };
-
     const tryFetchInterface = async (
       url: string,
       timeoutMs = 3000,
-    ): Promise<InterfaceApiResult | null> => {
+    ): Promise<LoadResult | null> => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const resp = await fetch(url, { signal: controller.signal });
         if (!resp.ok) return null;
-        const result = (await resp.json()) as InterfaceApiResult;
+        const result = (await resp.json()) as LoadResult;
         return result?.interface ? result : null;
       } catch {
         return null;
@@ -523,6 +516,7 @@ export async function autoLoadInterface(): Promise<LoadResult> {
         webServerPort: apiResult.webServerPort,
         backendOS: apiResult.backendOS,
         backendArch: apiResult.backendArch,
+        aggregatorRecommendation: apiResult.aggregatorRecommendation,
       };
     }
     log.info('后端 HTTP API 不可用，回退到静态文件加载');

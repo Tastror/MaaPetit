@@ -220,18 +220,9 @@ fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Optio
     }
 
     #[cfg(target_os = "windows")]
-    {
-        // 复用主窗同源便携目录 cache/webview_data：wry-0.53.5 中 transparent 仅作用于 controller 背景色，
-        // 不影响 WebView2 Environment 选项，复用可避免双环境初始化冲突并降低内存与首开延迟。
-        if let Ok(app_dir) = get_app_data_dir() {
-            let data_dir = app_dir.join("cache").join("webview_data");
-            if let Err(err) = std::fs::create_dir_all(&data_dir) {
-                log::warn!("创建小地图 WebView2 数据目录失败 ({}): {}", data_dir.display(), err);
-            } else {
-                log::info!("创建悬浮小地图窗口: rect=({:.1}, {:.1}, {:.1}x{:.1}), mode={}, data_dir={}", clamped.x, clamped.y, clamped.width, clamped.height, window_mode, data_dir.display());
-                builder = builder.data_directory(data_dir);
-            }
-        }
+    if let Some(data_dir) = maapetit_core::webview_data_dir() {
+        log::info!("创建悬浮小地图窗口: rect=({:.1}, {:.1}, {:.1}x{:.1}), mode={}, data_dir={}", clamped.x, clamped.y, clamped.width, clamped.height, window_mode, data_dir.display());
+        builder = builder.data_directory(data_dir.to_path_buf());
     }
 
     let win = builder.build().map_err(|e| {

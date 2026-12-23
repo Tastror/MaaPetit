@@ -310,6 +310,7 @@ export default {
       radiantCatch: "Radiant catch",
       shopping: "Shopping reminder",
       vegetablePrice: "Vegetable price reminder",
+      fertilizerReady: "Fertilizer ready",
       starOrder: "Hourly StarDash reminder",
       test: "Channel test",
     },

@@ -45,6 +45,11 @@ it('accepts browser-reachable root pages', () => {
 
 it('does not remember desktop-only pages in the browser', () => {
   saveLastPage('assist');
+  saveLastPage('minigames');
+  expect(contents.has('mxu-last-page')).toBe(false);
+
+  contents.set('mxu-last-page', 'minigames');
+  expect(loadLastPage()).toBeNull();
   expect(contents.has('mxu-last-page')).toBe(false);
 
   contents.set('mxu-last-page', 'album');
@@ -55,6 +60,7 @@ it('does not remember desktop-only pages in the browser', () => {
 it('rejects values that are not page names', () => {
   expect(isPageView('main')).toBe(true);
   expect(isPageView('album')).toBe(true);
+  expect(isPageView('minigames')).toBe(true);
   expect(isPageView('blessing')).toBe(false);
   expect(isPageView('removed-page')).toBe(false);
   expect(isPageView(undefined)).toBe(false);

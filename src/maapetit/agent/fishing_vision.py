@@ -1002,7 +1002,7 @@ def _read_catch_dialogue(runtime: _CatchOcrRuntime, frame: Frame) -> CatchOcrRes
     return extract_catch_info(texts, dialogue_only=True)
 
 
-DEFAULT_RADIANT_SCREENSHOT_DIR = Path("config/fishing_screenshots")
+DEFAULT_RADIANT_SCREENSHOT_DIR = Path("screenshots/fishing")
 
 
 def radiant_screenshot_dir(value: object) -> Path:

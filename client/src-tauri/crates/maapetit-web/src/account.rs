@@ -132,6 +132,28 @@ pub(super) struct FishingStatsQuery {
     account_key: Option<String>,
 }
 
+pub(super) async fn get_fertilizer_timer(
+    State(state): State<WebState>,
+) -> Result<Json<Option<maapetit_app::fertilizer::TimerView>>, (StatusCode, String)> {
+    maapetit_app::fertilizer::get(&state.app_config)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ClearTimer {
+    id: String,
+}
+
+pub(super) async fn clear_fertilizer_timer(
+    State(state): State<WebState>,
+    Json(request): Json<ClearTimer>,
+) -> Result<Json<()>, (StatusCode, String)> {
+    maapetit_app::fertilizer::clear(&state.app_config, &state.events, &request.id)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 pub(super) async fn get_fishing_stats(
     Query(query): Query<FishingStatsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
